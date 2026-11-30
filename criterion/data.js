@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1794832760040,
+  "lastUpdate": 1796051356746,
   "repoUrl": "https://github.com/kani-app/kani",
   "entries": {
     "Benchmark": [
@@ -407,6 +407,40 @@ window.BENCHMARK_DATA = {
             "name": "blueprint_eval/json_200_rows",
             "value": 840483,
             "range": "± 2209",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Arlo Burke",
+            "username": "ArloB",
+            "email": "arlo.burke2@gmail.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "15a769959d979bb25e6f7129904988de5f723f86",
+          "message": "Merge pull request #66 from kani-app/main\n\nRelease 1.0.0 (#64)",
+          "timestamp": "2026-10-22T07:07:35Z",
+          "url": "https://github.com/kani-app/kani/commit/15a769959d979bb25e6f7129904988de5f723f86"
+        },
+        "date": 1796051356020,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "blueprint_eval/html_200_rows",
+            "value": 2489094,
+            "range": "± 57844",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "blueprint_eval/json_200_rows",
+            "value": 860435,
+            "range": "± 3141",
             "unit": "ns/iter"
           }
         ]
