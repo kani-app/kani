@@ -723,10 +723,9 @@ impl AppService {
             let mut futures = FuturesUnordered::new();
             for (id, name) in ids {
                 let s = state.clone();
-                let n = name.clone();
                 futures.push(async move {
                     let success = s.refresh_manga(id).await.is_ok();
-                    (id, n, success)
+                    (id, name, success)
                 });
             }
 
