@@ -43,6 +43,7 @@ impl FixtureGen {
             unrestricted_http: true,
             mihon_source_id: None,
             rate_limit: None,
+            identify_client: false,
             icon: None,
             languages: vec![],
             description: None,

@@ -840,13 +840,7 @@ impl AppService {
         .map_err(ServiceError::Core)?;
         tracing::info!("Downloader manager created");
 
-        let proxy_client = kani_core::http::SmartClient::new_proxy(
-            flaresolverr_url,
-            global_smart_client.credentials.clone(),
-            global_smart_client.solving.clone(),
-            global_smart_client.host_circuits.clone(),
-            global_smart_client.circuit_event_tx.clone(),
-        )?;
+        let proxy_client = global_smart_client.new_proxy(flaresolverr_url)?;
         tracing::info!("Proxy client created");
 
         let (refresh_tx, _) =

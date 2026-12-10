@@ -220,6 +220,7 @@ impl {struct_name} {{
             unrestricted_http: {unrestricted_http},
             mihon_source_id:  {mihon_source_id},
             rate_limit:       {rate_limit},
+            identify_client:  false,
             icon:             {icon},
             languages:        {languages},
             description:      {description},

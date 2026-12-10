@@ -442,6 +442,14 @@ pub struct ExtensionMetadata {
         serde(default)
     )]
     pub rate_limit: Option<RateLimitConfig>,
+    /// Requests to the base URL's registrable domain, the host's own included, carry Kani's
+    /// User-Agent instead of the emulated browser's. Solver credentials and an explicit
+    /// request header still take precedence.
+    #[cfg_attr(
+        any(feature = "host", feature = "builder", feature = "meta"),
+        serde(default)
+    )]
+    pub identify_client: bool,
     /// Base64-encoded icon image (PNG/WebP/SVG); kept as a string to avoid a
     /// byte-array WIT/JSON encoding blowup for what is already a small image.
     #[cfg_attr(
@@ -558,6 +566,7 @@ impl Default for ExtensionMetadata {
             unrestricted_http: false,
             mihon_source_id: None,
             rate_limit: None,
+            identify_client: false,
             icon: None,
             languages: Vec::new(),
             description: None,
@@ -728,6 +737,7 @@ mod tests {
             unrestricted_http: false,
             mihon_source_id: Some(42),
             rate_limit: Some(RateLimitConfig::default()),
+            identify_client: true,
             icon: Some("aWNvbg==".to_string()),
             languages: vec!["en".to_string(), "ja".to_string()],
             description: Some("A test extension".to_string()),
@@ -777,5 +787,6 @@ mod tests {
         assert_eq!(meta.min_kani_version, None);
         assert!(meta.requires_capabilities.is_empty());
         assert!(meta.sections.is_empty());
+        assert!(!meta.identify_client);
     }
 }

@@ -573,6 +573,13 @@ impl std::fmt::Debug for SmartClient {
     }
 }
 
+/// The User-Agent sent to domains whose source asked to be told this is not a browser.
+pub const CLIENT_USER_AGENT: &str = concat!(
+    "Kani/",
+    env!("CARGO_PKG_VERSION"),
+    " (+https://github.com/kani-app/kani)"
+);
+
 #[derive(Clone)]
 pub struct SmartClient {
     client: rquest::Client,
@@ -586,6 +593,7 @@ pub struct SmartClient {
     pub solving: Arc<dashmap::DashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     pub host_circuits: Arc<dashmap::DashMap<String, Arc<HostCircuit>>>,
     pub rate_states: Arc<dashmap::DashMap<String, Arc<RateState>>>,
+    pub identified_domains: Arc<dashmap::DashSet<String>>,
     pub circuit_event_tx: tokio::sync::broadcast::Sender<CircuitOpenedEvent>,
     pub cond_cache: Arc<ConditionalGetCache>,
     timings: Timings,
@@ -686,6 +694,7 @@ impl SmartClient {
             solving: Arc::new(dashmap::DashMap::new()),
             host_circuits: Arc::new(dashmap::DashMap::new()),
             rate_states: Arc::new(dashmap::DashMap::new()),
+            identified_domains: Arc::new(dashmap::DashSet::new()),
             circuit_event_tx,
             cond_cache: Arc::new(ConditionalGetCache::new()),
             timings: Timings::default(),
@@ -696,29 +705,24 @@ impl SmartClient {
         })
     }
 
-    pub fn new_proxy(
-        solver_url: Option<String>,
-        credentials: Arc<ArcSwap<HashMap<String, CachedCredentials>>>,
-        solving: Arc<dashmap::DashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-        host_circuits: Arc<dashmap::DashMap<String, Arc<HostCircuit>>>,
-        circuit_event_tx: tokio::sync::broadcast::Sender<CircuitOpenedEvent>,
-    ) -> Result<Self> {
+    pub fn new_proxy(&self, solver_url: Option<String>) -> Result<Self> {
         let allow_loopback_egress = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let local_grants = Arc::new(crate::network::LocalGrants::default());
         let client = Self::build_inner(false, &allow_loopback_egress, &local_grants)?;
 
         Ok(Self {
             client,
-            credentials,
+            credentials: Arc::clone(&self.credentials),
             solver_url: Arc::new(ArcSwap::from_pointee(solver_url)),
             solver_sessions: Arc::new(dashmap::DashMap::new()),
             solver_capture_support: Arc::new(std::sync::atomic::AtomicU8::new(0)),
             solver_egress_guard: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             solver_client: Arc::new(std::sync::OnceLock::new()),
-            solving,
-            host_circuits,
+            solving: Arc::clone(&self.solving),
+            host_circuits: Arc::clone(&self.host_circuits),
             rate_states: Arc::new(dashmap::DashMap::new()),
-            circuit_event_tx,
+            identified_domains: Arc::clone(&self.identified_domains),
+            circuit_event_tx: self.circuit_event_tx.clone(),
             cond_cache: Arc::new(ConditionalGetCache::new()),
             timings: Timings::default(),
             budgets: Budgets::default(),
@@ -748,6 +752,31 @@ impl SmartClient {
     /// Removes the rate limit state for a domain. Called when a source is removed or reloaded.
     pub fn deregister_rate_limit(&self, domain: &str) {
         self.rate_states.remove(&base_domain(domain));
+    }
+
+    /// Sends [`CLIENT_USER_AGENT`] to the base domain of `domain` on requests that carry no
+    /// User-Agent of their own.
+    pub fn register_identified_domain(&self, domain: &str) {
+        self.identified_domains.insert(base_domain(domain));
+    }
+
+    pub fn deregister_identified_domain(&self, domain: &str) {
+        self.identified_domains.remove(&base_domain(domain));
+    }
+
+    fn identify(&self, request: &mut rquest::Request) {
+        if request.headers().contains_key(rquest::header::USER_AGENT) {
+            return;
+        }
+        let Some(host) = request.uri().host() else {
+            return;
+        };
+        if self.identified_domains.contains(&base_domain(host)) {
+            request.headers_mut().insert(
+                rquest::header::USER_AGENT,
+                rquest::header::HeaderValue::from_static(CLIENT_USER_AGENT),
+            );
+        }
     }
 
     fn circuit_for(&self, domain: &str) -> Arc<HostCircuit> {
@@ -845,6 +874,7 @@ impl SmartClient {
                 }
             }
         }
+        self.identify(&mut request);
 
         if self.is_circuit_open(&domain) {
             return Err(crate::error::Error::Other(format!(
@@ -1230,7 +1260,8 @@ impl SmartClient {
             if !solver_headers.is_empty() {
                 req_builder = req_builder.headers(solver_headers.clone());
             }
-            let req = req_builder.build()?;
+            let mut req = req_builder.build()?;
+            self.identify(&mut req);
 
             let current_headers = req.headers().clone();
 
@@ -2247,6 +2278,7 @@ impl SmartClient {
             solving: Arc::new(dashmap::DashMap::new()),
             host_circuits: Arc::new(dashmap::DashMap::new()),
             rate_states: Arc::new(dashmap::DashMap::new()),
+            identified_domains: Arc::new(dashmap::DashSet::new()),
             circuit_event_tx,
             cond_cache: Arc::new(ConditionalGetCache::new()),
             timings: Timings::default(),
@@ -2961,6 +2993,135 @@ mod tests {
         assert_eq!(resp.status(), rquest::StatusCode::OK);
         let body = resp.text().await.unwrap();
         assert_eq!(body, "world");
+    }
+
+    async fn user_agents_received(server: &MockServer) -> Vec<Vec<String>> {
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| {
+                r.headers
+                    .get_all("user-agent")
+                    .iter()
+                    .map(|v| v.to_str().unwrap().to_string())
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn an_identified_domain_receives_the_client_user_agent_on_both_send_paths() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let client = SmartClient::new_for_test().unwrap();
+        let url = format!("{}/manga", server.uri());
+        let host = url::Url::parse(&url)
+            .unwrap()
+            .host_str()
+            .unwrap()
+            .to_string();
+
+        let send = |client: &SmartClient| {
+            let client = client.clone();
+            let url = url.clone();
+            async move {
+                let req = client.inner().get(&url).build().unwrap();
+                client.send_request(req).await.unwrap();
+                client.safe_get(&url, None).await.unwrap();
+            }
+        };
+
+        send(&client).await;
+        client.register_identified_domain(&host);
+        send(&client).await;
+        client.deregister_identified_domain(&host);
+        send(&client).await;
+
+        let seen = user_agents_received(&server).await;
+        let ours = vec![CLIENT_USER_AGENT.to_string()];
+        assert_eq!(seen.len(), 6);
+        assert!(
+            seen[..2].iter().all(|ua| ua.len() == 1 && ua != &ours),
+            "{seen:?}"
+        );
+        assert_eq!(seen[2..4], [ours.clone(), ours.clone()]);
+        assert!(
+            seen[4..].iter().all(|ua| ua.len() == 1 && ua != &ours),
+            "{seen:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_proxy_client_sends_the_identity_registered_on_its_origin() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let origin = SmartClient::new(None).unwrap();
+        let proxy = origin
+            .new_proxy(None)
+            .unwrap()
+            .with_allow_loopback_egress(true);
+        let url = format!("{}/cover.jpg", server.uri());
+        let host = url::Url::parse(&url)
+            .unwrap()
+            .host_str()
+            .unwrap()
+            .to_string();
+
+        origin.register_identified_domain(&host);
+        proxy.safe_get(&url, None).await.unwrap();
+
+        assert_eq!(
+            user_agents_received(&server).await,
+            [vec![CLIENT_USER_AGENT.to_string()]]
+        );
+    }
+
+    #[tokio::test]
+    async fn explicit_and_solver_user_agents_outrank_identification() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let client = SmartClient::new_for_test().unwrap();
+        let url = format!("{}/manga", server.uri());
+        let host = url::Url::parse(&url)
+            .unwrap()
+            .host_str()
+            .unwrap()
+            .to_string();
+        client.register_identified_domain(&host);
+
+        let req = client
+            .inner()
+            .get(&url)
+            .header(rquest::header::USER_AGENT, "Guest/1")
+            .build()
+            .unwrap();
+        client.send_request(req).await.unwrap();
+
+        client.store_credentials(&url, "cf_clearance=x", "solver-agent");
+        let req = client.inner().get(&url).build().unwrap();
+        client.send_request(req).await.unwrap();
+        client.safe_get(&url, None).await.unwrap();
+
+        let seen = user_agents_received(&server).await;
+        assert_eq!(
+            seen,
+            [
+                vec!["Guest/1".to_string()],
+                vec!["solver-agent".to_string()],
+                vec!["solver-agent".to_string()],
+            ]
+        );
     }
 
     #[tokio::test]
