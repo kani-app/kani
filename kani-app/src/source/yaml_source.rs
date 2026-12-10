@@ -641,6 +641,7 @@ impl YamlSource {
             unrestricted_http: self.config.unrestricted_http,
             mihon_source_id: self.config.mihon_source_id,
             rate_limit: rl,
+            identify_client: false,
             icon: self.config.metadata.icon.clone(),
             languages: self.config.metadata.languages.clone(),
             description: self.config.metadata.description.clone(),

@@ -44,6 +44,7 @@ impl TestSearch {
             unrestricted_http: false,
             mihon_source_id: None,
             rate_limit: None,
+            identify_client: false,
             icon: None,
             languages: vec![],
             description: None,

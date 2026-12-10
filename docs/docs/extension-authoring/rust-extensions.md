@@ -25,6 +25,20 @@ filters, preferences, URL generation, and optional sort behavior. Return
 `ExtensionResult<T>`, using structured `ExtensionError` kinds for network, parse, not-found,
 rate-limit, timeout, and invalid-input failures.
 
+## Browser emulation and `identify_client`
+
+Kani's HTTP client presents itself as Chrome, both in its TLS fingerprint and its User-Agent, so
+sources that serve browsers differently from bots see a browser. Some sources run a JavaScript
+challenge for any browser User-Agent and expect other clients to say what they are. MangaDex
+redirects a browser User-Agent to a proof-of-work page and serves the API to anything else.
+
+Set `identify_client: true` in `ExtensionMetadata` for such a source. Every request to the
+registrable domain of `base_url` then carries `Kani/<version> (+https://github.com/kani-app/kani)`.
+This includes the host's own cover, page and image-proxy requests, which the extension cannot add
+headers to. A `User-Agent` header the extension sets itself, or one stored by the challenge
+solver, still takes precedence. Hosts older than this field ignore it, so set `min_kani_version`
+if the source does not work without it.
+
 ## WIT boundary
 
 The `kani-extension` world imports host interfaces for HTTP, HTML, JSON, utility, preferences,

@@ -1309,6 +1309,10 @@ display anything.
 
 All `metadata` fields are optional and additive — an extension YAML with no `metadata`/`schema_version`/`min_kani_version`/`requires_capabilities` keys at all continues to work unchanged. `metadata` is encoded into the generated `ExtensionMetadata` struct (`kani-shared/src/extension.rs`), which crosses the WIT boundary as a single JSON-encoded string returned by `get-metadata` — adding further fields to `ExtensionMetadata` in the future is a serde-only change and does not require touching the WIT interface.
 
+`identify_client` (§7) is an `ExtensionMetadata` field with no YAML key. A WASM extension sets it
+in the metadata it returns; a YAML `metadata` block that names it fails validation as an unknown
+field, and a YAML source always reports it as `false`.
+
 ##### Install-time gating and host persistence
 
 Every install path decodes the artifact's metadata (a YAML extension's validated fields, or the
@@ -2762,6 +2766,35 @@ Changing a grant reloads the source.
 **Redirects** are held to both checks on every hop: a restricted source's request may not be
 redirected off its host. A site that redirects to another host (commonly `example.com` →
 `www.example.com`) must use the final host as its `base_url`, or declare `unrestricted_http`.
+
+**Client identity (`identify_client`).** Kani's HTTP client emulates Chrome 130, in its TLS
+fingerprint and its headers, so by default every request presents a browser `User-Agent`. Some
+sources challenge browsers but serve clients that say what they are: MangaDex redirects any
+browser `User-Agent` to a POWBlock proof-of-work page. A WASM extension for such a source sets
+`identify_client: true` in `ExtensionMetadata`, and the host then sends
+
+```text
+User-Agent: Kani/<host version> (+https://github.com/kani-app/kani)
+```
+
+to the registrable domain of its `base_url`. The domain is the public-suffix base, so
+`api.mangadex.org` registers `mangadex.org`, which also covers `uploads.mangadex.org`. The header
+goes on every request to that domain that reaches the shared client: guest HTTP imports,
+endpoint routes and sub-fetches, page downloads, cover fetches and the image proxy. Only the
+header changes; the TLS fingerprint stays Chrome's.
+
+- **Precedence**, highest first: a `User-Agent` the request already carries (set by the
+  extension), then one stored with solver credentials for the domain (the solver's cookies are
+  bound to its browser's `User-Agent`), then `Kani/<version>`, then Chrome's.
+- **Redirects.** Cover fetches and the image proxy follow redirects one hop at a time and choose
+  the header for each hop's domain. Other requests are redirected by the client, and every hop
+  carries the headers of the first.
+- **Registration.** The domain is registered whenever the source loads (startup, install,
+  update, enable and reload) and removed when the source is disabled. The registry is keyed by
+  domain and shared by every client, the image proxy's included, so it applies to any source
+  contacting that domain, not only the one that declared it.
+- **Older hosts** ignore the field. An extension that cannot work without it sets
+  `min_kani_version`.
 
 **The solver browser** is a separate process with its own network. Kani checks the page it asks
 the solver to load; the solver (`flaresolverr-kani`) enforces the forbidden-address rule on
