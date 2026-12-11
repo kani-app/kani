@@ -52,6 +52,7 @@ impl HooksTest {
                 max_response_bytes: None,
                 max_operation_seconds: None,
             }),
+            identify_client: false,
             icon: None,
             languages: vec![],
             description: None,

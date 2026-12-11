@@ -6,6 +6,14 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-11
+
+### Added
+
+- `identify_client` extension metadata: requests to the source's domain, covers and page images
+  included, carry Kani's own User-Agent instead of the emulated browser's. For sources that
+  challenge browsers but serve declared clients, such as MangaDex's proof-of-work wall.
+
 ## [1.0.0] - 2026-10-22
 
 The first stable release. From here, the extension interface (WIT world, extraction DSL, YAML

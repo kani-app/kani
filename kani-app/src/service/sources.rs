@@ -24,6 +24,21 @@ pub(super) fn compile_pure_registry(
     }
 }
 
+pub(super) fn register_client_identity(
+    client: &kani_core::http::SmartClient,
+    metadata: &kani_shared::ExtensionMetadata,
+) {
+    if !metadata.identify_client {
+        return;
+    }
+    if let Some(host) = url::Url::parse(&metadata.base_url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+    {
+        client.register_identified_domain(&host);
+    }
+}
+
 /// Refuses scripts that do not compile, which would otherwise leave a loaded source running
 /// without its hooks or pure functions.
 pub(super) fn refuse_uncompilable_scripts(
@@ -369,6 +384,9 @@ impl AppService {
                     let max_hk = kani_core::budget::SourceLimits::from_rate_limit(
                         meta.as_ref().and_then(|m| m.rate_limit.as_ref()),
                     );
+                    if let Some(m) = &meta {
+                        register_client_identity(&self.smart_client, m);
+                    }
                     let pure_reg = meta.as_ref().and_then(compile_pure_registry);
                     let hook_reg = meta.as_ref().and_then(compile_hook_registry);
                     (pure_reg, hook_reg, max_hk)
@@ -403,6 +421,7 @@ impl AppService {
                     .and_then(|u| u.host_str().map(|h| h.to_owned()))
             {
                 self.smart_client.deregister_rate_limit(&domain);
+                self.smart_client.deregister_identified_domain(&domain);
             }
             self.sources
                 .remove_and_shutdown(id, "source-disabled")
@@ -1175,6 +1194,8 @@ impl AppService {
                     smart_client.register_rate_limit(&domain, rl);
                 }
 
+                register_client_identity(&smart_client, &metadata);
+
                 let rename_file = |current_filename: &str| {
                     let src = wasm_storage_path.join(format!("{current_filename}.wasm"));
                     let dst = wasm_storage_path.join(format!("{canonical_id}.wasm"));
@@ -1378,6 +1399,7 @@ impl AppService {
         };
 
         reconcile_wasm_row(&self.db, self.ext_cache.as_ref(), &source, &metadata).await?;
+        register_client_identity(&self.smart_client, &metadata);
 
         let pure_registry = compile_pure_registry(&metadata);
         let hook_registry = compile_hook_registry(&metadata);
@@ -1471,7 +1493,7 @@ impl AppService {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
-    use super::resolve_option_set;
+    use super::{register_client_identity, resolve_option_set};
     use kani_core::cache::{CacheBackend, InMemoryCache};
     use kani_shared::FilterFetchDef;
     use std::collections::BTreeMap;
@@ -1595,5 +1617,30 @@ mod tests {
             2,
             "once the declared TTL elapses the value is re-fetched"
         );
+    }
+
+    #[test]
+    fn identity_is_registered_for_the_base_url_domain_only_when_declared() {
+        let client = kani_core::http::SmartClient::new(None).unwrap();
+        let mut meta = kani_shared::ExtensionMetadata {
+            base_url: "https://api.mangadex.org".to_string(),
+            ..Default::default()
+        };
+
+        register_client_identity(&client, &meta);
+        assert!(client.identified_domains.is_empty());
+
+        meta.identify_client = true;
+        register_client_identity(&client, &meta);
+        assert!(client.identified_domains.contains("mangadex.org"));
+        assert_eq!(client.identified_domains.len(), 1);
+
+        let unparsable = kani_shared::ExtensionMetadata {
+            base_url: "not a url".to_string(),
+            identify_client: true,
+            ..Default::default()
+        };
+        register_client_identity(&client, &unparsable);
+        assert_eq!(client.identified_domains.len(), 1);
     }
 }

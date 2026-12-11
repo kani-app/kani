@@ -72,7 +72,7 @@ jobs:
           df -h
 
       - name: Install mold linker
-        run: sudo apt-get install -y mold
+        run: sudo apt-get update && sudo apt-get install -y mold
 
       # Kept identical to the test job and cache-warmer.yml so all three resolve one cache key.
       - uses: dtolnay/rust-toolchain@stable
@@ -181,7 +181,7 @@ jobs:
           df -h
 
       - name: Install mold linker
-        run: sudo apt-get install -y mold
+        run: sudo apt-get update && sudo apt-get install -y mold
 
       # Kept identical to the lint job and cache-warmer.yml so all three resolve one cache key.
       - uses: dtolnay/rust-toolchain@stable

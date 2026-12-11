@@ -801,6 +801,7 @@ impl AppService {
                 .await;
         }
 
+        super::sources::register_client_identity(&self.smart_client, &metadata);
         let prefs = self.load_pref_map(sid).await.unwrap_or_default();
         let ns = format!("{}:", metadata.id);
         let pure_reg = super::sources::compile_pure_registry(&metadata);
