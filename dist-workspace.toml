@@ -24,3 +24,6 @@ github-build-setup = "fragments/build-setup.yml"
 publish-jobs = ["./docker"]
 allow-dirty = ["ci"]
 publish-prereleases = true
+
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"
