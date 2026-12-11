@@ -8,9 +8,6 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ## [1.1.0] - 2026-12-11
 
-Restores MangaDex, which now sends any browser User-Agent to a proof-of-work challenge. The fix is
-an additive extension-interface change, so MangaDex 0.1.4 requires this release.
-
 ### Added
 
 - `identify_client` extension metadata: requests to the source's domain, covers and page images

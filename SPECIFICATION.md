@@ -2769,17 +2769,13 @@ redirected off its host. A site that redirects to another host (commonly `exampl
 
 **Client identity (`identify_client`).** Kani's HTTP client emulates Chrome 130, in its TLS
 fingerprint and its headers, so by default every request presents a browser `User-Agent`. Some
-sources challenge browsers but serve clients that say what they are: MangaDex redirects any
-browser `User-Agent` to a POWBlock proof-of-work page. A WASM extension for such a source sets
-`identify_client: true` in `ExtensionMetadata`, and the host then sends
+sources challenge browsers but serve clients that say what they are. A WASM extension for such a source sets `identify_client: true` in `ExtensionMetadata`, and the host then sends
 
 ```text
 User-Agent: Kani/<host version> (+https://github.com/kani-app/kani)
 ```
 
-to the registrable domain of its `base_url`. The domain is the public-suffix base, so
-`api.mangadex.org` registers `mangadex.org`, which also covers `uploads.mangadex.org`. The header
-goes on every request to that domain that reaches the shared client: guest HTTP imports,
+to the registrable domain of its `base_url`. The header goes on every request to that domain that reaches the shared client: guest HTTP imports,
 endpoint routes and sub-fetches, page downloads, cover fetches and the image proxy. Only the
 header changes; the TLS fingerprint stays Chrome's.
 
