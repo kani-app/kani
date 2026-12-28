@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797281014484,
+  "lastUpdate": 1798462789630,
   "repoUrl": "https://github.com/kani-app/kani",
   "entries": {
     "Benchmark": [
@@ -475,6 +475,40 @@ window.BENCHMARK_DATA = {
             "name": "blueprint_eval/json_200_rows",
             "value": 1038680,
             "range": "± 16209",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "ArloB",
+            "username": "ArloB",
+            "email": "arlo.burke2@gmail.com"
+          },
+          "committer": {
+            "name": "ArloB",
+            "username": "ArloB",
+            "email": "arlo.burke2@gmail.com"
+          },
+          "id": "957ab08de0510f0f57bbd19823a1d705be5d4148",
+          "message": "Improved documentation",
+          "timestamp": "2026-12-11T10:41:23Z",
+          "url": "https://github.com/kani-app/kani/commit/957ab08de0510f0f57bbd19823a1d705be5d4148"
+        },
+        "date": 1798462788998,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "blueprint_eval/html_200_rows",
+            "value": 2059775,
+            "range": "± 23702",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "blueprint_eval/json_200_rows",
+            "value": 741790,
+            "range": "± 23101",
             "unit": "ns/iter"
           }
         ]
