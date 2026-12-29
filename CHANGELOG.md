@@ -8,12 +8,6 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- A series moved off a deleted source, or whose deleted source was reinstalled, stayed marked as
-  orphaned. Scheduled scans, scan all, refresh all and duplicate detection skipped it, so new
-  chapters were missed. Kani now works this out from the source itself, which also corrects series
-  that were already marked wrongly.
-- The library showed a series' old source status for up to 30 seconds after a source was deleted or
-  reinstalled, or the series was migrated.
 - A deleted YAML source came back, switched off, at the next restart. Deleting a source now removes
   its file in either format, and startup no longer brings a deleted source back.
 - Installing a source with the id of a deleted one gave it the deleted source's local network access,
@@ -23,6 +17,12 @@ Kani uses [Semantic Versioning](https://semver.org/).
   It now stays listed, with the error shown, until the delete succeeds.
 - Turning off a source removed the rate limit of every other source on the same domain.
 - A reinstall that Kani finished after a crash left the source switched off.
+- A series moved off a deleted source, or whose deleted source was reinstalled, stayed marked as
+  orphaned. Scheduled scans, scan all, refresh all and duplicate detection skipped it, so new
+  chapters were missed. Kani now works this out from the source itself, which also corrects series
+  that were already marked wrongly.
+- The library showed a series' old source status for up to 30 seconds after a source was deleted or
+  reinstalled, or the series was migrated.
 
 ## [1.1.0] - 2026-12-11
 
