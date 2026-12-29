@@ -6,7 +6,7 @@
 //! `TestOrigin` supplies all three.
 
 mod common;
-use common::{insert_manga, insert_source, test_service};
+use common::{SourceGoneView, insert_manga, insert_source, test_service};
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -1736,6 +1736,59 @@ async fn a_target_whose_numbers_do_not_parse_does_not_delete_downloads() {
 
     assert!(res.is_err(), "a target matching nothing must be refused");
     assert!(cbz.exists(), "the held CBZ must survive");
+}
+
+async fn scheduled_scan_reaches(
+    svc: &kani_app::service::AppService,
+    manga: kani_app::ids::MangaId,
+) -> bool {
+    sqlx::query("DELETE FROM chapters WHERE manga_id = ? AND source_chapter_id = 't-2'")
+        .bind(manga)
+        .execute(&svc.db)
+        .await
+        .unwrap();
+    svc.run_auto_scan_once().await;
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM chapters WHERE manga_id = ? AND source_chapter_id = 't-2')",
+    )
+    .bind(manga)
+    .fetch_one(&svc.db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn migrating_off_a_deleted_source_restores_automatic_scans() {
+    let origin = TestOrigin::start().await;
+    let svc = test_service().await;
+    let user = kani_shared_test::insert_user(&svc.db, "admin").await;
+    let (manga, target, _cbz) = seed_migration_scenario(
+        &origin,
+        &svc,
+        r#"{"chapters":[{"id":"t-1","number":1},{"id":"t-2","number":2}]}"#,
+    )
+    .await;
+    let home: i64 = sqlx::query_scalar("SELECT source_id FROM manga WHERE id = ?")
+        .bind(manga)
+        .fetch_one(&svc.db)
+        .await
+        .unwrap();
+    svc.settings.write().await.auto_scan = true;
+
+    svc.delete_source(home, user).await.unwrap();
+    assert_eq!(
+        SourceGoneView::of_only_manga(&svc, manga).await,
+        SourceGoneView::GONE
+    );
+
+    svc.migrate_manga(manga, target, "tgt-1".into(), true)
+        .await
+        .unwrap();
+    assert!(scheduled_scan_reaches(&svc, manga).await);
+    assert_eq!(
+        SourceGoneView::of_only_manga(&svc, manga).await,
+        SourceGoneView::LIVE
+    );
 }
 
 #[tokio::test]

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT * FROM manga WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC",
+  "query": "SELECT *, id IN (SELECT id FROM orphaned_manga) AS \"is_orphaned!: bool\" FROM manga WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -99,33 +99,33 @@
         "type_info": "Bool"
       },
       {
-        "name": "is_orphaned",
-        "ordinal": 19,
-        "type_info": "Bool"
-      },
-      {
         "name": "cover_hash",
-        "ordinal": 20,
+        "ordinal": 19,
         "type_info": "Text"
       },
       {
         "name": "deleted_at",
-        "ordinal": 21,
+        "ordinal": 20,
         "type_info": "Datetime"
       },
       {
         "name": "upgrade_auto_replace",
-        "ordinal": 22,
+        "ordinal": 21,
         "type_info": "Bool"
       },
       {
         "name": "suppressed_chapter_count",
+        "ordinal": 22,
+        "type_info": "Integer"
+      },
+      {
+        "name": "is_orphaned!: bool",
         "ordinal": 23,
         "type_info": "Integer"
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 1
     },
     "nullable": [
       false,
@@ -147,12 +147,12 @@
       true,
       true,
       false,
-      false,
       true,
       true,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "b1addc825a55abcad1f64fa70bae7947f9dfd2f6900d8b87c802205e5809152f"
+  "hash": "2a1059fa072b168d59fd333ae6fe7ffbee16abc0e9074563a748545141ef45fe"
 }

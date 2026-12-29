@@ -63,3 +63,79 @@ pub async fn seed_signed_repo(
     .await
     .unwrap()
 }
+
+#[derive(Debug, PartialEq)]
+pub struct SourceGoneView {
+    pub library_badge: bool,
+    pub manga_record: bool,
+    pub in_orphaned_list: bool,
+    pub skipped_by_refresh_all: bool,
+    pub skipped_by_scan_all: bool,
+}
+
+impl SourceGoneView {
+    pub const GONE: Self = Self {
+        library_badge: true,
+        manga_record: true,
+        in_orphaned_list: true,
+        skipped_by_refresh_all: true,
+        skipped_by_scan_all: true,
+    };
+    pub const LIVE: Self = Self {
+        library_badge: false,
+        manga_record: false,
+        in_orphaned_list: false,
+        skipped_by_refresh_all: false,
+        skipped_by_scan_all: false,
+    };
+
+    pub async fn of_only_manga(
+        svc: &kani_app::service::AppService,
+        manga: kani_app::ids::MangaId,
+    ) -> Self {
+        use kani_app::events::{AppEvent, RefreshProgressEvent};
+
+        let (rows, _, _) = svc
+            .get_library_filtered(kani_app::ids::UserId(1), &Default::default())
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1, "the fixture library holds one manga");
+        let record = svc.get_manga_by_id(manga).await.unwrap().is_orphaned;
+        let paged = svc.get_library(1, 0).await.unwrap();
+        assert_eq!(paged[0].is_orphaned, record, "both readers agree");
+        let orphaned = svc.list_orphaned_manga().await.unwrap();
+
+        let mut events = svc.refresh_tx.subscribe();
+        svc.start_refresh_all().await.unwrap();
+        let refreshed = loop {
+            if let AppEvent::Refresh(RefreshProgressEvent::Started { manga_ids, .. }) =
+                events.recv().await.unwrap()
+            {
+                break manga_ids;
+            }
+        };
+        if let Some(task) = svc.refresh_task.lock().await.take() {
+            task.abort();
+        }
+
+        let scan = svc.scan_all_manga().await.unwrap();
+        let queued: String = sqlx::query_scalar("SELECT description FROM jobs WHERE id = ?")
+            .bind(scan.to_string())
+            .fetch_one(&svc.db)
+            .await
+            .unwrap();
+        let _ = svc.job_manager.cancel(scan).await;
+
+        Self {
+            library_badge: rows[0].is_orphaned,
+            manga_record: record,
+            in_orphaned_list: orphaned.iter().any(|m| m.id == manga.0),
+            skipped_by_refresh_all: !refreshed.contains(&manga),
+            skipped_by_scan_all: match queued.as_str() {
+                "Scan library (0 manga)" => true,
+                "Scan library (1 manga)" => false,
+                other => panic!("unexpected scan description: {other}"),
+            },
+        }
+    }
+}
