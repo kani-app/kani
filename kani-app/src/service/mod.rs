@@ -896,6 +896,7 @@ impl AppService {
         let mut registry = crate::jobs::JobRegistry::new();
         registry.register::<crate::jobs::test_jobs::TestJob>();
         registry.register::<crate::jobs::test_jobs::SlowTestJob>();
+        registry.register::<crate::jobs::test_jobs::SourceTestJob>();
         registry.register::<crate::jobs::test_jobs::FailingDownloadJob>();
         registry.register::<crate::jobs::download::ChapterDownloadJob>();
         registry.register::<crate::jobs::download::MangaDownloadAllJob>();

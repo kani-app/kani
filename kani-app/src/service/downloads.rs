@@ -15,6 +15,7 @@ impl AppService {
         .await?;
 
         if claimed.rows_affected() == 0 {
+            self.job_manager.expedite_chapter(chapter_id).await?;
             return Err(ServiceError::Conflict(format!(
                 "Chapter {chapter_id} is already downloaded or in progress."
             )));

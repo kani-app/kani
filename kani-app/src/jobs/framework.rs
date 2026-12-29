@@ -17,11 +17,13 @@ pub enum JobPriority {
     Low = 0,
     Normal = 50,
     High = 100,
+    Urgent = 200,
 }
 
 impl JobPriority {
     pub(crate) fn from_i64(v: i64) -> Self {
         match v {
+            200 => Self::Urgent,
             100 => Self::High,
             50 => Self::Normal,
             _ => Self::Low,
