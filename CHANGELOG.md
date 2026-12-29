@@ -14,6 +14,11 @@ Kani uses [Semantic Versioning](https://semver.org/).
   that were already marked wrongly.
 - The library showed a series' old source status for up to 30 seconds after a source was deleted or
   reinstalled, or the series was migrated.
+- A chapter could not be downloaded again, with "already downloaded or in progress", after its
+  download was cancelled while waiting or paused, or failed because the source was turned off,
+  removed or temporarily paused after errors. The same happened to chapters of a "download all" that
+  Kani was stopped in the middle of. Chapters that are already stuck are released at the next start.
+- A download that fails before it starts now shows as failed on the chapter.
 
 ## [1.1.0] - 2026-12-11
 

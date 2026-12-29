@@ -150,6 +150,14 @@ impl DownloaderManager {
         self.progress_tx.subscribe()
     }
 
+    pub fn emit_chapter_failed(&self, chapter_id: i64, chapter_name: String, error: String) {
+        let _ = self.progress_tx.send(DownloadProgressEvent::ChapterFailed {
+            chapter_id,
+            chapter_name,
+            error,
+        });
+    }
+
     /// Announce a finished chapter. The caller owns the timing: a subscriber
     /// re-reads the chapter as soon as this lands, so it must not be sent until
     /// the row records the download.

@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::events::AppEvent;
+use crate::jobs::claim::DownloadClaim;
 use crate::jobs::error::JobError;
 
 pub type JobId = uuid::Uuid;
@@ -72,8 +73,9 @@ pub trait BackgroundJob: Send + Sync + 'static {
     /// Executes the job. Returning does not bypass manager-side history or retry handling.
     async fn run(self: Box<Self>, ctx: JobContext) -> Result<Self::Output, JobError>;
 
-    /// Performs job-specific cancellation cleanup after the cancellation token is triggered.
-    async fn on_cancel(&self) {}
+    fn download_claim(&self) -> Option<DownloadClaim> {
+        None
+    }
 }
 
 /// Shared cell used to give jobs access to the `AppService` without a circular Arc.

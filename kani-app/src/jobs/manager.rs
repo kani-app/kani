@@ -10,7 +10,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error::{Result, ServiceError};
 use crate::events::AppEvent;
-use crate::jobs::error::JobError;
+use crate::jobs::claim::{self, DownloadClaim};
+use crate::jobs::error::{DownloadErrorKind, JobError};
 use crate::jobs::framework::{
     BackgroundJob, JobConcurrencySnapshot, JobContext, JobId, JobPriority, JobProgressReporter,
 };
@@ -25,7 +26,7 @@ pub(crate) trait ErasedJob: Send + Sync + 'static {
     fn attempt_count(&self) -> u32;
     fn retry_params(&self) -> Option<String>;
     async fn run_erased(self: Box<Self>, ctx: JobContext) -> Result<serde_json::Value, JobError>;
-    async fn on_cancel(&self);
+    fn download_claim(&self) -> Option<DownloadClaim>;
 }
 
 #[async_trait::async_trait]
@@ -58,8 +59,8 @@ where
         let out = BackgroundJob::run(self, ctx).await?;
         serde_json::to_value(out).map_err(|e| JobError::Internal(e.to_string()))
     }
-    async fn on_cancel(&self) {
-        BackgroundJob::on_cancel(self).await
+    fn download_claim(&self) -> Option<DownloadClaim> {
+        BackgroundJob::download_claim(self)
     }
 }
 
@@ -241,6 +242,61 @@ pub struct JobManager {
     circuit_breakers: Arc<DashMap<i64, crate::jobs::circuit_breaker::CircuitBreaker>>,
 }
 
+enum JobEnd<'a> {
+    Completed {
+        result_json: Option<String>,
+    },
+    Failed {
+        error_json: Option<String>,
+        reason: Option<&'a DownloadErrorKind>,
+    },
+    Cancelled,
+}
+
+async fn finish_job(
+    pool: &sqlx::sqlite::SqlitePool,
+    job_id: JobId,
+    claim: Option<DownloadClaim>,
+    end: JobEnd<'_>,
+) -> sqlx::Result<()> {
+    let result = record_end_and_release(pool, job_id, claim, end).await;
+    if let Err(e) = &result {
+        tracing::error!("Failed to record the end of job {job_id}: {e}");
+    }
+    result
+}
+
+async fn record_end_and_release(
+    pool: &sqlx::sqlite::SqlitePool,
+    job_id: JobId,
+    claim: Option<DownloadClaim>,
+    end: JobEnd<'_>,
+) -> sqlx::Result<()> {
+    let (status, result_json, error_json, reason) = match end {
+        JobEnd::Completed { result_json } => ("completed", result_json, None, None),
+        JobEnd::Failed { error_json, reason } => ("failed", None, error_json, reason),
+        JobEnd::Cancelled => ("cancelled", None, None, None),
+    };
+    let now = unix_now();
+    let id = job_id.to_string();
+    let mut tx = pool.begin().await?;
+    sqlx::query!(
+        "UPDATE jobs SET status = ?, completed_at = ?, result_json = ?, error_json = ?, \
+         params_json = NULL WHERE id = ?",
+        status,
+        now,
+        result_json,
+        error_json,
+        id
+    )
+    .execute(&mut *tx)
+    .await?;
+    if let Some(claim) = claim {
+        claim::release(&mut tx, claim, reason).await?;
+    }
+    tx.commit().await
+}
+
 fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -316,6 +372,12 @@ impl JobManager {
                     }
                 }
             }
+        }
+
+        match claim::release_all_without_live_job(&pool).await {
+            Ok(0) => {}
+            Ok(n) => tracing::warn!("Released {n} chapters left in progress with no live download"),
+            Err(e) => tracing::error!("Failed to release chapters left in progress: {e}"),
         }
 
         let circuit_breakers: Arc<DashMap<i64, crate::jobs::circuit_breaker::CircuitBreaker>> =
@@ -469,6 +531,7 @@ impl JobManager {
             let source_id = queued.source_id;
             let retry_params_opt = queued.job.retry_params();
             let attempt = queued.job.attempt_count();
+            let download_claim = queued.job.download_claim();
 
             let type_permit = if let Some(cfg) = type_configs.get(job_type) {
                 match cfg.semaphore.clone().try_acquire_owned() {
@@ -496,21 +559,24 @@ impl JobManager {
                     entry.is_open_at(now)
                 };
                 if is_open {
-                    let job_id_str = job_id.to_string();
                     let msg = format!("Circuit breaker open for source {sid}");
                     let error_json = serde_json::json!({
                         "kind": "circuit_open",
                         "message": msg
                     })
                     .to_string();
-                    let _ = sqlx::query!(
-                        "UPDATE jobs SET status = 'failed', completed_at = ?, \
-                         error_json = ?, params_json = NULL WHERE id = ?",
-                        now,
-                        error_json,
-                        job_id_str
+                    let reason = DownloadErrorKind::Unknown {
+                        message: msg.clone(),
+                    };
+                    let _ = finish_job(
+                        pool,
+                        job_id,
+                        download_claim,
+                        JobEnd::Failed {
+                            error_json: Some(error_json),
+                            reason: Some(&reason),
+                        },
                     )
-                    .execute(pool)
                     .await;
                     let _ = sse_tx.send(AppEvent::JobFailed {
                         job_id,
@@ -622,7 +688,6 @@ impl JobManager {
 
                 let result = queued.job.run_erased(ctx).await;
                 let now = unix_now();
-                let job_id_str = job_id.to_string();
 
                 match result {
                     Ok(value) => {
@@ -653,14 +718,12 @@ impl JobManager {
                             .await;
                         }
                         let result_json = serde_json::to_string(&value).ok();
-                        let _ = sqlx::query!(
-                            "UPDATE jobs SET status = 'completed', completed_at = ?, \
-                             result_json = ?, params_json = NULL WHERE id = ?",
-                            now,
-                            result_json,
-                            job_id_str
+                        let _ = finish_job(
+                            &pool_t,
+                            job_id,
+                            download_claim,
+                            JobEnd::Completed { result_json },
                         )
-                        .execute(&pool_t)
                         .await;
                         let _ = sse_t.send(AppEvent::JobCompleted {
                             job_id,
@@ -669,14 +732,8 @@ impl JobManager {
                         });
                     }
                     Err(JobError::Cancelled) => {
-                        let _ = sqlx::query!(
-                            "UPDATE jobs SET status = 'cancelled', completed_at = ?, \
-                             params_json = NULL WHERE id = ?",
-                            now,
-                            job_id_str
-                        )
-                        .execute(&pool_t)
-                        .await;
+                        let _ =
+                            finish_job(&pool_t, job_id, download_claim, JobEnd::Cancelled).await;
                         let _ = sse_t.send(AppEvent::JobCancelled {
                             job_id,
                             job_type: job_type.to_string(),
@@ -785,14 +842,15 @@ impl JobManager {
                         metrics::counter!("kani_jobs_failed_total", "kind" => job_type)
                             .increment(1);
                         let error_json = serde_json::to_string(&e).ok();
-                        let _ = sqlx::query!(
-                            "UPDATE jobs SET status = 'failed', completed_at = ?, \
-                             error_json = ?, params_json = NULL WHERE id = ?",
-                            now,
-                            error_json,
-                            job_id_str
+                        let _ = finish_job(
+                            &pool_t,
+                            job_id,
+                            download_claim,
+                            JobEnd::Failed {
+                                error_json,
+                                reason: None,
+                            },
                         )
-                        .execute(&pool_t)
                         .await;
                         let _ = sse_t.send(AppEvent::JobFailed {
                             job_id,
@@ -993,16 +1051,7 @@ impl JobManager {
         let job_id_str = job_id.to_string();
 
         if let Some(job) = cancelled_job {
-            job.on_cancel().await;
-            let now = unix_now();
-            sqlx::query!(
-                "UPDATE jobs SET status = 'cancelled', completed_at = ?, params_json = NULL \
-                 WHERE id = ?",
-                now,
-                job_id_str
-            )
-            .execute(&self.pool)
-            .await?;
+            finish_job(&self.pool, job_id, job.download_claim(), JobEnd::Cancelled).await?;
             let _ = self.sse_tx.send(AppEvent::JobCancelled {
                 job_id,
                 job_type: String::new(),
@@ -1010,9 +1059,12 @@ impl JobManager {
             return Ok(());
         }
 
-        let row = sqlx::query!("SELECT status FROM jobs WHERE id = ?", job_id_str)
-            .fetch_optional(&self.pool)
-            .await?;
+        let row = sqlx::query!(
+            "SELECT status, job_type, params_json FROM jobs WHERE id = ?",
+            job_id_str
+        )
+        .fetch_optional(&self.pool)
+        .await?;
 
         match row {
             None => Err(ServiceError::NotFound(format!("Job {job_id} not found"))),
@@ -1022,16 +1074,12 @@ impl JobManager {
                     r.status
                 )))
             }
-            _ => {
-                let now = unix_now();
-                sqlx::query!(
-                    "UPDATE jobs SET status = 'cancelled', completed_at = ?, params_json = NULL \
-                     WHERE id = ?",
-                    now,
-                    job_id_str
-                )
-                .execute(&self.pool)
-                .await?;
+            Some(r) => {
+                let claim = r
+                    .params_json
+                    .and_then(|params| self.registry.deserialise(&r.job_type, &params).ok())
+                    .and_then(|job| job.download_claim());
+                finish_job(&self.pool, job_id, claim, JobEnd::Cancelled).await?;
                 Ok(())
             }
         }
