@@ -778,6 +778,8 @@ export default {
   'library.filter.author': 'Author',
   'library.filter.artist': 'Artist',
   'library.filter.source': 'Source',
+  'library.filter.source.any_removed': 'Any removed source',
+  'library.filter.source.removed': '{name} (removed)',
   'library.empty.category': 'This category is empty.',
   'library.empty.filters': 'No results found.',
   'library.empty.filters.subtitle': 'Try adjusting your filters.',
@@ -2017,8 +2019,7 @@ export default {
   'settings.manga_mgmt.orphaned.empty.desc': 'Manga whose source extension has been deleted will appear here.',
   'settings.manga_mgmt.orphaned.from': 'Orphaned from: {source}',
   'settings.manga_mgmt.orphaned.migrate': 'Migrate',
-  'settings.manga_mgmt.orphaned.delete.confirm': 'Permanently delete "{name}"?',
-  'settings.manga_mgmt.orphaned.delete.title': 'Delete manga',
+  'settings.manga_mgmt.orphaned.delete.confirm': 'Move "{name}" to the trash? You can restore it from there.',
 
   'settings.webhooks.group': 'Webhooks',
   'settings.webhooks.add_btn': '+ Add webhook',

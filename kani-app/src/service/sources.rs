@@ -61,6 +61,14 @@ impl AppService {
     }
 
     pub async fn list_sources(&self) -> Result<Vec<Source>> {
+        self.query_sources(false).await
+    }
+
+    pub async fn list_sources_including_removed(&self) -> Result<Vec<Source>> {
+        self.query_sources(true).await
+    }
+
+    async fn query_sources(&self, include_removed: bool) -> Result<Vec<Source>> {
         sqlx::query_as!(
             Source,
             "SELECT s.id, s.name, s.version, s.base_url, s.enabled, s.favourited, \
@@ -75,7 +83,9 @@ impl AppService {
              LEFT JOIN repo_trust rt ON rt.url = s.origin_repo \
              LEFT JOIN source_circuit_breakers scb ON scb.source_id = s.id \
              WHERE s.deleted_at IS NULL \
-             LIMIT 1000"
+             OR (? AND s.id IN (SELECT source_id FROM manga WHERE deleted_at IS NULL)) \
+             LIMIT 1000",
+            include_removed
         )
         .fetch_all(&self.db_read)
         .await

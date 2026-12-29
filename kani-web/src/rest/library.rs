@@ -99,6 +99,7 @@ pub(super) async fn get_library_filtered(
         hide_no_unread: q.hide_no_unread,
         hide_completed_status: q.hide_completed_status,
         source_id: q.source_id,
+        orphaned: q.orphaned,
         sort_by: q.sort_by,
         include_trashed: false,
         manga_id_filter,

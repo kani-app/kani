@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT m.id as manga_id, m.source_id, COALESCE(m.local_name, m.name) as manga_name, m.cover_url, m.local_cover_path, m.cover_hash,\n                    s.base_url, c.id as chapter_id, c.chapter_number,\n                    c.name as chapter_name, c.discovered_at,\n                    (c.download_status = 2) as \"is_downloaded: bool\"\n             FROM chapters c\n             JOIN manga m ON c.manga_id = m.id\n             JOIN sources s ON m.source_id = s.id\n             WHERE c.discovered_at IS NOT NULL\n             ORDER BY DATE(c.discovered_at) DESC, c.chapter_number DESC LIMIT 51 OFFSET ?",
+  "query": "SELECT m.id as manga_id, m.source_id, COALESCE(m.local_name, m.name) as manga_name, m.cover_url, m.local_cover_path, m.cover_hash,\n                    s.base_url, c.id as chapter_id, c.chapter_number,\n                    c.name as chapter_name, c.discovered_at,\n                    (c.download_status = 2) as \"is_downloaded: bool\"\n             FROM chapters c\n             JOIN manga m ON c.manga_id = m.id\n             JOIN sources s ON m.source_id = s.id\n             WHERE c.discovered_at IS NOT NULL AND m.deleted_at IS NULL\n             ORDER BY DATE(c.discovered_at) DESC, c.chapter_number DESC LIMIT 51 OFFSET ?",
   "describe": {
     "columns": [
       {
@@ -82,5 +82,5 @@
       false
     ]
   },
-  "hash": "779fdfbcc6705748fae865f71cf800cf391acf0c1f538e530ed6888d22e5579f"
+  "hash": "00108c9267f71ac63418236c7290897e08cf8bb5912842ef17ae103291836260"
 }

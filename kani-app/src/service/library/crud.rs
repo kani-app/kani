@@ -16,6 +16,7 @@ fn compute_filter_hash(f: &LibraryFilter) -> u64 {
     f.hide_no_unread.hash(&mut h);
     f.hide_completed_status.hash(&mut h);
     f.source_id.hash(&mut h);
+    f.orphaned.hash(&mut h);
     f.sort_by.to_sql_order().hash(&mut h);
     f.include_trashed.hash(&mut h);
     f.manga_id_filter.hash(&mut h);
@@ -247,6 +248,9 @@ impl AppService {
         if let Some(v) = f.source_id {
             qb.push(" AND m.source_id = ");
             qb.push_bind(v);
+        }
+        if f.orphaned {
+            qb.push(" AND m.id IN (SELECT id FROM orphaned_manga)");
         }
 
         let limit = page_size + 1;
@@ -529,7 +533,7 @@ impl AppService {
              FROM chapters c
              JOIN manga m ON c.manga_id = m.id
              JOIN sources s ON m.source_id = s.id
-             WHERE c.discovered_at IS NOT NULL
+             WHERE c.discovered_at IS NOT NULL AND m.deleted_at IS NULL
              ORDER BY DATE(c.discovered_at) DESC, c.chapter_number DESC LIMIT 51 OFFSET ?",
             offset
         )
@@ -542,7 +546,8 @@ impl AppService {
         }
 
         let total_count = sqlx::query_scalar!(
-            "SELECT COUNT(*) FROM chapters c WHERE c.discovered_at IS NOT NULL"
+            "SELECT COUNT(*) FROM chapters c JOIN manga m ON m.id = c.manga_id \
+             WHERE c.discovered_at IS NOT NULL AND m.deleted_at IS NULL"
         )
         .fetch_one(&self.db_read)
         .await?;

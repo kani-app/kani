@@ -320,13 +320,29 @@ function OrphanedPanel() {
   const del = async (/** @type {any} */ item) => {
     if (
       !(await showConfirm(t('settings.manga_mgmt.orphaned.delete.confirm', { name: item.name }), {
-        title: t('settings.manga_mgmt.orphaned.delete.title'),
-        confirmLabel: t('common.delete'),
+        title: t('manga.details.remove.confirm.title'),
+        confirmLabel: t('manga.details.remove'),
+        danger: true,
       }))
     )
       return;
     try {
-      await api.deleteManga(item.id);
+      const { undo_token: token } = await api.deleteManga(item.id);
+      showToast(t('manga.removed'), {
+        duration: 10000,
+        action: {
+          label: t('common.undo'),
+          onClick: async () => {
+            try {
+              await api.untrashMangaByToken(token);
+              await load();
+              showToast(t('manga.restored'), { type: 'success' });
+            } catch (e) {
+              showApiError(e);
+            }
+          },
+        },
+      });
       await load();
     } catch (e) {
       showApiError(e);
@@ -368,7 +384,7 @@ function OrphanedPanel() {
                 label=${t('settings.manga_mgmt.orphaned.migrate')}
               />
               <button type="button" class="btn-danger btn-sm" onClick=${() => del(item)}>
-                ${t('common.delete')}
+                ${t('manga.details.remove')}
               </button>
             </div>
           </div>

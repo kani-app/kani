@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT s.id, s.name, s.version, s.base_url, s.enabled, s.favourited, s.unrestricted_http, s.browser_enabled, s.download_concurrency, s.icon, s.description, s.languages, s.schema_version, s.load_error, st.status AS \"status!: String\", scb.state as circuit_state, rt.name AS \"origin?: String\", s.author_key, s.available_version, s.available_repo_id FROM sources s JOIN source_status st ON st.id = s.id LEFT JOIN repo_trust rt ON rt.url = s.origin_repo LEFT JOIN source_circuit_breakers scb ON scb.source_id = s.id WHERE s.deleted_at IS NULL LIMIT 1000",
+  "query": "SELECT s.id, s.name, s.version, s.base_url, s.enabled, s.favourited, s.unrestricted_http, s.browser_enabled, s.download_concurrency, s.icon, s.description, s.languages, s.schema_version, s.load_error, st.status AS \"status!: String\", scb.state as circuit_state, rt.name AS \"origin?: String\", s.author_key, s.available_version, s.available_repo_id FROM sources s JOIN source_status st ON st.id = s.id LEFT JOIN repo_trust rt ON rt.url = s.origin_repo LEFT JOIN source_circuit_breakers scb ON scb.source_id = s.id WHERE s.deleted_at IS NULL OR (? AND s.id IN (SELECT source_id FROM manga WHERE deleted_at IS NULL)) LIMIT 1000",
   "describe": {
     "columns": [
       {
@@ -105,7 +105,7 @@
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 1
     },
     "nullable": [
       false,
@@ -130,5 +130,5 @@
       true
     ]
   },
-  "hash": "4ba0e8921268fbcf8695f8843637a07290baf767122fdeae33f88dd7abf00f3e"
+  "hash": "314d77b98cbb64f7a15b9a9e5ffb5ebc218441ad6f8b57b220f2b964600b3997"
 }

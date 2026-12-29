@@ -134,7 +134,7 @@ impl AppService {
                       COALESCE(s.name, 'Unknown') AS "source_name!: String"
                FROM manga m
                LEFT JOIN sources s ON s.id = m.source_id
-               WHERE m.id IN (SELECT id FROM orphaned_manga)
+               WHERE m.id IN (SELECT id FROM orphaned_manga) AND m.deleted_at IS NULL
                ORDER BY m.name"#
         )
         .fetch_all(&self.db_read)

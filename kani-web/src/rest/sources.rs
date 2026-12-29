@@ -100,6 +100,7 @@ pub fn router() -> Router<AppState> {
 
 #[utoipa::path(
     get, path = "/rest/sources",
+    params(SourceListQuery),
     responses(
         (status = 200, description = "All installed sources"),
         (status = 401, description = "Not authenticated"),
@@ -110,8 +111,22 @@ pub fn router() -> Router<AppState> {
 pub(super) async fn list_sources(
     _: AuthGuard<crate::permissions::guards::SourceBrowse>,
     State(svc): State<Arc<dyn SourceDomain>>,
+    Query(query): Query<SourceListQuery>,
 ) -> Result<impl IntoResponse, AppError> {
-    Ok(Json(svc.list_sources().await?))
+    let sources = if query.include_removed {
+        svc.list_sources_including_removed().await?
+    } else {
+        svc.list_sources().await?
+    };
+    Ok(Json(sources))
+}
+
+#[derive(Default, serde::Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(super) struct SourceListQuery {
+    /// Also list removed sources that still have series in the library.
+    #[serde(default)]
+    include_removed: bool,
 }
 
 #[utoipa::path(
@@ -1461,6 +1476,9 @@ mod tests {
 
     #[async_trait::async_trait]
     impl SourceDomain for StubSources {
+        async fn list_sources_including_removed(&self) -> kani_app::error::Result<Vec<Source>> {
+            unimplemented!()
+        }
         async fn list_sources(&self) -> kani_app::error::Result<Vec<Source>> {
             Ok(vec![Source {
                 id: 1,
@@ -1604,9 +1622,13 @@ mod tests {
     #[tokio::test]
     async fn list_sources_returns_items_without_appservice() {
         let svc: Arc<dyn SourceDomain> = Arc::new(StubSources);
-        let response = list_sources(AuthGuard(stub_user(), PhantomData), State(svc))
-            .await
-            .unwrap();
+        let response = list_sources(
+            AuthGuard(stub_user(), PhantomData),
+            State(svc),
+            Query(SourceListQuery::default()),
+        )
+        .await
+        .unwrap();
         let body = axum::response::IntoResponse::into_response(response);
         assert_eq!(body.status(), axum::http::StatusCode::OK);
     }
