@@ -20,7 +20,7 @@ pub fn router() -> Router<AppState> {
     get, path = "/rest/downloads/history",
     params(("limit" = Option<i64>, Query, description = "Max items to return (default 50)")),
     responses(
-        (status = 200, description = "Recent download history entries"),
+        (status = 200, description = "Failed downloads with their `error`, then the most recent completed ones"),
         (status = 401, description = "Not authenticated"),
     ),
     security(("session" = [])),

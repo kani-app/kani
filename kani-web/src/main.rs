@@ -397,7 +397,6 @@ async fn main() {
         let solver_state = state.clone();
         tokio::spawn(async move { solver_state.refresh_solver_egress_degradation().await });
     }
-    state.spawn_progress_flush();
 
     {
         let backfill_state = state.clone();

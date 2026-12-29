@@ -1,0 +1,57 @@
+import { expect, test } from '../fixtures.mjs';
+
+test('a source can be switched off and on again', async ({ page, kani }) => {
+  const id = await kani.source('switch');
+  await page.goto(`/source/${id}`);
+  await page.getByRole('tab', { name: 'Settings' }).click();
+  await page.locator('.kani-toggle:has([aria-label$=" source"])').click();
+  await expect(page.getByText('Switched off')).toBeVisible();
+  await page.reload();
+  await page.getByRole('tab', { name: 'Popular' }).click();
+  await expect(page.getByText('This extension is disabled')).toBeVisible();
+
+  await page.getByRole('tab', { name: 'Settings' }).click();
+  await page.locator('.kani-toggle:has([aria-label$=" source"])').click();
+  await expect(page.getByText('Loaded and ready to use')).toBeVisible();
+  await page.getByRole('tab', { name: 'Popular' }).click();
+  await expect(page.getByRole('link', { name: kani.site.titles[0].title }).first()).toBeVisible();
+});
+
+test('a pasted YAML definition becomes a source that can be browsed, and repaired by pasting it again', async ({ page, kani }) => {
+  const good = kani.definition('pasted');
+  const paste = async (definition) => {
+    await page.goto('/sources');
+    await page.getByRole('button', { name: 'Add source' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByText('Paste YAML').click();
+    await dialog.getByLabel('YAML definition').fill(definition);
+    await dialog.getByRole('button', { name: 'Add source' }).click();
+    await expect(dialog).toHaveCount(0);
+  };
+  await paste(good.replaceAll('/pasted/popular', '/pasted/moved'));
+  const id = (await kani.admin.call('GET', '/sources')).find((s) => s.name === 'shelf-pasted').id;
+  await kani.grant(id);
+  await page.goto(`/source/${id}`);
+  await expect(page.getByText(/Failed to load manga|Not found/i).first()).toBeVisible();
+
+  await paste(good);
+  await page.goto(`/source/${id}`);
+  await expect(page.getByRole('link', { name: kani.site.titles[0].title }).first()).toBeVisible();
+});
+
+test('a series whose source was deleted can be moved to another source', async ({ page, kani }) => {
+  const dying = await kani.source('dying');
+  const { id, title } = await kani.series(dying);
+  await kani.admin.call('DELETE', `/sources/${dying}`);
+
+  await page.goto(`/manga/${id}`);
+  await page.getByRole('tab', { name: 'Manage' }).click();
+  await page.getByRole('tab', { name: 'Danger zone' }).click();
+  await page.getByRole('button', { name: /^Migrate/ }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: title.title }).first().click();
+  await dialog.getByRole('button', { name: 'Migrate', exact: true }).click();
+  await expect(dialog.getByText('Migration complete!')).toBeVisible();
+  const moved = await kani.admin.call('GET', `/manga/${id}/details`);
+  expect(JSON.stringify(moved)).toContain('shelf-');
+});

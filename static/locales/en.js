@@ -2126,6 +2126,12 @@ export default {
 
   'library.crumb': 'Library',
 
+  'download.error.network': 'The source could not be reached.',
+  'download.error.rate_limited': 'The source asked Kani to slow down.',
+  'download.error.not_found': 'The source no longer has this chapter.',
+  'download.error.auth_required': 'The source refused access.',
+  'download.error.storage': 'The chapter could not be saved to disk.',
+  'download.error.extension': 'The extension could not read this chapter.',
   'downloads.crumb': 'Downloads',
   'downloads.row.select': 'Select {name}',
   'downloads.item': 'download',

@@ -31,3 +31,5 @@ docs/site/
 .codex/
 /mutants.out/
 /mutants.out.old/
+/browser-tests/node_modules/
+/browser-tests/test-results/

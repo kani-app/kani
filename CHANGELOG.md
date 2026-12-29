@@ -41,6 +41,12 @@ Kani uses [Semantic Versioning](https://semver.org/).
 - Opening a chapter that is queued for download waits for it, and moves it to the front of the queue.
   It used to say "No pages found". A chapter that cannot be loaded now says so and offers a retry.
 - The Read button on a series says "Start Reading" or "Continue Reading" again.
+- On a phone, a series no longer lists its chapters twice.
+- Scan on a series page waits for the scan and shows what it found. It always said there were no new
+  chapters, and new ones appeared only after a reload.
+- Your place in a chapter is saved at once. For up to 5 seconds it was missing from the rest of Kani, so
+  Read could take you back to an earlier page.
+- Failed downloads are listed on the Downloads page with their reason and a Retry button.
 - `kani-web --help` and `--version` print and exit. They used to start the server, as did any mistyped
   argument; unknown arguments are now refused.
 - Favourite sources are kept per user. Marking one changed it for everyone, including which sources

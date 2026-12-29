@@ -12,7 +12,10 @@ import { Icon } from '../components/icon.js';
 import { EmptyState } from '../components/empty-state.js';
 import { setPageHeader, clearPageHeader } from '../components/app-header.js';
 import { showApiError } from '../components/toast.js';
+import { canRetryDownload, downloadErrorText } from '../download-error.js';
 import { useBulkSelect } from '../hooks/use-bulk-select.js';
+import { useBusy } from '../hooks/use-busy.js';
+import { hasPermission } from '../session.js';
 import { t } from '../i18n.js';
 const html = htm.bind(h);
 
@@ -66,8 +69,9 @@ function ActiveRow({ entry, selected, onToggle }) {
   `;
 }
 
-/** @param {{ entry: ChapterProgress }} props */
-function HistoryRow({ entry }) {
+/** @param {{ entry: any, onRetry: (id: number) => Promise<void> }} props */
+function HistoryRow({ entry, onRetry }) {
+  const { busy, run } = useBusy();
   const iconEl =
     entry.status === 'completed' || entry.status === 'completed_hidden'
       ? html`<${Icon} svg=${iconCheck} />`
@@ -104,7 +108,15 @@ function HistoryRow({ entry }) {
         ${relTime && html`
           <span class="text-xs text-text-muted mt-0.5 block" title=${absTime}>${relTime}</span>
         `}
+        ${entry.status === 'failed' && html`
+          <span class="text-xs text-danger mt-0.5 block">${downloadErrorText(entry.error)}</span>
+        `}
       </div>
+      ${entry.status === 'failed' && canRetryDownload(entry.error) && hasPermission('chapter:download') && html`
+        <button type="button" class="btn-secondary btn-sm shrink-0" disabled=${busy} onClick=${() => run(() => onRetry(entry.id))}>
+          ${t('common.retry')}
+        </button>
+      `}
     </div>
   `;
 }
@@ -113,10 +125,10 @@ function DownloadsPage() {
   const [activeTab, setActiveTab] = useState(/** @type {'active'|'history'} */ ('active'));
   const [historySize, setHistorySize] = useState(() => getLocalInt(HISTORY_KEY, 10));
   const [active, setActive] = useState(/** @type {ChapterProgress[]} */ ([]));
-  const [history, setHistory] = useState(/** @type {ChapterProgress[]} */ ([]));
+  const [history, setHistory] = useState(/** @type {any[]} */ ([]));
 
   const activeIds = active.map(e => e.id);
-  const failedIds = history.filter(e => e.status === 'failed').map(e => e.id);
+  const failedIds = history.filter(e => e.status === 'failed' && canRetryDownload(e.error)).map(e => e.id);
   const bulkActive = useBulkSelect(activeIds);
   const bulkFailed = useBulkSelect(failedIds);
 
@@ -125,14 +137,6 @@ function DownloadsPage() {
     bulkActive.clear();
     await Promise.all(ids.map(id => cancelDownload(id).catch(() => {})));
   }
-
-  const retrySelected = useCallback(async () => {
-    const ids = [...bulkFailed.selected];
-    bulkFailed.clear();
-    const results = await Promise.allSettled(ids.map(id => retryChapterDownload(id)));
-    const failed = results.filter(r => r.status === 'rejected');
-    if (failed.length > 0) showApiError(/** @type {any} */ (failed[0]).reason);
-  }, [bulkFailed]);
 
   useEffect(() => {
     function syncActive() {
@@ -146,44 +150,42 @@ function DownloadsPage() {
     return subscribe('chaptersProgress', syncActive);
   }, []);
 
-  // Seed history from API (re-fetches on size change), then merge new SSE completions
+  const loadHistory = useCallback(
+    () => getDownloadHistory(historySize).then(setHistory, showApiError),
+    [historySize],
+  );
+
   useEffect(() => {
-    /** @type {Set<number>} */
-    const seenIds = new Set();
-
-    getDownloadHistory(historySize).then(items => {
-      if (!Array.isArray(items)) return;
-      const mapped = items.map(item => ({
-        id: item.id,
-        name: item.name,
-        mangaId: item.mangaId,
-        mangaTitle: item.mangaTitle,
-        totalPages: 0,
-        completedPages: 0,
-        downloadedAt: item.downloadedAt ?? null,
-        status: /** @type {ChapterProgress['status']} */ ('completed'),
-      }));
-      for (const e of mapped) seenIds.add(e.id);
-      setHistory(mapped);
-    }).catch(() => {});
-
-    // Append new completions from SSE-driven chaptersProgress state
+    const settled = () => [...getState('chaptersProgress').values()]
+      .filter((/** @type {ChapterProgress} */ e) => e.status !== 'in_progress')
+      .map((/** @type {ChapterProgress} */ e) => `${e.id} ${e.status}`).join();
+    let seen = settled();
+    loadHistory();
     return subscribe('chaptersProgress', () => {
-      /** @type {Map<number, ChapterProgress>} */
-      const map = getState('chaptersProgress');
-      const newEntries = /** @type {ChapterProgress[]} */ ([]);
-      for (const e of map.values()) {
-        if ((e.status === 'completed' || e.status === 'completed_hidden' || e.status === 'failed' || e.status === 'cancelled') && !seenIds.has(e.id)) {
-          seenIds.add(e.id);
-          newEntries.push(e);
-        }
-      }
-      if (newEntries.length > 0) {
-        newEntries.sort((a, b) => b.id - a.id);
-        setHistory(prev => [...newEntries, ...prev]);
-      }
+      const now = settled();
+      if (now === seen) return;
+      seen = now;
+      loadHistory();
     });
-  }, [historySize]);
+  }, [loadHistory]);
+
+  const retrySelected = useCallback(async () => {
+    const ids = [...bulkFailed.selected];
+    bulkFailed.clear();
+    const results = await Promise.allSettled(ids.map(id => retryChapterDownload(id)));
+    const failed = results.filter(r => r.status === 'rejected');
+    if (failed.length > 0) showApiError(/** @type {any} */ (failed[0]).reason);
+    await loadHistory();
+  }, [bulkFailed, loadHistory]);
+
+  async function retry(/** @type {number} */ id) {
+    try {
+      await retryChapterDownload(id);
+      await loadHistory();
+    } catch (err) {
+      showApiError(err);
+    }
+  }
 
   function changeHistorySize(/** @type {number} */ n) {
     setHistorySize(n);
@@ -292,7 +294,7 @@ function DownloadsPage() {
           <div class="bg-surface border border-border rounded-xl overflow-x-hidden page-body--fit">
             ${history.length === 0
               ? html`<${EmptyState} icon=${iconCheck} title=${t('downloads.history.empty.title')} subtitle=${t('downloads.history.empty.desc')} />`
-              : history.map(e => html`<${HistoryRow} key=${e.id} entry=${e} />`)
+              : history.map(e => html`<${HistoryRow} key=${e.id} entry=${e} onRetry=${retry} />`)
             }
           </div>
         </div>

@@ -35,7 +35,7 @@ import { mountScanlatorPrefsPanel } from '../components/manga-details/scanlator-
 import { mountSuppressedBanner } from '../components/manga-details/suppressed-banner.js';
 import { mountImportLinkBanner } from '../components/manga-details/import-link-banner.js';
 import { mkSectionHeader, mkCard, mkTitledCard, mkRow, mkItem } from '../components/manga-details/_shared.js';
-import { subscribeJob } from '../sse.js';
+import { jobFinished, subscribeJob } from '../sse.js';
 import { t } from '../i18n.js';
 import { prefersInfiniteScroll } from '../pagination-mode.js';
 const html = htm.bind(h);
@@ -156,6 +156,8 @@ let _manageMounted = false;
 let _chapters = /** @type {any[]} */ ([]);
 let _chaptersHasMore = false;
 let _chaptersLoading = false;
+/** Identifies the newest chapter fetch; an older one must not touch the list. */
+let _chapterFetch = 0;
 /** @type {Set<number>} */         let _notedChapterIds = new Set();
 /** @type {Array<{chapter_id:number,chapter_number:number,note:string}>} */
 let _chapterNotes = [];
@@ -403,22 +405,14 @@ export async function init(container, params) {
     onDownloadAll: async () => {
       const { job_id } = await api.downloadAll(_dbId);
       showToast(t('manga.download_all.queued'));
-      const refreshChapters = () => {
-        _page = 1;
-        if (_activeTab !== 'chapters') {
-          /** @type {HTMLElement|null} */ (document.querySelector('[data-tab="chapters"]'))?.click();
-        } else if (_contentSection) {
-          _fetchChapters(_contentSection);
-        }
-      };
       if (job_id) {
         subscribeJob(job_id, {
-          onComplete: () => { showToast(t('manga.download_all.done')); refreshChapters(); },
-          onFailed: (/** @type {any} */ e) => { showApiError(e); refreshChapters(); },
-          onCancelled: () => refreshChapters(),
+          onComplete: () => { showToast(t('manga.download_all.done')); _refreshChapters(); },
+          onFailed: (/** @type {any} */ e) => { showApiError(e); _refreshChapters(); },
+          onCancelled: () => _refreshChapters(),
         });
       } else {
-        refreshChapters();
+        _refreshChapters();
       }
       return { jobId: job_id ?? null };
     },
@@ -433,7 +427,20 @@ export async function init(container, params) {
       }
     },
     onScan: async () => {
-      return await api.scanManga(_dbId);
+      const dbId = _dbId;
+      let found = 0;
+      const count = (/** @type {any} */ { detail }) => {
+        if (detail.type === 'new_chapters' && Number(detail.manga_id) === dbId) found += Number(detail.count);
+      };
+      window.addEventListener('kani:sse', count);
+      try {
+        const { job_id } = await api.scanManga(dbId);
+        await jobFinished(job_id);
+      } finally {
+        window.removeEventListener('kani:sse', count);
+      }
+      if (found > 0 && _dbId === dbId) _refreshChapters();
+      return { new_chapters: found };
     },
     onAddedToLibrary: (newDbId) => { _addedDbId = newDbId; },
     onSwitchToChapters: () => {
@@ -491,8 +498,7 @@ export async function init(container, params) {
       _notedChapterIds = new Set(_chapterNotes.map(n => n.chapter_id));
       _renderChapterList();
     }).catch(() => {});
-    _renderTabs(rightCol);
-    await _fetchChapters(/** @type {HTMLElement} */(_contentSection));
+    await _renderTabs(rightCol);
   } else {
     const chapterSection = document.createElement('div');
     rightCol.appendChild(chapterSection);
@@ -568,6 +574,7 @@ function _renderTabs(wrap) {
 
   function switchTab(/** @type {string} */ tab) {
     _activeTab = tab;
+    _chapterFetch++;
     tabsHandle.update(tab);
     if (_listContainerEl) { render(null, _listContainerEl); _listContainerEl = null; }
     _destroyPagination?.();
@@ -580,14 +587,14 @@ function _renderTabs(wrap) {
 
     if (tab === 'chapters') {
       _manageMounted = false;
-      _fetchChapters(tabContent);
+      return _fetchChapters(tabContent);
     } else {
       _manageMounted = false;
-      _renderManageTab(tabContent);
+      return _renderManageTab(tabContent);
     }
   }
 
-  switchTab(_activeTab);
+  return switchTab(_activeTab);
 }
 
 
@@ -1104,6 +1111,15 @@ function _openChapterNotesModal() {
 }
 
 
+function _refreshChapters() {
+  _page = 1;
+  if (_activeTab !== 'chapters') {
+    /** @type {HTMLElement|null} */ (document.querySelector('[data-tab="chapters"]'))?.click();
+  } else if (_contentSection) {
+    _fetchChapters(_contentSection);
+  }
+}
+
 /** @param {HTMLElement} sectionEl */
 async function _fetchChapters(sectionEl) {
   const infinite = prefersInfiniteScroll('kani_chapter_pagination');
@@ -1115,7 +1131,11 @@ async function _fetchChapters(sectionEl) {
   _destroyPagination = null;
   if (_chapterResizeListener) { window.removeEventListener('resize', _chapterResizeListener); _chapterResizeListener = null; }
 
-  if (_page === 1) { _chapters = []; _chaptersHasMore = false; _chaptersLoading = false; }
+  const fetchId = ++_chapterFetch;
+  if (infinite) _page = 1;
+  _chapters = [];
+  _chaptersHasMore = false;
+  _chaptersLoading = false;
 
   sectionEl.className = 'flex flex-col gap-3 page-fill';
   sectionEl.innerHTML = '';
@@ -1307,8 +1327,9 @@ async function _fetchChapters(sectionEl) {
           })
         : await api.getRemoteChapters(_sid, _mangaId, _page, _chapterPageSize, _abort?.signal,
             _remoteChapterSorts?.length ? _remoteSort : null);
+      if (fetchId !== _chapterFetch) return;
     } catch (e) {
-      if (/** @type {any} */(e)?.name === 'AbortError') return;
+      if (/** @type {any} */(e)?.name === 'AbortError' || fetchId !== _chapterFetch) return;
       finishLoading();
       listEl.innerHTML = '';
       const msg = /** @type {any} */ (e)?.code === 'source_disabled'
@@ -1366,7 +1387,7 @@ async function _fetchChapters(sectionEl) {
       _chapters = _allRemoteChapters.slice(0, start + _chapterPageSize);
       _chaptersHasMore = start + _chapterPageSize < _allRemoteChapters.length;
     } else {
-      _chapters = [..._chapters, ...mapped];
+      _chapters = mapped;
       _chaptersHasMore = hasNext;
     }
     _listContainerEl = listEl;
@@ -1565,6 +1586,7 @@ function _renderChapterList() {
 
 async function _loadMoreChapters() {
   if (_chaptersLoading || !_chaptersHasMore || !_listContainerEl) return;
+  const fetchId = _chapterFetch;
   _chaptersLoading = true;
   _renderChapterList();
   _page++;
@@ -1589,11 +1611,13 @@ async function _loadMoreChapters() {
         })
       : await api.getRemoteChapters(_sid, _mangaId, _page, _chapterPageSize, _abort?.signal,
           _remoteChapterSorts?.length ? _remoteSort : null);
+    if (fetchId !== _chapterFetch) return;
     const rawChapters = Array.isArray(result?.chapters) ? result.chapters : Array.isArray(result) ? result : [];
     const mapped = rawChapters.map(_mapChapter);
     _chapters = [..._chapters, ...mapped];
     _chaptersHasMore = hasNextPage(result, rawChapters.length, _chapterPageSize);
   } catch (e) {
+    if (fetchId !== _chapterFetch) return;
     if (/** @type {any} */(e)?.name !== 'AbortError') console.error('Failed to load more chapters:', e);
     _page--;
     _updateUrl();
@@ -1605,6 +1629,7 @@ async function _loadMoreChapters() {
 
 /** @param {HTMLElement} container */
 export function destroy(container) {
+  _chapterFetch++;
   _abort?.abort();
   _abort = null;
   if (_sseListener) { window.removeEventListener('kani:sse', _sseListener); _sseListener = null; }

@@ -1,0 +1,46 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { test as base } from '@playwright/test';
+
+import { Client, PASSWORD, startInstance, until } from './instance.mjs';
+
+export { expect } from '@playwright/test';
+
+export const test = base.extend({
+  kani: [async ({}, use, { project }) => {
+    const kani = await startInstance({ log: join(tmpdir(), `kani-browser-tests-${project.name}.log`) });
+    let next = 0;
+    kani.series = async (source = kani.sources.one) => {
+      const title = kani.site.titles[next++];
+      const id = await kani.admin.add(source, title.id);
+      const chapters = await until(`the chapters of ${title.title}`, async () => {
+        const ids = await kani.admin.chapters(id);
+        return ids.length >= title.chapters.length && ids;
+      });
+      return { id, title, chapters };
+    };
+    kani.download = async (...chapters) => {
+      for (const id of chapters) await kani.admin.call('POST', `/chapter/${id}/download`);
+      for (const id of chapters) {
+        await until(`chapter ${id} to download`, () => kani.admin.call('GET', `/chapter/${id}/pages`).catch(() => null));
+      }
+    };
+    kani.person = async (username) => {
+      await kani.admin.call('POST', '/admin/users', { username, email: `${username}@example.test`, password: PASSWORD });
+      return new Client(kani.url).login(username);
+    };
+    await use(kani);
+    await kani.stop();
+  }, { scope: 'worker', timeout: 60_000 }],
+
+  baseURL: async ({ kani }, use) => use(kani.url),
+
+  page: async ({ page, context, kani }, use) => {
+    await context.addCookies(kani.admin.cookies());
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(error.stack));
+    await use(page);
+    if (errors.length > 0) throw new Error(`the page threw:\n${errors.join('\n')}`);
+  },
+});

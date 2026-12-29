@@ -9,6 +9,7 @@
 | REST contract | `kani-web/tests/<area>_api_tests.rs` | Routing, auth, validation, and serialization |
 | CLI/YAML | `kani-cli/tests` and `kani-yaml` tests | Schema, DSL, generation, and commands |
 | ABI/runtime | `kani-core/tests` | WIT, WASM host, extraction, and network behavior |
+| Browser journey | `browser-tests/tests` | What a person does, across the server and the page |
 | Browser contract | repository scripts | Permission-gated and responsive UI workflows |
 
 In `kani-app` and `kani-web`, integration tests are modules of one binary: add `mod <file>;` to
@@ -72,6 +73,28 @@ compute -> persist -> select -> serialize -> client cache -> render
 Tests should fail when any required hop is disconnected. Pay special attention to hand-built JSON
 objects, queries that omit new columns, settings saved but never read, and SSE handlers that update
 state no component consumes.
+
+## Browser tests
+
+`browser-tests/` drives a real Kani with Chromium, at a desktop and a phone size. Each size starts its
+own server in a temporary folder with a made-up manga site as its source, so nothing reaches the
+internet or your own instance. CI runs them after the Rust tests.
+
+```bash
+cargo build -p kani-web
+cargo run -p kani-cli -- css
+cd browser-tests && npm ci && npx playwright install chromium
+npx playwright test                      # both sizes, about a minute
+npx playwright test --project phone -g "listed with its reason"
+```
+
+`npm run demo` starts the same server filled with 60 series, reading progress, categories, and
+downloads, for looking around by hand.
+
+Write one when a step a person takes crosses the server, live events, and the page, because that is
+where unit tests agree with each other and the product is still wrong. Test one journey, find elements
+by the name a person sees, and take a fresh series with `kani.series()` so tests do not depend on
+each other. The site can fail on request: see `state` in `site.mjs`.
 
 ## Permissions
 

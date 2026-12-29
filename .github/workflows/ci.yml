@@ -56,10 +56,11 @@ jobs:
               - 'scripts/weak-test-baseline.txt'
               - 'SPECIFICATION.md'
               - '.github/workflows/ci.yml'
-            # The permission and event contract tests in kani-web read the frontend source.
+            # The browser tests and two contract tests in kani-web run or read the frontend.
             tested:
               - *rust
-              - 'static/js/**'
+              - 'static/**'
+              - 'browser-tests/**'
             js:
               - 'static/js/**'
               - '!static/js/dist/**'
@@ -307,6 +308,37 @@ jobs:
 
       - name: Test
         run: cargo nextest run --locked --profile ci
+
+      - name: Restore asset toolchain
+        uses: actions/cache/restore@v6
+        id: tools-cache
+        with:
+          path: |
+            tools
+            static/js/vendor
+            static/fonts
+          key: kani-tools-${{ runner.os }}-${{ hashFiles('kani-cli/src/commands/setup.rs') }}
+
+      - name: Download the asset toolchain
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        run: ./target/release/kani-cli setup --vendors --esbuild --tailwind
+
+      # Uses the debug kani-web that the test step has just built.
+      - name: Browser tests
+        run: |
+          ./target/release/kani-cli css --prod
+          cd browser-tests
+          npm ci
+          npx playwright install --with-deps --only-shell chromium
+          npx playwright test
+
+      - name: Keep the traces of failed browser tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-test-results
+          path: browser-tests/test-results
+          if-no-files-found: ignore
 
       - name: Record this pass
         run: mkdir -p .ci-pass && echo "$GITHUB_RUN_ID" > .ci-pass/run

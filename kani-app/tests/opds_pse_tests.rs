@@ -88,7 +88,6 @@ async fn chapter_feed_reflects_progress() {
     assert!(!feed.contains("pse:lastRead"));
 
     svc.set_chapter_progress(user, ch, 1).await.unwrap();
-    svc.flush_progress_buffer().await;
 
     let feed = svc
         .opds_chapter_feed(ch, user, "http://host")
@@ -162,7 +161,6 @@ async fn zero_based_mode_reports_last_read_unshifted() {
     svc.settings.write().await.opds_page_index_zero_based = true;
 
     svc.set_chapter_progress(user, ch, 1).await.unwrap();
-    svc.flush_progress_buffer().await;
 
     let feed = svc
         .opds_chapter_feed(ch, user, "http://host")
