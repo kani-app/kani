@@ -128,7 +128,7 @@ impl AppService {
                     manga_row_id,
                     e
                 );
-                self.schedule_cover_retry(manga_row_id).await;
+                self.schedule_cover_download(manga_row_id).await;
             }
         }
 
@@ -400,7 +400,7 @@ impl AppService {
                 manga_row_id,
                 e
             );
-            self.schedule_cover_retry(manga_row_id).await;
+            self.schedule_cover_download(manga_row_id).await;
         }
 
         if opts.fetch_chapters {

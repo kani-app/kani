@@ -1523,14 +1523,14 @@ impl AppService {
         self.retry_missing_covers().await;
     }
 
-    /// Schedules a cover download retry for the given manga ID.
-    /// Called from library operations when a cover download fails.
-    pub(crate) async fn schedule_cover_retry(&self, manga_id: MangaId) {
+    /// Leaves the given manga's cover to the background task, after a failed download or when
+    /// the caller should not wait for one.
+    pub(crate) async fn schedule_cover_download(&self, manga_id: MangaId) {
         self.cover_retry_queue.lock().await.insert(manga_id);
     }
 
     /// Spawns a background task that retries failed cover downloads every 30 seconds.
-    /// Only retries manga IDs that have been enqueued via `schedule_cover_retry`.
+    /// Only retries manga IDs that have been enqueued via `schedule_cover_download`.
     pub fn spawn_cover_retry(&self) {
         let state = self.clone();
         let token = self.shutdown_token.clone();

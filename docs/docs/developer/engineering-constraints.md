@@ -283,6 +283,23 @@ job cannot override them locally.
 **Revalidate when.** rust-cache changes its key derivation, or a job adds a `CARGO_*`/`RUST*`
 variable.
 
+### GitHub deletes Actions caches that go unused for seven days
+
+**Constraint.** GitHub removes a cache nobody has read for seven days, and removes the least recently
+used ones once a repository passes its storage limit. A pull request can read only its own caches and
+those of its base and default branches.
+
+**Evidence.** Pull request 79 ran 18 days after the last push to `develop` and found no Rust, `kani-cli`
+or WASM cache. Its test job took 42.5 minutes, against 20 to 23 minutes for runs that found them.
+
+**Consequence.** After a quiet week, every open pull request builds from nothing until something is
+pushed to `develop`. No job fails.
+
+**Enforcement.** `cache-warmer.yml` also runs daily, on `develop`, which reads each cache or rebuilds it.
+
+**Revalidate when.** GitHub changes its cache retention or scoping, or the default branch is no longer
+`develop`.
+
 ### Compiling benchmarks under the bench profile is not a compile check
 
 **Constraint.** `[profile.bench]` inherits `[profile.release]`, so `cargo bench --no-run` rebuilds
@@ -317,11 +334,30 @@ guard performance.
 
 **Enforcement.** `bench.yml` emits libtest lines via `--output-format bencher`, feeds
 `benchmark-action/github-action-benchmark`, stores history on the `benchmarks` orphan branch
-because `gh-pages` belongs to mike, fails past a 150% regression, and names its target branch
+because `gh-pages` belongs to mike, fails when a result takes over twice as long as the one before
+(shared runners measured 2.49 to 3.63 ms with one compiler version), and names its target branch
 explicitly rather than relying on the default-branch checkout.
 
 **Revalidate when.** The benchmark set changes, the alert threshold proves too noisy for a shared
 runner, or documentation deployment stops using `gh-pages`.
+
+### A restored rust-cache leaves criterion folders without their files
+
+**Constraint.** rust-cache deletes the files under `target/criterion` before saving but keeps the
+folders. Criterion treats a `base` folder as an earlier result and prints an error when its files are
+missing.
+
+**Evidence.** From 2026-10-05 to 2026-12-28, all six benchmark runs that restored a cache failed with
+`No benchmark result was found`, and all seven that did not restore one passed. Deleting only the
+files reproduces it locally.
+
+**Consequence.** The error lands in the middle of the result line, so the comparison step cannot read
+it. `cargo bench` itself still exits 0.
+
+**Enforcement.** `bench.yml` deletes `target/criterion` before it runs the benchmarks. The history is on
+the `benchmarks` branch, so nothing is lost.
+
+**Revalidate when.** rust-cache stops pruning `target/criterion`, or criterion ignores empty folders.
 
 ### The release setup build must compile kani-cli exactly as `dist build` does
 
