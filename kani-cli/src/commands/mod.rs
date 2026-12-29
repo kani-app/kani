@@ -332,6 +332,9 @@ pub enum ReplCommand {
         /// Override a filter, repeatable (e.g. --filter content_rating=safe,suggestive)
         #[arg(long = "filter")]
         filters: Vec<String>,
+        /// Set a preference, repeatable (e.g. --pref language=en); others use their default
+        #[arg(long = "pref")]
+        prefs: Vec<String>,
         /// Also run the pre_request hook and show the request it produces
         #[arg(long)]
         with_hooks: bool,
@@ -346,6 +349,9 @@ pub enum ReplCommand {
         /// Override a filter, repeatable (e.g. --filter content_rating=safe,suggestive)
         #[arg(long = "filter")]
         filters: Vec<String>,
+        /// Set a preference, repeatable (e.g. --pref language=en); others use their default
+        #[arg(long = "pref")]
+        prefs: Vec<String>,
         /// Output HAR file path
         #[arg(long, short, default_value = "recorded.har")]
         output: String,
@@ -484,15 +490,31 @@ pub fn run(cli: Cli) -> Result<(), CliError> {
                 endpoint,
                 args,
                 filters,
+                prefs,
                 with_hooks,
-            } => crate::repl::request::run(&file, &endpoint, &args, &filters, with_hooks),
+            } => {
+                let inputs = crate::repl::resolve::Inputs {
+                    args,
+                    filters,
+                    prefs,
+                };
+                crate::repl::request::run(&file, &endpoint, &inputs, with_hooks)
+            }
             ReplCommand::Record {
                 file,
                 endpoint,
                 args,
                 filters,
+                prefs,
                 output,
-            } => crate::repl::record::run(&file, &endpoint, &args, &filters, &output),
+            } => {
+                let inputs = crate::repl::resolve::Inputs {
+                    args,
+                    filters,
+                    prefs,
+                };
+                crate::repl::record::run(&file, &endpoint, &inputs, &output)
+            }
         },
     }
 }

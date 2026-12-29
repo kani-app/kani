@@ -1171,8 +1171,8 @@ that declares a body, because sub-fetches do not send one.
 
 #### Variable Interpolation
 
-Inside `route`, `queries`, and `headers`, values wrapped in `$...$` are replaced with function
-arguments. Replacement is textual: `id-$manga_id$` sends `id-abc`, and text around a placeholder is
+Inside `route`, `page_url`, `queries`, `headers`, and `body`, values wrapped in `$...$` are replaced with
+function arguments or preferences. Replacement is textual: `id-$manga_id$` sends `id-abc`, and text around a placeholder is
 kept as written. Nothing is evaluated, so arithmetic on the numeric arguments `$page$` and
 `$page_size$` is refused at validation rather than sent as `2+1`: a value whose placeholders are all
 numeric arguments and whose other text is only numbers, operators and parentheses, with a number, a
@@ -1199,7 +1199,7 @@ Encoding is the same in both backends:
 | `$sort$` | chapter_list | The selected `chapter_sort` option id, or empty when none is selected |
 | `$manga_id$` | manga_details, chapter_list, pages | The manga identifier |
 | `$chapter_id$` | pages | The chapter identifier |
-| `$pref:key$` | any | Value of a user preference |
+| `$pref:key$` | any | Value of a user preference: what the user saved, else its declared `default`, else empty. The key may hold letters, digits, `_`, `.` and `-` |
 | `$<role>.<field>$` | manga_details, chapter_list, pages | Subfield of a composite ID declared in `id_encoding.<role>` (see [Composite ID Encoding](#composite-id-encoding) below) |
 
 #### Composite ID Encoding
@@ -1858,6 +1858,10 @@ preferences:
     options_ref: tags    # Resolve options from a top-level `option_sets` entry (see §3.4)
 ```
 
+**`default`** is the value the extension sees until the user saves one, in `pref("key")`, `$pref:key$` and
+`ctx.pref(key)` alike. An empty or omitted default is no value: `pref("key")` is `Null`. A value the user
+saved is used even when it is empty.
+
 **`secret: true`** hides the value in the UI (a password field) and nowhere else. The extension
 reads it like any other preference and may send it to any host it is allowed to contact (§7);
 the settings page says so under the field.
@@ -2237,7 +2241,7 @@ The `kani-cli validate` command checks:
    integer is skipped, and each page that skipped rows logs a warning with the count. The
    interpreted and generated backends behave the same way.
 7. **Variable references:** All `$variable$` references in routes and queries must correspond to available function arguments or preference keys.
-8. **Preference references:** All `$pref:key$` references must correspond to a declared preference.
+8. **Preference references:** All `$pref:key$` references in `route`, `page_url`, `queries`, `headers` and `body` must correspond to a declared preference.
 9. **Filter mapping:** every `filter_mapping` key must be a filter id, or the group part (before `:`) of a grouped checkbox id such as `genre:Action`. An unmatched key is an error rather than silently sending nothing.
 10. **No unused bindings:** Warn if a top-level binding is declared but never referenced.
 11. **`filter_format`:** `array_separator` must not be empty.

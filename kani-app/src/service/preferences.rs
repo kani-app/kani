@@ -34,20 +34,25 @@ impl AppService {
     }
 
     pub(crate) async fn reload_preferences(&self, source_id: i64) -> Result<()> {
-        let prefs = self.load_pref_map(source_id).await?;
-        if let Some(backend) = self.sources.get_backend(source_id) {
-            backend.update_preferences(prefs);
-        }
+        let Some(backend) = self.sources.get_backend(source_id) else {
+            return Ok(());
+        };
+        let declared = self
+            .get_source_pref_schema(source_id)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!(source_id, error = %e, "source preferences could not be listed");
+                Vec::new()
+            });
+        let prefs = Self::effective_preferences(&self.db, source_id, &declared).await?;
+        backend.update_preferences(prefs);
         Ok(())
     }
 
-    pub(crate) async fn load_pref_map(&self, source_id: i64) -> Result<HashMap<String, String>> {
-        Self::load_pref_map_static(&self.db, source_id).await
-    }
-
-    pub(super) async fn load_pref_map_static(
+    pub(super) async fn effective_preferences(
         db: &SqlitePool,
         source_id: i64,
+        declared: &[kani_core::PreferenceSpec],
     ) -> Result<HashMap<String, String>> {
         let raw = sqlx::query!(
             "SELECT key, value FROM source_preferences WHERE source_id = ?",
@@ -61,7 +66,12 @@ impl AppService {
             map.insert(row.key, row.value);
         }
 
-        Ok(map)
+        Ok(kani_yaml::effective_preferences(
+            declared
+                .iter()
+                .map(|p| (p.key.as_str(), p.default.as_str())),
+            map,
+        ))
     }
 
     pub async fn append_pref_list_item(

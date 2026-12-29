@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -348,7 +348,8 @@ impl SourceHost<'_> {
             preferences,
             program,
         } = prepared;
-        let backend = self.build(id, &metadata, program).await?;
+        let declared = preferences.as_deref().unwrap_or_default();
+        let backend = self.build(id, &metadata, declared, program).await?;
         match host_of(&metadata.base_url) {
             Some(host) => self.smart_client.declare_source(
                 id,
@@ -370,10 +371,10 @@ impl SourceHost<'_> {
         &self,
         id: i64,
         metadata: &ExtensionMetadata,
+        declared: &[kani_core::PreferenceSpec],
         program: Program,
     ) -> Result<SourceBackend> {
-        let preferences: HashMap<String, String> =
-            AppService::load_pref_map_static(self.db, id).await?;
+        let preferences = AppService::effective_preferences(self.db, id, declared).await?;
         let client = super::local_network::client_for(self.db, id, self.smart_client).await;
         let browser_enabled =
             sqlx::query_scalar!("SELECT browser_enabled FROM sources WHERE id = ?", id)

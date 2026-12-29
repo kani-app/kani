@@ -53,6 +53,17 @@ fn seed(origin: &TestOrigin) {
 /// path 2 — interpreted. Parse the fixture YAML, retarget its base_url at the
 /// origin, wrap in a `YamlSource`.
 fn interpreted(origin_base: &str) -> SourceBackend {
+    interpreted_with(origin_base, &[])
+}
+
+fn saved(prefs: &[(&str, &str)]) -> HashMap<String, String> {
+    prefs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+fn interpreted_with(origin_base: &str, prefs: &[(&str, &str)]) -> SourceBackend {
     let mut config =
         kani_yaml::parse_and_validate(FIXTURE_YAML, std::path::Path::new("fixture-gen.yaml"))
             .expect("fixture-gen.yaml must validate");
@@ -64,7 +75,7 @@ fn interpreted(origin_base: &str) -> SourceBackend {
             .with_allow_loopback_egress(true),
         Arc::new(InMemoryCache::new()),
         "fixture-gen:".into(),
-        HashMap::new(),
+        saved(prefs),
         false,
     )))
 }
@@ -72,6 +83,10 @@ fn interpreted(origin_base: &str) -> SourceBackend {
 /// path 1 — compiled. Load the codegen'd component, inject the origin as the
 /// `base_url` preference its (generated) request-builders read.
 fn compiled(origin_base: &str) -> Option<SourceBackend> {
+    compiled_with(origin_base, &[])
+}
+
+fn compiled_with(origin_base: &str, prefs: &[(&str, &str)]) -> Option<SourceBackend> {
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -90,7 +105,7 @@ fn compiled(origin_base: &str) -> Option<SourceBackend> {
     let instance_pre = rt.instantiate_pre(&component).unwrap();
     let engine = rt.engine().clone();
 
-    let mut prefs = HashMap::new();
+    let mut prefs = saved(prefs);
     prefs.insert("base_url".to_string(), origin_base.to_string());
 
     Some(SourceBackend::Wasm(Box::new(WasmSource::new(
@@ -323,6 +338,42 @@ async fn awkward_ids_are_encoded_identically_on_the_wire() {
 }
 
 #[tokio::test]
+async fn preferences_fill_every_part_of_a_request_on_both_backends() {
+    let origin = TestOrigin::start().await;
+    seed(&origin);
+    let path = "/popular%2Fx%20y";
+    origin.set(path, Response::html(ITEMS_HTML));
+    let prefs = [("order", "a b/1"), ("path-suffix", "/x y")];
+    let Some(w) = compiled_with(&origin.base(), &prefs) else {
+        return;
+    };
+    let y = interpreted_with(&origin.base(), &prefs);
+
+    for (name, backend) in [("interpreted", &y), ("compiled", &w)] {
+        let hits = origin.hits(path);
+        backend.get_popular_manga(1, 20, &[]).await.unwrap();
+        assert_eq!(origin.hits(path), hits + 1, "{name} encodes the path");
+        let sent = origin.last_request(path).unwrap();
+        assert_eq!(
+            sent.query_param("order").as_deref(),
+            Some("a+b%2F1"),
+            "{name}"
+        );
+        assert_eq!(
+            sent.query_param("sorted").as_deref(),
+            Some("by-a+b%2F1"),
+            "{name}"
+        );
+        assert_eq!(sent.header("x-order"), Some("by a b/1"), "{name}");
+
+        backend.search_manga("q", 1, 20, &[]).await.unwrap();
+        let sent = origin.last_request("/search").unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&sent.body).unwrap();
+        assert_eq!(body["order"], "a b/1", "{name}");
+    }
+}
+
+#[tokio::test]
 async fn request_bodies_are_byte_identical_on_both_backends() {
     let origin = TestOrigin::start().await;
     seed(&origin);
@@ -339,7 +390,7 @@ async fn request_bodies_are_byte_identical_on_both_backends() {
     assert_eq!(y_req.header("content-type"), Some("application/json"));
     assert_eq!(
         String::from_utf8(y_req.body.clone()).unwrap(),
-        r#"{"label":"p1","page":1,"q":"say \"hi\" \\ back\nnext é 🐉"}"#
+        r#"{"label":"p1","order":"","page":1,"q":"say \"hi\" \\ back\nnext é 🐉"}"#
     );
     assert_eq!(
         w_req.body, y_req.body,

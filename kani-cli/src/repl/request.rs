@@ -4,12 +4,11 @@ use crate::repl::{resolve, test_cmd};
 pub fn run(
     file: &str,
     endpoint: &str,
-    args: &[String],
-    filters: &[String],
+    inputs: &resolve::Inputs,
     with_hooks: bool,
 ) -> Result<(), CliError> {
     let (ext, ep) = test_cmd::load_endpoint(file, endpoint)?;
-    let resolved = resolve::resolve(&ext, &ep, endpoint, args, filters)?;
+    let resolved = resolve::resolve(&ext, &ep, endpoint, inputs)?;
 
     println!(
         "{} {}",
@@ -34,7 +33,7 @@ pub fn run(
             .build()
             .map_err(|e| CliError::Other(format!("runtime: {e}")))?;
         let hooked = runtime.block_on(async {
-            let state = test_cmd::host_state_for(&ext)?;
+            let state = test_cmd::host_state_for(&ext, resolved.preferences.clone())?;
             crate::repl::resolve::apply_pre_request(&state, &resolved.request)
         })?;
         println!();
@@ -48,6 +47,10 @@ pub fn run(
             println!("  {k}: {v}");
         }
     }
+    if let Some(body) = &resolved.request.body {
+        println!("body ({}):", body.content_type);
+        println!("  {}", String::from_utf8_lossy(&body.bytes));
+    }
     Ok(())
 }
 
@@ -55,6 +58,7 @@ fn hooked_url(req: &kani_shared::ast::RequestDef) -> String {
     resolve::ResolvedRequest {
         request: req.clone(),
         filters: Vec::new(),
+        preferences: Default::default(),
     }
     .url()
 }

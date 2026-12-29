@@ -19,6 +19,7 @@ path = "src/main.rs"
 [dev-dependencies]
 insta = { version = "1", features = ["yaml"] }
 tempfile = "3"
+kani-core = { path = "../kani-core", features = ["test-util"] }
 
 [dependencies]
 clap        = { version = "4", features = ["derive"] }

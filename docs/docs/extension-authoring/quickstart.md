@@ -55,8 +55,15 @@ The endpoint may be `popular`, `search`, `manga_details`, `chapter_list`, or `pa
 cargo run -p kani-cli -- repl record my-source.yaml chapter_list manga_id=abc page=1 --output chapters.har
 ```
 
-A source that declares `id_encoding` needs the encoded field instead of the whole ID, for example
-`manga.hid=abc` for a route containing `$manga.hid$`.
+A source that declares `id_encoding` takes the whole ID, as Kani stores it. To try a part on its own, name
+it instead, for example `manga.hid=abc` for a route containing `$manga.hid$`.
+
+Preferences have their declared defaults. Set one with `--pref`, and check what will be sent without
+sending it:
+
+```bash
+cargo run -p kani-cli -- repl request my-source.yaml popular --pref language=fr
+```
 
 ### Sources that need the browser
 
