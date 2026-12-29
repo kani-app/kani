@@ -31,7 +31,7 @@ later.
 
 ## Scheduled backups
 
-**Settings → Storage** configures daily or weekly backup jobs, UTC execution time, destination,
+**Settings → Library** configures daily or weekly backup jobs, UTC execution time, destination,
 retention count, and optional encryption. The destination must be writable by the server process.
 
 In Docker, mount the destination as a persistent volume. A path inside the container's disposable

@@ -68,7 +68,7 @@ Effective permissions are intersected with the owner's current permissions, so r
 reduces long-lived token access.
 
 Use separate tokens per client, set an expiry where available, name the device or integration, and
-revoke unused tokens from **Settings → Clients**.
+revoke unused tokens from **Settings → Clients & API tokens**.
 
 ## Key management
 

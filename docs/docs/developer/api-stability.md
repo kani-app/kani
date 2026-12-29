@@ -71,7 +71,7 @@ that works with no server at all:
 
 ```text
 kani-cli new        kani-cli validate    kani-cli archive-verify
-kani-cli generate   kani-cli build
+kani-cli generate   kani-cli build       kani-cli check
 ```
 
 `archive-verify` is stable because it re-hashes every file `ARCHIVE.json` claims and exits

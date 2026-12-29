@@ -22,7 +22,7 @@ catalogue.
 
 ## Start here
 
-- [Quickstart](getting-started/quickstart.md) — build and run Kani with Docker Compose.
+- [Quickstart](getting-started/quickstart.md) — run Kani with Docker Compose.
 - [Library guide](user/library.md) — browse, organise, and search your collection.
 - [Settings guide](user/settings.md) — find account and server controls.
 - [Administration](admin/configuration.md) — configure and operate an instance.

@@ -10,14 +10,15 @@
 The Docker image uses `/data` and `/library`. Binary installations use `KANI_DATA_DIR` and the
 library setting or `KANI_LIBRARY_DIR` override.
 
-## Volumes
+**Settings → Storage** shows disk usage and runs the library integrity check.
 
-**Settings → Storage** can define and inspect storage volumes. Use volumes to place different data
-on appropriate disks and review free space before moving or importing a large library. Paths are
-resolved on the server, not in the administrator's browser.
+## Moving the library
 
-Changing a path does not make existing files teleport. Use Kani's supported path migration flow
-and review its preview. A target that matches no files or collides with existing data is rejected.
+Change the library path under **Settings → Advanced**. Paths are resolved on the server, not in the
+administrator's browser. Check free space on the target first.
+
+Changing the path does not move existing files. Kani offers to migrate the stored paths: review its
+preview. A target that matches no files or collides with existing data is rejected.
 
 ## SQLite
 

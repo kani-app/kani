@@ -66,6 +66,6 @@ Follow the published correction or withdrawal policy.
 
 ## Documentation release
 
-The docs workflow builds strictly and deploys versioned documentation from the configured release
-branch with Mike. Every authored page must be in `mkdocs.yml`; a page missing from navigation can
+The docs workflow builds strictly and deploys one site to GitHub Pages when `docs/` changes on `main`.
+The site is not versioned. Every authored page must be in `mkdocs.yml`; a page missing from navigation can
 otherwise build without being discoverable.

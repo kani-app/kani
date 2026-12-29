@@ -5,7 +5,7 @@ for local-password login when those features are disabled.
 
 ## Configure transport
 
-Open **Settings → Email** with advanced-settings permission and enter the host, port, credentials,
+Open **Settings → Email / SMTP** with advanced-settings permission and enter the host, port, credentials,
 sender identity, and transport-security mode shown by the running version. Common ports are 587
 for STARTTLS and 465 for implicit TLS, but use the provider's documented values.
 

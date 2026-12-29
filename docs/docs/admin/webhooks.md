@@ -29,10 +29,12 @@ blocked targets are rejected rather than treated as an internal integration chan
   "event": "chapter.downloaded",
   "timestamp": "<RFC3339 timestamp>",
   "data": {
-    "chapter_id": 42,
-    "manga_id": 7,
-    "manga_name": "Example Manga",
-    "chapter_name": "Chapter 1"
+    "chapter_downloaded": {
+      "chapter_id": 42,
+      "manga_id": 7,
+      "manga_name": "Example Manga",
+      "chapter_name": "Chapter 1"
+    }
   }
 }
 ```

@@ -26,7 +26,7 @@ Recurring jobs are registered by kind and dispatched by the central scheduler. C
 the relevant settings section rather than creating an external cron loop:
 
 - Scans under **Settings → Scan**.
-- Scheduled backups under **Settings → Storage**.
+- Scheduled backups under **Settings → Library**.
 - Tracker behavior under **Settings → Trackers**.
 - Retention, audit pruning, integrity, thumbnails, and related work under
   **Settings → Maintenance**.

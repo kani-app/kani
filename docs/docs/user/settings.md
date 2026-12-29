@@ -14,7 +14,7 @@ labels, defaults, ranges, and validation.
 | Section | Purpose |
 |---|---|
 | General | Theme, density, language-facing UI preferences, shortcuts, and custom themes |
-| Library | Categories plus Kani and Tachiyomi/Mihon import/export workflows |
+| Library | Categories, backup, restore and backup scheduling, and Tachiyomi/Mihon import |
 | Collections | Define reusable library collections |
 | Manga management | Pending imports, duplicate review, and orphaned titles |
 | Scanlators | Global scanlator priority and blocking preferences |
@@ -28,21 +28,21 @@ labels, defaults, ranges, and validation.
 
 | Section | Purpose |
 |---|---|
-| Email | SMTP transport, sender identity, test delivery, and mail-dependent features |
+| Email / SMTP | SMTP transport, sender identity, test delivery, and mail-dependent features |
 | Webhooks | Endpoints, event selection, secrets, overrides, and delivery history |
-| Advanced | Library paths and advanced runtime behavior |
-| Storage | Volumes, capacity, archives, and backup scheduling |
-| Maintenance | Retention, integrity, thumbnails, and recurring upkeep |
-| Server | Registration, update, and server-wide administration |
-| Source health | Enabled-source status, circuit breakers, browser support, and reload controls |
+| Advanced | Library path, solver, self-registration, and other low-level options |
+| Storage | Disk usage and library integrity check |
+| Maintenance | Retention, integrity, thumbnails, login limits, session timeout, and recurring upkeep |
+| Lifecycle | Restart or stop the server, and cancel all downloads |
+| Sources health | Enabled-source status, circuit breakers, browser support, and reload controls |
 | Diagnostics | Database, storage, jobs, bandwidth, browser, errors, and support information |
 
 ## Account sections
 
 | Section | Purpose |
 |---|---|
-| Account | Profile, password, active sessions, and sign-out controls |
-| Clients | General API tokens and OPDS reader tokens |
+| My Account | Profile, password, active sessions, and sign-out controls |
+| Clients & API tokens | General API tokens and OPDS reader tokens |
 | Security | Two-factor authentication, backup codes, and security state |
 
 ## Saving and restart behavior

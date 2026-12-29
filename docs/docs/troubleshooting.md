@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with the server log, **Settings → Diagnostics**, **Settings → Source health**, and the jobs
+Start with the server log, **Settings → Diagnostics**, **Settings → Sources health**, and the jobs
 page. Record the Kani commit or release, deployment type, and time of the failure before changing
 state.
 
@@ -53,7 +53,7 @@ restarts can hide the process or job that holds the transaction.
 
 ## A source fails
 
-1. Open **Settings → Source health** and identify load, circuit-breaker, browser, or network state.
+1. Open **Settings → Sources health** and identify load, circuit-breaker, browser, or network state.
 2. Check whether the upstream site is reachable from the server.
 3. Refresh the trusted repository and review an available update.
 4. For browser-based sources, use **Test connection** in Settings → Advanced to confirm the solver
@@ -68,7 +68,7 @@ small sanitized response fixture when reporting it; do not include cookies or so
 ## Downloads fail or remain queued
 
 Inspect the download entry and its background job. A circuit-open source, rate limit, disk warning,
-missing volume, locked file, or invalid page payload requires a different remedy.
+missing library directory, locked file, or invalid page payload requires a different remedy.
 
 Avoid repeatedly retrying the whole queue. Test one chapter after fixing the underlying issue.
 Pending deletion is retried by tracked work; do not manually remove unrelated library paths.

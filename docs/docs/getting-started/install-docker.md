@@ -21,9 +21,15 @@ cosign verify ghcr.io/kani-app/kani:latest \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
 ```
 
-To build from source instead — required before `v1.0.0` exists and `latest` first resolves, or
-to run an unreleased change — replace the `image:` line in `docker-compose.yml` with the
-commented-out `build:` block right above it, then:
+To build from source instead, for example to run an unreleased change, replace the `image:` line in
+`docker-compose.yml` with:
+
+```yaml
+    build:
+      context: .
+```
+
+Then build and start it:
 
 ```bash
 git checkout <release-tag>
@@ -95,7 +101,7 @@ network, leave Kani listening on `0.0.0.0` and publish the host port only where 
 | `KANI_BIND` | `0.0.0.0:8242` | Listen address and port |
 | `KANI_DATA_DIR` | process working directory | Database and generated-key directory |
 | `KANI_LIBRARY_DIR` | setting value | Override the library directory at startup |
-| `KANI_STATIC_DIR` | `static` | Frontend asset directory for nonstandard binary layouts |
+| `KANI_STATIC_DIR` | *(unset)* | Serve the frontend from this directory instead of the copy embedded in the binary |
 | `KANI_SECURE_COOKIES` | `false` | Mark cookies Secure; enable behind HTTPS |
 | `KANI_CORS_ORIGIN` | request origin | Restrict browser API access to one origin |
 | `KANI_PUBLIC_INSTANCE` | `false` | Enable the internet-facing hardened profile |
@@ -105,7 +111,7 @@ network, leave Kani listening on `0.0.0.0` and publish the host port only where 
 | `KANI_SECRET_KEY_FILE` | — | Read the credential key from a mounted secret |
 | `KANI_PROXY_SECRET` | generated file | Base64url 32-byte image-proxy signing key |
 | `KANI_LOG_FORMAT` | `text` | `text` or structured `json` output |
-| `RUST_LOG` | `error` | `tracing` filter |
+| `RUST_LOG` | `info`, with noisy libraries at `warn` | `tracing` filter |
 
 See [Configuration](../admin/configuration.md) for rate limits, browser support, extension
 installation policy, database pools, and which values should instead be changed in the UI.
@@ -132,8 +138,8 @@ its key.
 The image health check calls `GET /health`. Kani also exposes `/healthz`, `/ready`, and `/readyz`;
 readiness can fail while the process is still alive.
 
-Exit code 0 is a clean shutdown. Exit code 42 requests a supervised restart, which
-`restart: unless-stopped` handles.
+Exit code 0 is a clean shutdown. Exit code 42 requests a restart, which the image's entrypoint handles
+by starting Kani again inside the same container. Outside the image, a supervisor must do this.
 
 ## Upgrade
 
