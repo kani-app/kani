@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798462789630,
+  "lastUpdate": 1798534963831,
   "repoUrl": "https://github.com/kani-app/kani",
   "entries": {
     "Benchmark": [
@@ -509,6 +509,40 @@ window.BENCHMARK_DATA = {
             "name": "blueprint_eval/json_200_rows",
             "value": 741790,
             "range": "± 23101",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "ArloB",
+            "username": "ArloB",
+            "email": "arlo.burke2@gmail.com"
+          },
+          "committer": {
+            "name": "ArloB",
+            "username": "ArloB",
+            "email": "arlo.burke2@gmail.com"
+          },
+          "id": "3fee5f5a7fbe9d81e1dcbe390843857965e8aad6",
+          "message": "fix: stop imports waiting for covers and repair two CI workflows\n\nImporting a backup downloaded each cover before moving to the next series,\nwaiting up to 30 seconds for every one it could not fetch. Leave covers to\nthe existing background task. This also removes about 39% of the test time\nin CI, where 17 import tests waited 60 seconds each.\n\nRefresh the CI cache daily, so a quiet week no longer leaves every pull\nrequest building from nothing.\n\nRemove the criterion folders that rust-cache restores without their files.\nThey made criterion print an error into its results, which failed every\nbenchmark run that restored a cache. Raise the slowdown alert to 200%,\nbecause shared runners vary by more than the old margin allows.\n\nKANI-119\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01Htf8Ke4SLbDw9XnLbBqj9W",
+          "timestamp": "2026-12-29T08:59:16Z",
+          "url": "https://github.com/kani-app/kani/commit/3fee5f5a7fbe9d81e1dcbe390843857965e8aad6"
+        },
+        "date": 1798534963255,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "blueprint_eval/html_200_rows",
+            "value": 2651561,
+            "range": "± 82035",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "blueprint_eval/json_200_rows",
+            "value": 782065,
+            "range": "± 4596",
             "unit": "ns/iter"
           }
         ]
