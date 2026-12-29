@@ -754,6 +754,15 @@ impl SmartClient {
         self.rate_states.remove(&base_domain(domain));
     }
 
+    pub fn release_domain(&self, domain: &str, other_hosts: &[String]) {
+        let base = base_domain(domain);
+        if other_hosts.iter().any(|host| base_domain(host) == base) {
+            return;
+        }
+        self.deregister_rate_limit(domain);
+        self.deregister_identified_domain(domain);
+    }
+
     /// Sends [`CLIENT_USER_AGENT`] to the base domain of `domain` on requests that carry no
     /// User-Agent of their own.
     pub fn register_identified_domain(&self, domain: &str) {
@@ -2386,6 +2395,18 @@ mod tests {
         );
         client.deregister_rate_limit("api.example.com");
         assert!(client.rate_states.get("example.com").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_domain_is_released_with_its_last_user() {
+        let client = SmartClient::new(None).unwrap();
+        client.register_identified_domain("api.example.com");
+
+        client.release_domain("api.example.com", &["www.example.com".into()]);
+        assert!(client.identified_domains.contains("example.com"));
+
+        client.release_domain("api.example.com", &["www.other.com".into()]);
+        assert!(!client.identified_domains.contains("example.com"));
     }
 
     #[test]

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE sources SET deleted_at = NULL, enabled = 1 WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "acf6cf73409604420e7f144ebefe9ce5830828b0ef21bd3d41cc1dd7293c1747"
+}

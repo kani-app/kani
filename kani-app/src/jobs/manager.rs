@@ -1198,6 +1198,11 @@ impl JobManager {
         self.per_source_semaphores.remove(&source_id);
     }
 
+    pub(crate) fn forget_source(&self, source_id: i64) {
+        self.per_source_semaphores.remove(&source_id);
+        self.circuit_breakers.remove(&source_id);
+    }
+
     pub(crate) fn invalidate_all_source_semaphores(&self) {
         self.per_source_semaphores.clear();
     }

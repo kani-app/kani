@@ -14,6 +14,15 @@ Kani uses [Semantic Versioning](https://semver.org/).
   that were already marked wrongly.
 - The library showed a series' old source status for up to 30 seconds after a source was deleted or
   reinstalled, or the series was migrated.
+- A deleted YAML source came back, switched off, at the next restart. Deleting a source now removes
+  its file in either format, and startup no longer brings a deleted source back.
+- Installing a source with the id of a deleted one gave it the deleted source's local network access,
+  preferences and other settings. Deleting a source now clears them, and the upgrade clears them for
+  sources that are already deleted.
+- If a source's file could not be removed, the source kept running and could not be deleted again.
+  It now stays listed, with the error shown, until the delete succeeds.
+- Turning off a source removed the rate limit of every other source on the same domain.
+- A reinstall that Kani finished after a crash left the source switched off.
 
 ## [1.1.0] - 2026-12-11
 

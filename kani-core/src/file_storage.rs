@@ -167,6 +167,16 @@ pub async fn delete_yaml_file(wasm_storage_path: &str, name: &str) -> Result<()>
     Ok(())
 }
 
+pub async fn delete_artifacts(wasm_storage_path: &str, name: &str) -> Result<()> {
+    delete_yaml_file(wasm_storage_path, name).await?;
+    delete_wasm_file(wasm_storage_path, name).await?;
+    let dir = std::path::Path::new(wasm_storage_path);
+    if dir.exists() {
+        sync_dir(dir).await?;
+    }
+    Ok(())
+}
+
 /// The two formats a source's artifact can take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArtifactFormat {
@@ -304,16 +314,22 @@ pub async fn stage_install(
     Ok(staged)
 }
 
+#[derive(Debug, Default)]
+pub struct InstallRecovery {
+    pub report: Vec<String>,
+    pub completed: Vec<String>,
+}
+
 /// Resolves installs a crash interrupted, before anything reads the artifacts. For each journal:
 /// staged bytes matching its digest are moved into place (the install completes); an artifact
 /// already in place with that digest means only cleanup was left; otherwise the install is rolled
-/// back and the previous artifact stands. Staged files with no journal are deleted. Returns one
-/// line per source it acted on.
-pub async fn recover_interrupted_installs(wasm_storage_path: &str) -> Result<Vec<String>> {
+/// back and the previous artifact stands. Staged files with no journal are deleted. The report
+/// has one line per source it acted on.
+pub async fn recover_interrupted_installs(wasm_storage_path: &str) -> Result<InstallRecovery> {
     let dir = PathBuf::from(wasm_storage_path);
-    let mut report = Vec::new();
+    let mut recovery = InstallRecovery::default();
     let Ok(mut entries) = fs::read_dir(&dir).await else {
-        return Ok(report);
+        return Ok(recovery);
     };
     let mut journals = Vec::new();
     let mut staged_files = Vec::new();
@@ -346,7 +362,9 @@ pub async fn recover_interrupted_installs(wasm_storage_path: &str) -> Result<Vec
         };
         let (Some(journal), Some(format)) = (journal, format) else {
             remove_if_present(&journal_path).await?;
-            report.push(format!("{name}: unreadable install journal discarded"));
+            recovery
+                .report
+                .push(format!("{name}: unreadable install journal discarded"));
             continue;
         };
         let install = StagedInstall {
@@ -360,17 +378,21 @@ pub async fn recover_interrupted_installs(wasm_storage_path: &str) -> Result<Vec
         if digest_of(staged_path.clone()).await.as_deref() == Some(journal.sha256.as_str()) {
             install.commit_files().await?;
             install.finish().await?;
-            report.push(format!(
+            recovery.completed.push(name.clone());
+            recovery.report.push(format!(
                 "{name}: completed the interrupted install of {}",
                 journal.version
             ));
         } else if digest_of(target_path).await.as_deref() == Some(journal.sha256.as_str()) {
             remove_if_present(&install.path(format.other().ext())).await?;
             install.finish().await?;
-            report.push(format!("{name}: finished cleanup for {}", journal.version));
+            recovery.completed.push(name.clone());
+            recovery
+                .report
+                .push(format!("{name}: finished cleanup for {}", journal.version));
         } else {
             install.abandon().await?;
-            report.push(format!(
+            recovery.report.push(format!(
                 "{name}: rolled back the interrupted install of {}",
                 journal.version
             ));
@@ -380,16 +402,16 @@ pub async fn recover_interrupted_installs(wasm_storage_path: &str) -> Result<Vec
     for path in staged_files {
         if path.exists() {
             remove_if_present(&path).await?;
-            report.push(format!(
+            recovery.report.push(format!(
                 "{}: discarded a staged file with no journal",
                 path.display()
             ));
         }
     }
-    if !report.is_empty() {
+    if !recovery.report.is_empty() {
         sync_dir(&dir).await?;
     }
-    Ok(report)
+    Ok(recovery)
 }
 
 /// Validates that the bytes start with WASM magic bytes.
