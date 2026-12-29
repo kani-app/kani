@@ -27,6 +27,7 @@ impl SourceRegistry {
             .collect()
     }
 
+    #[cfg(any(test, feature = "test-util"))]
     pub fn insert(&self, id: i64, backend: SourceBackend) {
         match self.slots.get(&id) {
             Some(slot) => slot.store(Arc::new(backend)),

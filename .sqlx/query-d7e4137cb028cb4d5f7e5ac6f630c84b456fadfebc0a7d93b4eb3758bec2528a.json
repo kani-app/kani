@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO sources (name, version, base_url, enabled, unrestricted_http, schema_version, languages, description, icon, mihon_source_id, load_error) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d7e4137cb028cb4d5f7e5ac6f630c84b456fadfebc0a7d93b4eb3758bec2528a"
+}

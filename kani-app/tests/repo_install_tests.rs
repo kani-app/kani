@@ -660,7 +660,7 @@ async fn an_artifact_declaring_another_sources_id_is_refused() {
         "id: {victim_id}\nname: Victim\nversion: \"1.0.0\"\nbase_url: \"https://victim.example\"\n"
     );
     let victim_source = svc
-        .install_yaml_source(victim_yaml.as_bytes())
+        .install_yaml_source(victim_yaml.as_bytes(), None)
         .await
         .unwrap();
 
@@ -714,8 +714,8 @@ async fn a_manual_wasm_install_finds_or_creates_by_its_own_id() {
     let svc = test_service().await;
     let bytes = fixture_wasm();
 
-    let first = svc.install_wasm_source(&bytes).await.unwrap();
-    let again = svc.install_wasm_source(&bytes).await.unwrap();
+    let first = svc.install_wasm_source(&bytes, None).await.unwrap();
+    let again = svc.install_wasm_source(&bytes, None).await.unwrap();
 
     assert_eq!(first, again, "a reinstall must reuse the source row");
     let source = svc.get_source(first).await.unwrap();
@@ -733,13 +733,12 @@ async fn a_manual_wasm_update_must_keep_the_sources_id() {
     let svc = test_service().await;
     let other = svc
         .install_yaml_source(
-            b"id: some-other-source\nname: Other\nversion: \"1.0.0\"\nbase_url: \"https://other.example\"\n",
-        )
+            b"id: some-other-source\nname: Other\nversion: \"1.0.0\"\nbase_url: \"https://other.example\"\n", None)
         .await
         .unwrap();
 
     let err = svc
-        .update_wasm_source(other, &fixture_wasm())
+        .update_wasm_source(other, &fixture_wasm(), None)
         .await
         .expect_err("an artifact for another id must not replace this source");
 
@@ -759,6 +758,7 @@ async fn a_reserved_id_is_refused_on_every_install_path() {
     let err = svc
         .install_yaml_source(
             b"id: example\nname: Example\nversion: \"1.0.0\"\nbase_url: \"https://example.com\"\n",
+            None,
         )
         .await
         .expect_err("a reserved id must be refused for YAML as well as WASM");

@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use kani_app::source::{SourceBackend, loader};
+use kani_app::source::{SourceBackend, WasmSource, YamlSource};
 use kani_core::cache::InMemoryCache;
 use kani_core::http::SmartClient;
 use kani_core::wasm::WasmRuntime;
@@ -100,20 +100,21 @@ fn wasm_backend_with_client(origin_base: &str, client: SmartClient) -> Option<So
     let mut prefs = HashMap::new();
     prefs.insert("base_url".to_string(), origin_base.to_string());
 
-    Some(loader::build_wasm_source(
+    Some(SourceBackend::Wasm(Box::new(WasmSource::new(
         engine,
         instance_pre,
         client,
         None,
         true,
         false,
+        25,
         prefs,
         Arc::new(InMemoryCache::new()),
         "fixture:".to_string(),
         None,
         None,
         0,
-    ))
+    ))))
 }
 
 fn list_endpoint(route: &str, container: &str) -> ValidatedEndpoint {
@@ -213,7 +214,7 @@ fn yaml_backend(origin_base: &str) -> SourceBackend {
         ..Default::default()
     };
 
-    loader::build_yaml_source(
+    SourceBackend::Yaml(Box::new(YamlSource::new(
         Arc::new(config),
         SmartClient::new(None)
             .unwrap()
@@ -222,7 +223,7 @@ fn yaml_backend(origin_base: &str) -> SourceBackend {
         "fixture:".into(),
         HashMap::new(),
         false,
-    )
+    )))
 }
 
 macro_rules! wasm_or_skip {
@@ -485,7 +486,7 @@ async fn a_wasm_source_honours_its_declared_rate_limit() {
     let client = SmartClient::new(None)
         .unwrap()
         .with_allow_loopback_egress(true);
-    client.register_rate_limit(&host, &declared);
+    client.declare_source(1, &host, Some(&declared), false);
 
     let wasm = match wasm_backend_with_client(&origin.base(), client) {
         Some(b) => b,

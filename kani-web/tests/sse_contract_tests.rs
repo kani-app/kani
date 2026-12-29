@@ -116,7 +116,7 @@ fn app_event_samples() -> Vec<AppEvent> {
         AppEvent::SourceInstalled {
             source_id: 1,
             source_name: "Src".into(),
-            from_repo: "repo".into(),
+            from_repo: Some("repo".into()),
         },
         AppEvent::RepoRefreshed {
             repo_id: 1,

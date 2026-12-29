@@ -109,7 +109,8 @@ metadata:
 ```
 
 The host enforces these limits around extension requests. Do not set them above what the upstream
-service permits.
+service permits. They apply as soon as the extension is installed, updated or reloaded. When several
+running sources use one domain, the lowest `rps` among them applies.
 
 ## Endpoints
 

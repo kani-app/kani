@@ -1,192 +1,8 @@
 use super::*;
 use crate::ids::UserId;
 use crate::models::SourceHealthRow;
-use crate::source::loader;
-use sqlx::Row as _;
 
 const DEFAULT_GLOBAL_SEARCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6);
-
-pub(super) fn compile_pure_registry(
-    metadata: &kani_shared::ExtensionMetadata,
-) -> Option<std::sync::Arc<kani_core::scripting::PureFunctionRegistry>> {
-    if metadata.scripts.is_empty() {
-        return None;
-    }
-    match kani_core::scripting::PureFunctionRegistry::compile(&metadata.scripts) {
-        Ok(reg) => Some(std::sync::Arc::new(reg)),
-        Err(e) => {
-            tracing::warn!(
-                source = %metadata.id,
-                "Failed to compile pure scripts, running without script support: {e}"
-            );
-            None
-        }
-    }
-}
-
-fn host_of(url: &str) -> Option<String> {
-    url::Url::parse(url)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_owned))
-}
-
-async fn may_load_at_startup(
-    db: &SqlitePool,
-    name: &str,
-    completed_installs: &[String],
-) -> Result<bool> {
-    let deleted = sqlx::query_scalar!(
-        "SELECT id FROM sources WHERE name = ? AND deleted_at IS NOT NULL",
-        name
-    )
-    .fetch_optional(db)
-    .await?;
-    let Some(id) = deleted else {
-        return Ok(true);
-    };
-    if !completed_installs.iter().any(|done| done == name) {
-        tracing::warn!(
-            "Ignoring a file for the deleted source '{name}'. Install the source again to use it"
-        );
-        return Ok(false);
-    }
-    sqlx::query!(
-        "UPDATE sources SET deleted_at = NULL, enabled = 1 WHERE id = ?",
-        id
-    )
-    .execute(db)
-    .await?;
-    Ok(true)
-}
-
-pub(super) async fn may_run(db: &SqlitePool, id: i64) -> Result<bool> {
-    let status = sqlx::query_scalar!(
-        "SELECT status AS \"status!: String\" FROM source_status WHERE id = ?",
-        id
-    )
-    .fetch_optional(db)
-    .await?;
-    Ok(matches!(status.as_deref(), Some("on" | "failed")))
-}
-
-async fn read_wasm_extension(
-    path: &std::path::Path,
-    wasm_runtime: &WasmRuntime,
-    smart_client: &kani_core::http::SmartClient,
-) -> std::result::Result<
-    (
-        kani_shared::ExtensionMetadata,
-        Option<Vec<kani_core::PreferenceSpec>>,
-    ),
-    String,
-> {
-    let bytes = tokio::fs::read(path).await.map_err(|e| e.to_string())?;
-    let component = wasm_runtime
-        .compile_component(&bytes)
-        .map_err(|e| e.to_string())?;
-    let mut inst = kani_core::sources::SourceInstance::new(smart_client.clone(), None, false);
-    inst.load(wasm_runtime.engine(), &component, wasm_runtime.linker())
-        .await
-        .map_err(|e| e.to_string())?;
-    let raw = inst.get_metadata().await.map_err(|e| e.to_string())?;
-    let schema = inst.get_preferences().await.ok();
-    let metadata =
-        serde_json::from_str(&raw).map_err(|e| format!("invalid extension metadata: {e}"))?;
-    Ok((metadata, schema))
-}
-
-async fn record_unreadable_file(db: &SqlitePool, name: &str, reason: &str) -> Result<()> {
-    sqlx::query!(
-        "INSERT INTO sources (name, version, base_url, enabled, unrestricted_http, load_error) \
-         VALUES (?, '0.0.0', '', 1, 0, ?) \
-         ON CONFLICT(name) DO UPDATE SET load_error = excluded.load_error",
-        name,
-        reason
-    )
-    .execute(db)
-    .await?;
-    Ok(())
-}
-
-pub(super) fn register_client_identity(
-    client: &kani_core::http::SmartClient,
-    metadata: &kani_shared::ExtensionMetadata,
-) {
-    if !metadata.identify_client {
-        return;
-    }
-    if let Some(host) = url::Url::parse(&metadata.base_url)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_owned))
-    {
-        client.register_identified_domain(&host);
-    }
-}
-
-/// Refuses scripts that do not compile, which would otherwise leave a loaded source running
-/// without its hooks or pure functions.
-pub(super) fn refuse_uncompilable_scripts(
-    scripts: &kani_core::scripting::HookScripts,
-) -> Result<()> {
-    let problems = crate::install_gating::check_scripts_compile(scripts);
-    if problems.is_empty() {
-        Ok(())
-    } else {
-        Err(ServiceError::Validation(problems.join("; ")))
-    }
-}
-
-pub(super) async fn reconcile_wasm_row(
-    db: &sqlx::SqlitePool,
-    ext_cache: &dyn kani_core::cache::CacheBackend,
-    source: &Source,
-    metadata: &kani_shared::ExtensionMetadata,
-) -> Result<()> {
-    if metadata.id != source.name {
-        return Err(ServiceError::Validation(format!(
-            "the artifact declares id '{}' but is stored as source '{}'",
-            metadata.id, source.name
-        )));
-    }
-    if source.version == metadata.version
-        && source.base_url == metadata.base_url
-        && source.unrestricted_http == metadata.unrestricted_http
-    {
-        return Ok(());
-    }
-    sqlx::query!(
-        "UPDATE sources SET version = ?, base_url = ?, unrestricted_http = ? WHERE id = ?",
-        metadata.version,
-        metadata.base_url,
-        metadata.unrestricted_http,
-        source.id
-    )
-    .execute(db)
-    .await?;
-    if source.version != metadata.version {
-        crate::cache::invalidate_extension_cache(ext_cache, &source.name, source.id).await;
-    }
-    Ok(())
-}
-
-pub(super) fn compile_hook_registry(
-    metadata: &kani_shared::ExtensionMetadata,
-) -> Option<std::sync::Arc<kani_core::scripting::HookRegistry>> {
-    let scripts = kani_core::scripting::HookScripts::from_metadata(metadata);
-    if scripts.is_empty() {
-        return None;
-    }
-    match kani_core::scripting::HookRegistry::compile(&scripts) {
-        Ok(reg) => Some(std::sync::Arc::new(reg)),
-        Err(e) => {
-            tracing::warn!(
-                source = %metadata.id,
-                "Failed to compile hook scripts, running without hook support: {e}"
-            );
-            None
-        }
-    }
-}
 
 pub(super) async fn resolve_option_set(
     cache: &dyn kani_core::cache::CacheBackend,
@@ -278,17 +94,6 @@ impl AppService {
         Ok(())
     }
 
-    /// Reads the persisted browser-capability gate for a source, defaulting to
-    /// enabled when the row is missing (e.g. during install before the row lands).
-    pub(crate) async fn browser_enabled_flag(&self, id: i64) -> bool {
-        sqlx::query_scalar!("SELECT browser_enabled FROM sources WHERE id = ?", id)
-            .fetch_optional(&self.db_read)
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or(true)
-    }
-
     /// Flips the operator gate for a source's browser capability, persisting it
     /// and applying it to the loaded source immediately.
     pub async fn set_source_browser_enabled(&self, id: i64, enabled: bool) -> Result<()> {
@@ -327,15 +132,13 @@ impl AppService {
     /// files cannot be removed stays in place and the delete can be repeated. The row is kept
     /// so manga.source_id FKs remain valid.
     pub async fn delete_source(&self, id: i64, user_id: UserId) -> Result<()> {
-        let Some(row) = sqlx::query!(
-            "SELECT name, base_url FROM sources WHERE id = ? AND deleted_at IS NULL",
-            id
-        )
-        .fetch_optional(&self.db_read)
-        .await?
-        else {
+        let Ok(row) = self.get_source(id).await else {
             return Ok(());
         };
+        let _guard = self.lock_source(&row.name).await;
+        if self.get_source(id).await.is_err() {
+            return Ok(());
+        }
 
         let storage_path = self.settings.read().await.wasm_storage_path.clone();
         let storage = storage_path
@@ -345,8 +148,7 @@ impl AppService {
             .await
             .map_err(ServiceError::Core)?;
 
-        self.unload_source(id, &row.base_url, "source-delete")
-            .await?;
+        self.source_host().retire(id, "source-delete").await;
 
         let mut tx = self.db.begin().await?;
         let orphaned = sqlx::query_scalar!("SELECT COUNT(*) FROM manga WHERE source_id = ?", id)
@@ -390,53 +192,37 @@ impl AppService {
         Ok(())
     }
 
-    async fn unload_source(&self, id: i64, base_url: &str, reason: &'static str) -> Result<()> {
-        if let Some(host) = host_of(base_url) {
-            let other_hosts: Vec<String> = sqlx::query_scalar!(
-                "SELECT base_url FROM sources \
-                 WHERE id != ? AND enabled = 1 AND deleted_at IS NULL",
-                id
-            )
-            .fetch_all(&self.db)
-            .await?
-            .iter()
-            .filter_map(|url| host_of(url))
-            .collect();
-            self.smart_client.release_domain(&host, &other_hosts);
-        }
-        self.sources.remove_and_shutdown(id, reason).await;
-        self.cache.invalidate_source(id);
-        Ok(())
-    }
-
     pub async fn list_active_source_ids(&self) -> Result<Vec<i64>> {
         Ok(self.sources.active_ids())
     }
 
     pub async fn toggle_source_enabled(&self, id: i64, enabled: bool) -> Result<()> {
-        let source = self.get_source(id).await?;
+        let name = self.get_source(id).await?.name;
+        let _guard = self.lock_source(&name).await;
+        self.get_source(id).await?;
         if !enabled {
             sqlx::query!("UPDATE sources SET enabled = 0 WHERE id = ?", id)
                 .execute(&self.db)
                 .await?;
-            return self
-                .unload_source(id, &source.base_url, "source-disabled")
-                .await;
+            self.source_host().retire(id, "source-disabled").await;
+            return Ok(());
         }
-        let backend = self.load_installed(&source).await?;
+        let prepared = self.prepare_installed(id, &name).await?;
         sqlx::query!("UPDATE sources SET enabled = 1 WHERE id = ?", id)
             .execute(&self.db)
             .await?;
-        self.start_source(id, &source.name, &source.base_url, backend)
-            .await
+        let host = self.source_host();
+        host.record(&prepared.metadata, Some(id), None).await?;
+        host.go_live(id, prepared).await
     }
 
     pub async fn approve_unrestricted_access(&self, id: i64, user_id: UserId) -> Result<()> {
+        let name = self.get_source(id).await?.name;
+        let _guard = self.lock_source(&name).await;
         let source = self.get_source(id).await?;
         if !source.unrestricted_http {
             return Err(ServiceError::Validation(format!(
-                "Source '{}' does not ask for unrestricted access",
-                source.name
+                "Source '{name}' does not ask for unrestricted access"
             )));
         }
         sqlx::query!(
@@ -448,179 +234,14 @@ impl AppService {
         self.audit(
             Some(user_id),
             "source.approve_unrestricted",
-            Some(&source.name),
+            Some(&name),
             Some(serde_json::json!({ "version": source.version })),
         )
         .await;
         if !source.enabled {
             return Ok(());
         }
-        let backend = self.load_installed(&source).await?;
-        self.start_source(id, &source.name, &source.base_url, backend)
-            .await
-    }
-
-    pub(super) async fn start_source(
-        &self,
-        id: i64,
-        name: &str,
-        base_url: &str,
-        backend: crate::source::SourceBackend,
-    ) -> Result<()> {
-        sqlx::query!("UPDATE sources SET load_error = NULL WHERE id = ?", id)
-            .execute(&self.db)
-            .await?;
-        self.degradations
-            .clear(&super::degradations::ids::source_load(name));
-        if !may_run(&self.db, id).await? {
-            return self.unload_source(id, base_url, "source-not-allowed").await;
-        }
-        self.sources.hot_swap(id, backend).await;
-        self.cache.invalidate_source(id);
-        Ok(())
-    }
-
-    async fn record_load_failure(&self, id: i64, error: &ServiceError) {
-        if self.sources.contains_key(id) {
-            return;
-        }
-        let reason = match error {
-            ServiceError::Internal(reason) | ServiceError::Validation(reason) => reason.clone(),
-            other => other.to_string(),
-        };
-        if let Err(e) = sqlx::query!(
-            "UPDATE sources SET load_error = ? WHERE id = ? AND deleted_at IS NULL",
-            reason,
-            id
-        )
-        .execute(&self.db)
-        .await
-        {
-            tracing::warn!("Could not record why source {id} failed to load: {e}");
-        }
-    }
-
-    async fn load_installed(&self, source: &Source) -> Result<crate::source::SourceBackend> {
-        let built = self.build_installed(source).await;
-        if let Err(e) = &built {
-            self.record_load_failure(source.id, e).await;
-        }
-        built
-    }
-
-    async fn build_installed(&self, source: &Source) -> Result<crate::source::SourceBackend> {
-        let id = source.id;
-        let wasm_storage_path = self.settings.read().await.wasm_storage_path.clone();
-
-        let yaml_path = wasm_storage_path.join(format!("{}.yaml", source.name));
-        if yaml_path.exists() {
-            let text = tokio::fs::read_to_string(&yaml_path)
-                .await
-                .map_err(|e| ServiceError::Core(kani_core::Error::Io(e)))?;
-            let ext = kani_yaml::parse_and_validate(&text, std::path::Path::new("extension.yaml"))
-                .map_err(|errs| {
-                    ServiceError::Internal(
-                        errs.iter()
-                            .map(|e| e.to_string())
-                            .collect::<Vec<_>>()
-                            .join("; "),
-                    )
-                })?;
-            let prefs = self.load_pref_map(id).await?;
-            let browser_enabled = self.browser_enabled_flag(id).await;
-            sqlx::query!(
-                "UPDATE sources SET unrestricted_http = ? WHERE id = ?",
-                ext.unrestricted_http,
-                id
-            )
-            .execute(&self.db)
-            .await?;
-            let backend = loader::build_yaml_source(
-                std::sync::Arc::new(ext),
-                crate::service::local_network::client_for(&self.db, id, &self.smart_client).await,
-                std::sync::Arc::clone(&self.ext_cache),
-                format!("{}:", source.name),
-                prefs,
-                browser_enabled,
-            );
-            return Ok(backend);
-        }
-
-        let wasm_path = wasm_storage_path.join(format!("{}.wasm", source.name));
-
-        let bytes = tokio::fs::read(&wasm_path)
-            .await
-            .map_err(|e| ServiceError::Core(kani_core::Error::Io(e)))?;
-
-        let component = self
-            .wasm_runtime
-            .compile_component(&bytes)
-            .map_err(ServiceError::Core)?;
-
-        let instance_pre = self
-            .wasm_runtime
-            .instantiate_pre(&component)
-            .map_err(ServiceError::Core)?;
-
-        let prefs = self.load_pref_map(id).await?;
-
-        let mut base_url = source.base_url.clone();
-        let mut unrestricted_http = source.unrestricted_http;
-        let (pure_registry, hook_registry, max_hook_requests) = {
-            let mut inst =
-                kani_core::sources::SourceInstance::new(self.smart_client.clone(), None, false);
-            if inst
-                .load(
-                    self.wasm_runtime.engine(),
-                    &component,
-                    self.wasm_runtime.linker(),
-                )
-                .await
-                .is_ok()
-            {
-                let meta = inst.get_metadata().await.ok().and_then(|raw| {
-                    serde_json::from_str::<kani_shared::ExtensionMetadata>(&raw).ok()
-                });
-                if let Some(m) = &meta {
-                    crate::install_gating::check_dsl_schema_version(m.dsl_schema_version)
-                        .map_err(ServiceError::Validation)?;
-                    refuse_uncompilable_scripts(
-                        &kani_core::scripting::HookScripts::from_metadata(m),
-                    )?;
-                }
-                let max_hk = kani_core::budget::SourceLimits::from_rate_limit(
-                    meta.as_ref().and_then(|m| m.rate_limit.as_ref()),
-                );
-                if let Some(m) = &meta {
-                    reconcile_wasm_row(&self.db, self.ext_cache.as_ref(), source, m).await?;
-                    base_url.clone_from(&m.base_url);
-                    unrestricted_http = m.unrestricted_http;
-                    register_client_identity(&self.smart_client, m);
-                }
-                let pure_reg = meta.as_ref().and_then(compile_pure_registry);
-                let hook_reg = meta.as_ref().and_then(compile_hook_registry);
-                (pure_reg, hook_reg, max_hk)
-            } else {
-                (None, None, kani_core::budget::SourceLimits::from(3))
-            }
-        };
-
-        let ns = format!("{}:", source.name);
-        let browser_enabled = self.browser_enabled_flag(id).await;
-        Ok(loader::build_wasm_source(
-            self.wasm_runtime.engine().clone(),
-            instance_pre,
-            crate::service::local_network::client_for(&self.db, id, &self.smart_client).await,
-            Some(base_url),
-            unrestricted_http,
-            browser_enabled,
-            prefs,
-            std::sync::Arc::clone(&self.ext_cache),
-            ns,
-            pure_registry,
-            hook_registry,
-            max_hook_requests,
-        ))
+        self.relaunch(id, &name).await
     }
 
     pub async fn toggle_source_favourite(&self, id: i64, favourited: bool) -> Result<()> {
@@ -1191,480 +812,12 @@ impl AppService {
         .await;
     }
 
-    pub(crate) async fn scan_and_register_sources(
-        db: &SqlitePool,
-        wasm_storage_path: &std::path::Path,
-        smart_client: kani_core::http::SmartClient,
-        wasm_runtime: &WasmRuntime,
-        preference_schemas: &DashMap<i64, Vec<kani_core::PreferenceSpec>>,
-        ext_cache: &dyn kani_core::cache::CacheBackend,
-        completed_installs: &[String],
-    ) -> Result<()> {
-        tracing::info!(
-            "Scanning and registering sources in {:?}",
-            wasm_storage_path
-        );
-
-        sqlx::query!("UPDATE sources SET load_error = NULL WHERE load_error IS NOT NULL")
-            .execute(db)
-            .await?;
-
-        let mut entries = tokio::fs::read_dir(wasm_storage_path)
-            .await
-            .map_err(|e| ServiceError::Core(kani_core::Error::Io(e)))?;
-
-        while let Some(entry) = entries
-            .next_entry()
-            .await
-            .map_err(|e| ServiceError::Core(kani_core::Error::Io(e)))?
-        {
-            let path = entry.path();
-            let ext_str = path.extension().and_then(|s| s.to_str());
-            if ext_str == Some("yaml") {
-                let stem = path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_owned();
-
-                let text = match tokio::fs::read_to_string(&path).await {
-                    Ok(t) => t,
-                    Err(e) => {
-                        tracing::warn!("Failed to read YAML source {:?}: {}", path, e);
-                        continue;
-                    }
-                };
-
-                let (ext, load_error) = match kani_yaml::parse_and_validate(
-                    &text,
-                    std::path::Path::new("extension.yaml"),
-                ) {
-                    Ok(ext) => {
-                        let err = crate::install_gating::check_required_capabilities(
-                            &ext.requires_capabilities,
-                            kani_core::http::SolverCapability::Capture,
-                        )
-                        .err()
-                        .or_else(|| {
-                            crate::install_gating::check_min_kani_version(
-                                ext.min_kani_version.as_deref(),
-                                env!("CARGO_PKG_VERSION"),
-                            )
-                            .err()
-                        })
-                        .or_else(|| {
-                            let scripts = crate::source::yaml_source::yaml_hook_scripts(&ext);
-                            let problems = crate::install_gating::check_scripts_compile(&scripts);
-                            (!problems.is_empty()).then(|| problems.join("; "))
-                        });
-                        (Some(ext), err)
-                    }
-                    Err(errs) => {
-                        let msg = errs
-                            .iter()
-                            .map(|e| e.to_string())
-                            .collect::<Vec<_>>()
-                            .join("; ");
-                        tracing::warn!("YAML source {:?} failed validation: {}", path, msg);
-                        (None, Some(msg))
-                    }
-                };
-
-                let canonical_id = ext.as_ref().map(|e| e.id.clone()).unwrap_or(stem);
-                if !may_load_at_startup(db, &canonical_id, completed_installs).await? {
-                    continue;
-                }
-                let Some(ext) = ext else {
-                    let reason = load_error.unwrap_or_default();
-                    record_unreadable_file(db, &canonical_id, &reason).await?;
-                    continue;
-                };
-
-                if let Some(ref rl) = ext.metadata.rate_limit
-                    && let Some(domain) = ext
-                        .base_url
-                        .parse::<url::Url>()
-                        .ok()
-                        .and_then(|u| u.host_str().map(|h| h.to_owned()))
-                {
-                    smart_client.register_rate_limit(
-                        &domain,
-                        &kani_shared::extension::RateLimitConfig {
-                            requests_per_second: rl.requests_per_second as f32,
-                            burst: rl.burst,
-                            max_concurrent: rl.max_concurrent,
-                            max_hook_requests: rl.max_hook_requests,
-                            max_requests: rl.max_requests,
-                            max_response_bytes: rl.max_response_bytes,
-                            max_operation_seconds: rl.max_operation_seconds,
-                        },
-                    );
-                }
-
-                let version = ext.version.as_str();
-                let base_url = ext.base_url.as_str();
-                let unrestricted = ext.unrestricted_http;
-                let mihon_id: Option<i64> = ext.mihon_source_id;
-
-                let existing = sqlx::query("SELECT id, version FROM sources WHERE name = ?")
-                    .bind(&canonical_id)
-                    .fetch_optional(db)
-                    .await?;
-
-                if let Some(row) = existing {
-                    let id: i64 = row.try_get("id")?;
-                    let stored_version: String = row.try_get("version")?;
-                    if stored_version != version {
-                        crate::cache::invalidate_extension_cache(ext_cache, &canonical_id, id)
-                            .await;
-                    }
-                    sqlx::query(
-                        "UPDATE sources SET version = ?, base_url = ?, unrestricted_http = ?, \
-                         mihon_source_id = ?, load_error = ? WHERE id = ?",
-                    )
-                    .bind(version)
-                    .bind(base_url)
-                    .bind(unrestricted)
-                    .bind(mihon_id)
-                    .bind(load_error.as_deref())
-                    .bind(id)
-                    .execute(db)
-                    .await?;
-                } else {
-                    sqlx::query(
-                        "INSERT INTO sources (name, version, base_url, enabled, unrestricted_http, \
-                         mihon_source_id, load_error) VALUES (?, ?, ?, 1, ?, ?, ?)",
-                    )
-                    .bind(&canonical_id)
-                    .bind(version)
-                    .bind(base_url)
-                    .bind(unrestricted)
-                    .bind(mihon_id)
-                    .bind(load_error.as_deref())
-                    .execute(db)
-                    .await?;
-                    if load_error.is_none() {
-                        tracing::info!("Registered YAML source: {}", canonical_id);
-                    } else {
-                        tracing::warn!("Registered YAML source '{}' with load error", canonical_id);
-                    }
-                }
-                continue;
-            } else if ext_str == Some("wasm") {
-                let filename = path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .ok_or_else(|| ServiceError::Internal("Invalid filename".to_string()))?
-                    .to_owned();
-
-                let (metadata, schema) =
-                    match read_wasm_extension(&path, wasm_runtime, &smart_client).await {
-                        Ok(read) => read,
-                        Err(e) => {
-                            let reason =
-                                format!("{filename}.wasm is not a loadable extension: {e}");
-                            tracing::warn!("{reason}");
-                            if may_load_at_startup(db, &filename, completed_installs).await? {
-                                record_unreadable_file(db, &filename, &reason).await?;
-                            }
-                            continue;
-                        }
-                    };
-
-                let canonical_id = metadata.id.clone();
-                if !may_load_at_startup(db, &canonical_id, completed_installs).await? {
-                    continue;
-                }
-                if let Some(ref rl) = metadata.rate_limit
-                    && let Some(domain) = metadata
-                        .base_url
-                        .parse::<url::Url>()
-                        .ok()
-                        .and_then(|u| u.host_str().map(|h| h.to_owned()))
-                {
-                    smart_client.register_rate_limit(&domain, rl);
-                }
-
-                register_client_identity(&smart_client, &metadata);
-
-                let rename_file = |current_filename: &str| {
-                    let src = wasm_storage_path.join(format!("{current_filename}.wasm"));
-                    let dst = wasm_storage_path.join(format!("{canonical_id}.wasm"));
-                    (src, dst, current_filename != canonical_id.as_str())
-                };
-
-                // Already registered under the canonical id — sync metadata and ensure the
-                // file is named correctly.
-                let by_id = sqlx::query!(
-                    "SELECT id, version, base_url, unrestricted_http, mihon_source_id FROM sources WHERE name = ?",
-                    canonical_id
-                )
-                .fetch_optional(db)
-                .await?;
-
-                if let Some(existing) = by_id {
-                    if existing.version != metadata.version {
-                        tracing::warn!(
-                            "Source '{}' version changed: DB has '{}', loaded '{}'",
-                            canonical_id,
-                            existing.version,
-                            metadata.version
-                        );
-                    }
-                    let version_changed = existing.version != metadata.version;
-                    let base_url_changed = existing.base_url != metadata.base_url;
-                    let http_changed = existing.unrestricted_http != metadata.unrestricted_http;
-                    let mihon_changed = existing.mihon_source_id != metadata.mihon_source_id;
-                    if version_changed || base_url_changed || http_changed || mihon_changed {
-                        sqlx::query!(
-                            "UPDATE sources SET version = ?, base_url = ?, unrestricted_http = ?, mihon_source_id = ? WHERE id = ?",
-                            metadata.version,
-                            metadata.base_url,
-                            metadata.unrestricted_http,
-                            metadata.mihon_source_id,
-                            existing.id
-                        )
-                        .execute(db)
-                        .await?;
-                        if version_changed {
-                            crate::cache::invalidate_extension_cache(
-                                ext_cache,
-                                &canonical_id,
-                                existing.id,
-                            )
-                            .await;
-                        }
-                        tracing::debug!("Synced metadata for source '{}'", canonical_id);
-                    }
-                    let (src, dst, needs_rename) = rename_file(&filename);
-                    if needs_rename
-                        && src.exists()
-                        && !dst.exists()
-                        && let Err(e) = tokio::fs::rename(&src, &dst).await
-                    {
-                        tracing::warn!(
-                            "Failed to rename {} → {}: {}",
-                            src.display(),
-                            dst.display(),
-                            e
-                        );
-                    }
-                    continue;
-                }
-
-                let legacy = sqlx::query!(
-                    "SELECT id FROM sources WHERE name = ? OR name = ? LIMIT 1",
-                    filename,
-                    metadata.name
-                )
-                .fetch_optional(db)
-                .await?;
-
-                if let Some(row) = legacy {
-                    sqlx::query!(
-                        "UPDATE sources SET name = ?, version = ?, base_url = ?, unrestricted_http = ?, mihon_source_id = ? WHERE id = ?",
-                        canonical_id,
-                        metadata.version,
-                        metadata.base_url,
-                        metadata.unrestricted_http,
-                        metadata.mihon_source_id,
-                        row.id
-                    )
-                    .execute(db)
-                    .await?;
-
-                    let (src, dst, needs_rename) = rename_file(&filename);
-                    if needs_rename
-                        && src.exists()
-                        && !dst.exists()
-                        && let Err(e) = tokio::fs::rename(&src, &dst).await
-                    {
-                        tracing::warn!(
-                            "Failed to rename {} → {}: {}",
-                            src.display(),
-                            dst.display(),
-                            e
-                        );
-                    }
-
-                    tracing::info!("Migrated source '{}' → '{}'", filename, canonical_id);
-                    continue;
-                }
-
-                let result = sqlx::query!(
-                    "INSERT INTO sources (name, version, base_url, enabled, unrestricted_http, mihon_source_id) VALUES (?, ?, ?, 1, ?, ?)",
-                    canonical_id,
-                    metadata.version,
-                    metadata.base_url,
-                    metadata.unrestricted_http,
-                    metadata.mihon_source_id,
-                )
-                .execute(db)
-                .await?;
-
-                if let Some(schema) = schema {
-                    preference_schemas.insert(result.last_insert_rowid(), schema);
-                }
-
-                let (src, dst, needs_rename) = rename_file(&filename);
-                if needs_rename
-                    && src.exists()
-                    && !dst.exists()
-                    && let Err(e) = tokio::fs::rename(&src, &dst).await
-                {
-                    tracing::warn!(
-                        "Failed to rename {} → {}: {}",
-                        src.display(),
-                        dst.display(),
-                        e
-                    );
-                }
-
-                tracing::info!("Registered new source: {}", canonical_id);
-            }
-        }
-        Ok(())
-    }
-
     pub async fn reload_source(&self, id: i64) -> Result<()> {
-        let source = self.get_source(id).await?;
-        let reloaded = self.reload_from_disk(&source).await;
-        if let Err(e) = &reloaded {
-            self.record_load_failure(id, e).await;
-        }
-        reloaded
-    }
-
-    async fn reload_from_disk(&self, source: &Source) -> Result<()> {
-        let id = source.id;
-        let storage_path = self.settings.read().await.wasm_storage_path.clone();
-
-        let yaml_path = storage_path.join(format!("{}.yaml", source.name));
-        if yaml_path.exists() {
-            return self.reload_yaml_source(source, &yaml_path).await;
-        }
-
-        let wasm_path = storage_path.join(format!("{}.wasm", source.name));
-
-        let bytes = tokio::fs::read(&wasm_path)
-            .await
-            .map_err(|e| ServiceError::Internal(format!("Failed to read WASM: {e}")))?;
-
-        let runtime_clone = self.wasm_runtime.clone();
-        let component =
-            tokio::task::spawn_blocking(move || runtime_clone.compile_component(&bytes))
-                .await
-                .map_err(|e| {
-                    ServiceError::Internal(format!("WASM compile task panicked: {e}"))
-                })??;
-
-        let (metadata, raw_schema) = {
-            let mut inst =
-                kani_core::sources::SourceInstance::new(self.smart_client.clone(), None, false);
-            inst.load(
-                self.wasm_runtime.engine(),
-                &component,
-                self.wasm_runtime.linker(),
-            )
-            .await
-            .map_err(ServiceError::Core)?;
-            let raw_meta = inst.get_metadata().await.map_err(ServiceError::Core)?;
-            let meta: kani_shared::ExtensionMetadata = serde_json::from_str(&raw_meta)
-                .map_err(|e| ServiceError::Internal(format!("Invalid extension metadata: {e}")))?;
-            crate::install_gating::check_dsl_schema_version(meta.dsl_schema_version)
-                .map_err(ServiceError::Validation)?;
-            refuse_uncompilable_scripts(&kani_core::scripting::HookScripts::from_metadata(&meta))?;
-            let schema = inst.get_preferences().await.ok();
-            (meta, schema)
-        };
-
-        reconcile_wasm_row(&self.db, self.ext_cache.as_ref(), source, &metadata).await?;
-        register_client_identity(&self.smart_client, &metadata);
-
-        let pure_registry = compile_pure_registry(&metadata);
-        let hook_registry = compile_hook_registry(&metadata);
-        let max_hook_requests =
-            kani_core::budget::SourceLimits::from_rate_limit(metadata.rate_limit.as_ref());
-        let backend = loader::build_wasm_source(
-            self.wasm_runtime.engine().clone(),
-            self.wasm_runtime
-                .instantiate_pre(&component)
-                .map_err(ServiceError::Core)?,
-            crate::service::local_network::client_for(&self.db, id, &self.smart_client).await,
-            Some(metadata.base_url.clone()),
-            metadata.unrestricted_http,
-            self.browser_enabled_flag(id).await,
-            self.load_pref_map(id).await.unwrap_or_default(),
-            std::sync::Arc::clone(&self.ext_cache),
-            format!("{}:", metadata.id),
-            pure_registry,
-            hook_registry,
-            max_hook_requests,
-        );
-
-        if let Some(schema) = raw_schema {
-            self.cache.insert_preference_schema(id, schema);
-        }
-        self.start_source(id, &source.name, &metadata.base_url, backend)
-            .await?;
-
-        tracing::info!("Reloaded extension {} ({})", id, source.name);
-        Ok(())
-    }
-
-    async fn reload_yaml_source(&self, source: &Source, yaml_path: &std::path::Path) -> Result<()> {
-        let (id, source_name) = (source.id, source.name.as_str());
-        let text = tokio::fs::read_to_string(yaml_path)
-            .await
-            .map_err(|e| ServiceError::Internal(format!("Failed to read YAML: {e}")))?;
-
-        let validated = tokio::task::spawn_blocking(move || {
-            stacker::grow(16 * 1024 * 1024, || {
-                kani_yaml::parse_and_validate(&text, std::path::Path::new("extension.yaml"))
-            })
-        })
-        .await
-        .map_err(|e| ServiceError::Internal(format!("YAML validation task panicked: {e}")))?
-        .map_err(|errs| {
-            let msg = errs
-                .iter()
-                .map(|e| e.to_string())
-                .collect::<Vec<_>>()
-                .join("; ");
-            ServiceError::Validation(format!("Invalid YAML extension: {msg}"))
-        })?;
-        refuse_uncompilable_scripts(&crate::source::yaml_source::yaml_hook_scripts(&validated))?;
-
-        sqlx::query!(
-            "UPDATE sources SET version = ?, base_url = ?, unrestricted_http = ? WHERE id = ?",
-            validated.version,
-            validated.base_url,
-            validated.unrestricted_http,
-            id
-        )
-        .execute(&self.db)
-        .await?;
-        if source.version != validated.version {
-            crate::cache::invalidate_extension_cache(self.ext_cache.as_ref(), source_name, id)
-                .await;
-        }
-
-        let prefs = self.load_pref_map(id).await.unwrap_or_default();
-        let browser_enabled = self.browser_enabled_flag(id).await;
-        let ns = format!("{}:", validated.id);
-        let base_url = validated.base_url.clone();
-        let backend = loader::build_yaml_source(
-            std::sync::Arc::new(validated),
-            crate::service::local_network::client_for(&self.db, id, &self.smart_client).await,
-            std::sync::Arc::clone(&self.ext_cache),
-            ns,
-            prefs,
-            browser_enabled,
-        );
-        self.start_source(id, source_name, &base_url, backend)
-            .await?;
-
-        tracing::info!("Reloaded extension {} ({})", id, source_name);
+        let name = self.get_source(id).await?.name;
+        let _guard = self.lock_source(&name).await;
+        self.get_source(id).await?;
+        self.relaunch(id, &name).await?;
+        tracing::info!("Reloaded extension {id} ({name})");
         Ok(())
     }
 }
@@ -1672,7 +825,7 @@ impl AppService {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
-    use super::{register_client_identity, resolve_option_set};
+    use super::resolve_option_set;
     use kani_core::cache::{CacheBackend, InMemoryCache};
     use kani_shared::FilterFetchDef;
     use std::collections::BTreeMap;
@@ -1796,30 +949,5 @@ mod tests {
             2,
             "once the declared TTL elapses the value is re-fetched"
         );
-    }
-
-    #[test]
-    fn identity_is_registered_for_the_base_url_domain_only_when_declared() {
-        let client = kani_core::http::SmartClient::new(None).unwrap();
-        let mut meta = kani_shared::ExtensionMetadata {
-            base_url: "https://api.mangadex.org".to_string(),
-            ..Default::default()
-        };
-
-        register_client_identity(&client, &meta);
-        assert!(client.identified_domains.is_empty());
-
-        meta.identify_client = true;
-        register_client_identity(&client, &meta);
-        assert!(client.identified_domains.contains("mangadex.org"));
-        assert_eq!(client.identified_domains.len(), 1);
-
-        let unparsable = kani_shared::ExtensionMetadata {
-            base_url: "not a url".to_string(),
-            identify_client: true,
-            ..Default::default()
-        };
-        register_client_identity(&client, &unparsable);
-        assert_eq!(client.identified_domains.len(), 1);
     }
 }

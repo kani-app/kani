@@ -139,6 +139,59 @@ pub(crate) fn preference_specs(
         .collect()
 }
 
+pub(crate) fn metadata_of(
+    config: &kani_yaml::ValidatedExtension,
+) -> kani_shared::extension::ExtensionMetadata {
+    let rl = config
+        .metadata
+        .rate_limit
+        .as_ref()
+        .map(|r| kani_shared::extension::RateLimitConfig {
+            requests_per_second: r.requests_per_second as f32,
+            burst: r.burst,
+            max_concurrent: r.max_concurrent,
+            max_hook_requests: r.max_hook_requests,
+            max_requests: r.max_requests,
+            max_response_bytes: r.max_response_bytes,
+            max_operation_seconds: r.max_operation_seconds,
+        });
+    kani_shared::extension::ExtensionMetadata {
+        id: config.id.clone(),
+        name: config.name.clone(),
+        version: config.version.clone(),
+        base_url: config.base_url.clone(),
+        language: config.language.clone(),
+        nsfw: config.nsfw,
+        unrestricted_http: config.unrestricted_http,
+        mihon_source_id: config.mihon_source_id,
+        rate_limit: rl,
+        identify_client: false,
+        icon: config.metadata.icon.clone(),
+        languages: config.metadata.languages.clone(),
+        description: config.metadata.description.clone(),
+        schema_version: config.schema_version,
+        min_kani_version: config.min_kani_version.clone(),
+        requires_capabilities: config.requires_capabilities.clone(),
+        sections: config
+            .metadata
+            .sections
+            .iter()
+            .map(|s| kani_shared::extension::Section {
+                id: s.id.clone(),
+                name: s.name.clone(),
+                nsfw: s.nsfw,
+            })
+            .collect(),
+        scripts: std::collections::BTreeMap::new(),
+        pre_request: config.pre_request.clone(),
+        on_status: config.on_status.clone(),
+        endpoint_pre_request: config.endpoint_pre_request.clone(),
+        endpoint_on_status: config.endpoint_on_status.clone(),
+        cache: config.cache_limits(),
+        dsl_schema_version: Some(kani_shared::ast::DSL_SCHEMA_VERSION),
+    }
+}
+
 pub(crate) fn yaml_hook_scripts(
     config: &kani_yaml::ValidatedExtension,
 ) -> kani_core::scripting::HookScripts {
@@ -651,54 +704,7 @@ impl YamlSource {
     }
 
     pub async fn get_metadata(&self) -> Result<String> {
-        let rl = self.config.metadata.rate_limit.as_ref().map(|r| {
-            kani_shared::extension::RateLimitConfig {
-                requests_per_second: r.requests_per_second as f32,
-                burst: r.burst,
-                max_concurrent: r.max_concurrent,
-                max_hook_requests: r.max_hook_requests,
-                max_requests: r.max_requests,
-                max_response_bytes: r.max_response_bytes,
-                max_operation_seconds: r.max_operation_seconds,
-            }
-        });
-        let meta = kani_shared::extension::ExtensionMetadata {
-            id: self.config.id.clone(),
-            name: self.config.name.clone(),
-            version: self.config.version.clone(),
-            base_url: self.config.base_url.clone(),
-            language: self.config.language.clone(),
-            nsfw: self.config.nsfw,
-            unrestricted_http: self.config.unrestricted_http,
-            mihon_source_id: self.config.mihon_source_id,
-            rate_limit: rl,
-            identify_client: false,
-            icon: self.config.metadata.icon.clone(),
-            languages: self.config.metadata.languages.clone(),
-            description: self.config.metadata.description.clone(),
-            schema_version: self.config.schema_version,
-            min_kani_version: self.config.min_kani_version.clone(),
-            requires_capabilities: self.config.requires_capabilities.clone(),
-            sections: self
-                .config
-                .metadata
-                .sections
-                .iter()
-                .map(|s| kani_shared::extension::Section {
-                    id: s.id.clone(),
-                    name: s.name.clone(),
-                    nsfw: s.nsfw,
-                })
-                .collect(),
-            scripts: std::collections::BTreeMap::new(),
-            pre_request: self.config.pre_request.clone(),
-            on_status: self.config.on_status.clone(),
-            endpoint_pre_request: self.config.endpoint_pre_request.clone(),
-            endpoint_on_status: self.config.endpoint_on_status.clone(),
-            cache: self.config.cache_limits(),
-            dsl_schema_version: Some(kani_shared::ast::DSL_SCHEMA_VERSION),
-        };
-        serde_json::to_string(&meta).map_err(Error::Json)
+        serde_json::to_string(&metadata_of(&self.config)).map_err(Error::Json)
     }
 
     pub async fn get_popular_manga(

@@ -52,6 +52,8 @@ features are optional.
 - `service/` is organized by library, chapters, downloads, imports, sources, repositories,
   trackers, webhooks, email, backup, storage, diagnostics, security, and other domains.
 - `jobs/` contains the background-job framework and concrete recurring or submitted work.
+- `service/activation.rs` is the only code that makes a source live. Startup, install, enable,
+  approval and reload all go through it.
 - `source/` owns backend registration and hot-swap.
 - `permissions.rs`, typed IDs, models, cache, events, and settings support the services.
 

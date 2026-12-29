@@ -750,9 +750,7 @@ endpoints:
     std::fs::write(dir.path().join("scan-test-source.yaml"), &yaml_content).unwrap();
 
     let svc = test_service().await;
-    svc.scan_and_load_yaml_dir_for_test(dir.path())
-        .await
-        .unwrap();
+    svc.load_source_dir_for_test(dir.path()).await.unwrap();
 
     use sqlx::Row as _;
     let row =
@@ -797,9 +795,7 @@ endpoints: {}
     std::fs::write(dir.path().join("bad-cap-source.yaml"), yaml_content).unwrap();
 
     let svc = test_service().await;
-    svc.scan_and_load_yaml_dir_for_test(dir.path())
-        .await
-        .unwrap();
+    svc.load_source_dir_for_test(dir.path()).await.unwrap();
 
     use sqlx::Row as _;
     let row = sqlx::query("SELECT enabled, load_error FROM sources WHERE name = 'bad-cap-source'")
@@ -860,9 +856,7 @@ endpoints:
     std::fs::write(dir.path().join("supersede-src.yaml"), &yaml_content).unwrap();
 
     let svc = test_service().await;
-    svc.scan_and_load_yaml_dir_for_test(dir.path())
-        .await
-        .unwrap();
+    svc.load_source_dir_for_test(dir.path()).await.unwrap();
 
     let source_id: i64 = sqlx::query_scalar("SELECT id FROM sources WHERE name = 'supersede-src'")
         .fetch_one(&svc.db)
@@ -871,9 +865,7 @@ endpoints:
 
     std::fs::write(dir.path().join("supersede-src.wasm"), b"not-a-real-wasm").unwrap();
 
-    svc.load_yaml_sources_from_dir_for_test(dir.path())
-        .await
-        .unwrap();
+    svc.load_source_dir_for_test(dir.path()).await.unwrap();
 
     let backend = svc.sources.get_backend(source_id).unwrap();
     assert!(
@@ -1032,7 +1024,10 @@ endpoints:
     );
 
     let svc = test_service().await;
-    let source_id = svc.install_yaml_source(yaml.as_bytes()).await.unwrap();
+    let source_id = svc
+        .install_yaml_source(yaml.as_bytes(), None)
+        .await
+        .unwrap();
 
     let popular_json = svc.get_popular_manga(source_id, 1, 20, None).await.unwrap();
     let popular: serde_json::Value = serde_json::from_str(&popular_json).unwrap();
@@ -1167,7 +1162,7 @@ endpoints:
 
     let svc = test_service().await;
     let error = svc
-        .install_yaml_source(yaml_content)
+        .install_yaml_source(yaml_content, None)
         .await
         .expect_err("a browser source needs a capture-capable solver");
     let message = error.to_string();
@@ -1204,9 +1199,7 @@ endpoints:
     std::fs::write(dir.path().join("scan-browser-source.yaml"), yaml_content).unwrap();
 
     let svc = test_service().await;
-    svc.scan_and_load_yaml_dir_for_test(dir.path())
-        .await
-        .unwrap();
+    svc.load_source_dir_for_test(dir.path()).await.unwrap();
 
     use sqlx::Row as _;
     let row =
@@ -1543,9 +1536,7 @@ endpoints:
         let mut s = svc.settings.write().await;
         s.wasm_storage_path = dir.path().to_path_buf();
     }
-    svc.scan_and_load_yaml_dir_for_test(dir.path())
-        .await
-        .unwrap();
+    svc.load_source_dir_for_test(dir.path()).await.unwrap();
 
     use sqlx::Row as _;
     let id: i64 = sqlx::query("SELECT id FROM sources WHERE name = 'reenable-source'")
@@ -1809,11 +1800,11 @@ async fn a_failed_row_update_restores_the_previous_artifact() {
     let svc = test_service().await;
     let storage = svc.settings.read().await.wasm_storage_path.clone();
     let v1 = recoverable_yaml("1.0.0");
-    svc.install_yaml_source(v1.as_bytes()).await.unwrap();
+    svc.install_yaml_source(v1.as_bytes(), None).await.unwrap();
     fail_source_writes(&svc, "UPDATE").await;
 
     let error = svc
-        .install_yaml_source(recoverable_yaml("2.0.0").as_bytes())
+        .install_yaml_source(recoverable_yaml("2.0.0").as_bytes(), None)
         .await
         .expect_err("the injected trigger must fail the row update");
 
@@ -1837,7 +1828,7 @@ async fn a_failed_first_install_leaves_no_artifact() {
     fail_source_writes(&svc, "INSERT").await;
 
     let error = svc
-        .install_yaml_source(recoverable_yaml("1.0.0").as_bytes())
+        .install_yaml_source(recoverable_yaml("1.0.0").as_bytes(), None)
         .await
         .expect_err("the injected trigger must fail the row insert");
 
@@ -1855,7 +1846,7 @@ async fn a_failed_first_install_leaves_no_artifact() {
 async fn a_version_change_clears_the_extension_cache() {
     let svc = test_service().await;
     let sid = svc
-        .install_yaml_source(recoverable_yaml("1.0.0").as_bytes())
+        .install_yaml_source(recoverable_yaml("1.0.0").as_bytes(), None)
         .await
         .unwrap();
     let ttl = std::time::Duration::from_secs(600);
@@ -1882,7 +1873,7 @@ async fn a_version_change_clears_the_extension_cache() {
     };
 
     seed().await;
-    svc.install_yaml_source(recoverable_yaml("1.0.0").as_bytes())
+    svc.install_yaml_source(recoverable_yaml("1.0.0").as_bytes(), None)
         .await
         .unwrap();
     assert_eq!(
@@ -1891,7 +1882,7 @@ async fn a_version_change_clears_the_extension_cache() {
         "a same-version reinstall keeps the cache"
     );
 
-    svc.install_yaml_source(recoverable_yaml("2.0.0").as_bytes())
+    svc.install_yaml_source(recoverable_yaml("2.0.0").as_bytes(), None)
         .await
         .unwrap();
     assert!(
@@ -1908,18 +1899,14 @@ async fn a_version_change_found_at_startup_clears_the_extension_cache() {
     let svc = test_service().await;
 
     std::fs::write(&file, recoverable_yaml("1.0.0")).unwrap();
-    svc.scan_and_load_yaml_dir_for_test(dir.path())
-        .await
-        .unwrap();
+    svc.load_source_dir_for_test(dir.path()).await.unwrap();
     let ttl = std::time::Duration::from_secs(600);
     svc.ext_cache
         .put("recover-me:auth", "k", b"v".to_vec(), ttl)
         .await;
 
     std::fs::write(&file, recoverable_yaml("2.0.0")).unwrap();
-    svc.scan_and_load_yaml_dir_for_test(dir.path())
-        .await
-        .unwrap();
+    svc.load_source_dir_for_test(dir.path()).await.unwrap();
 
     assert!(
         svc.ext_cache.get("recover-me:auth", "k").await.is_none(),
@@ -1951,7 +1938,10 @@ pre_request: |
 async fn installing_yaml_whose_hooks_do_not_compile_is_refused() {
     let svc = test_service().await;
     let err = svc
-        .install_yaml_source(yaml_whose_hooks_do_not_compile("dup-install").as_bytes())
+        .install_yaml_source(
+            yaml_whose_hooks_do_not_compile("dup-install").as_bytes(),
+            None,
+        )
         .await
         .expect_err("hooks that do not compile must not be dropped silently");
     assert!(
@@ -1969,9 +1959,7 @@ async fn the_startup_scan_does_not_run_yaml_whose_hooks_do_not_compile() {
     )
     .unwrap();
     let svc = test_service().await;
-    svc.scan_and_load_yaml_dir_for_test(dir.path())
-        .await
-        .unwrap();
+    svc.load_source_dir_for_test(dir.path()).await.unwrap();
 
     let (id, load_error): (i64, Option<String>) =
         sqlx::query_as("SELECT id, load_error FROM sources WHERE name = 'dup-scan'")
@@ -1993,7 +1981,10 @@ async fn reloading_yaml_whose_hooks_no_longer_compile_is_refused() {
     let svc = test_service().await;
     let valid =
         "id: dup-reload\nname: dup-reload\nversion: \"1.0.0\"\nbase_url: \"https://example.com\"\n";
-    let id = svc.install_yaml_source(valid.as_bytes()).await.unwrap();
+    let id = svc
+        .install_yaml_source(valid.as_bytes(), None)
+        .await
+        .unwrap();
     let storage = svc.settings.read().await.wasm_storage_path.clone();
     std::fs::write(
         storage.join("dup-reload.yaml"),
@@ -2033,7 +2024,10 @@ endpoints:
       status: '"unknown"'
 "#;
     let svc = test_service().await;
-    let source_id = svc.install_yaml_source(yaml.as_bytes()).await.unwrap();
+    let source_id = svc
+        .install_yaml_source(yaml.as_bytes(), None)
+        .await
+        .unwrap();
 
     let details = svc
         .get_manga_details(source_id, "not*base64")
@@ -2078,7 +2072,10 @@ endpoints:
       title: 'self.first(".title").text()'
 "#
         );
-        let source_id = svc.install_yaml_source(yaml.as_bytes()).await.unwrap();
+        let source_id = svc
+            .install_yaml_source(yaml.as_bytes(), None)
+            .await
+            .unwrap();
         let err = svc
             .get_popular_manga(source_id, 1, 20, None)
             .await
@@ -2109,7 +2106,10 @@ endpoints:
       status: '"unknown"'
 "#;
     let svc = test_service().await;
-    let source_id = svc.install_yaml_source(yaml.as_bytes()).await.unwrap();
+    let source_id = svc
+        .install_yaml_source(yaml.as_bytes(), None)
+        .await
+        .unwrap();
     for id in ["javascript:passPayload(1)", "file://localhost/etc/passwd"] {
         let err = svc
             .get_manga_details(source_id, id)
@@ -2292,7 +2292,10 @@ endpoints:
       status: '"unknown"'
 "#;
     let svc = test_service().await;
-    let source_id = svc.install_yaml_source(yaml.as_bytes()).await.unwrap();
+    let source_id = svc
+        .install_yaml_source(yaml.as_bytes(), None)
+        .await
+        .unwrap();
     let id = kani_shared::encoding::encode_composite(
         &["123", "one-piece: part 1/2 & more?"],
         "|",

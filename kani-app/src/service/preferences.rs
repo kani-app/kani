@@ -122,44 +122,12 @@ impl AppService {
                 .fetch_optional(&self.db_read)
                 .await?
                 .ok_or_else(|| ServiceError::NotFound(format!("Source {source_id} not found")))?;
-            let storage = self.settings.read().await.wasm_storage_path.clone();
-            let yaml_path = storage.join(format!("{name}.yaml"));
-            if yaml_path.exists() {
-                let text = tokio::fs::read_to_string(&yaml_path)
-                    .await
-                    .map_err(|e| ServiceError::Core(kani_core::Error::Io(e)))?;
-                let ext =
-                    kani_yaml::parse_and_validate(&text, std::path::Path::new("extension.yaml"))
-                        .map_err(|errs| {
-                            ServiceError::Internal(
-                                errs.iter()
-                                    .map(|e| e.to_string())
-                                    .collect::<Vec<_>>()
-                                    .join("; "),
-                            )
-                        })?;
-                return Ok(crate::source::yaml_source::preference_specs(
-                    &ext.preferences,
-                ));
-            }
-            let wasm_path = storage.join(format!("{name}.wasm"));
-            let bytes = tokio::fs::read(&wasm_path)
-                .await
-                .map_err(|e| ServiceError::Core(kani_core::Error::Io(e)))?;
-            let component = self
-                .wasm_runtime
-                .compile_component(&bytes)
-                .map_err(ServiceError::Core)?;
-            let mut inst =
-                kani_core::sources::SourceInstance::new(self.smart_client.clone(), None, false);
-            inst.load(
-                self.wasm_runtime.engine(),
-                &component,
-                self.wasm_runtime.linker(),
-            )
-            .await
-            .map_err(ServiceError::Core)?;
-            inst.get_preferences().await.map_err(ServiceError::Core)?
+            let dir = self.settings.read().await.wasm_storage_path.clone();
+            self.source_host()
+                .prepare_stored(&dir, &name)
+                .await?
+                .preferences
+                .unwrap_or_default()
         };
         self.cache.insert_preference_schema(source_id, raw.clone());
         Ok(raw)
