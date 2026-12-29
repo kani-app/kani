@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO repo_trust (url, name, maintainer_key, trusted_level) VALUES (?, ?, ?, ?) ON CONFLICT(url) DO UPDATE SET name = excluded.name, index_cache = CASE WHEN maintainer_key = excluded.maintainer_key THEN index_cache END, index_sig = CASE WHEN maintainer_key = excluded.maintainer_key THEN index_sig END, maintainer_key = excluded.maintainer_key, trusted_level = excluded.trusted_level",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "7ce797aa4adf01333817a73a90c22301a607665bc28142edb889aa4dd7637eb3"
+}

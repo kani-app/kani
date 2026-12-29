@@ -33,8 +33,6 @@ pub(crate) struct BackupRepo {
     pub name: String,
     pub maintainer_key: String,
     pub trusted_level: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub index_cache: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -562,7 +560,7 @@ impl AppService {
         });
 
         let repos: Vec<BackupRepo> = sqlx::query!(
-            "SELECT url, name, maintainer_key, trusted_level, index_cache FROM repo_trust ORDER BY url"
+            "SELECT url, name, maintainer_key, trusted_level FROM repo_trust ORDER BY url"
         )
         .fetch_all(&self.db_read)
         .await?
@@ -572,7 +570,6 @@ impl AppService {
             name: r.name,
             maintainer_key: r.maintainer_key,
             trusted_level: r.trusted_level,
-            index_cache: r.index_cache,
         })
         .collect();
 
@@ -1030,18 +1027,20 @@ impl AppService {
         if opts.import_repos {
             for repo in &backup.repos {
                 sqlx::query!(
-                    "INSERT INTO repo_trust (url, name, maintainer_key, trusted_level, index_cache) \
-                     VALUES (?, ?, ?, ?, ?) \
+                    "INSERT INTO repo_trust (url, name, maintainer_key, trusted_level) \
+                     VALUES (?, ?, ?, ?) \
                      ON CONFLICT(url) DO UPDATE SET \
                          name = excluded.name, \
+                         index_cache = CASE WHEN maintainer_key = excluded.maintainer_key \
+                             THEN index_cache END, \
+                         index_sig = CASE WHEN maintainer_key = excluded.maintainer_key \
+                             THEN index_sig END, \
                          maintainer_key = excluded.maintainer_key, \
-                         trusted_level = excluded.trusted_level, \
-                         index_cache = excluded.index_cache",
+                         trusted_level = excluded.trusted_level",
                     repo.url,
                     repo.name,
                     repo.maintainer_key,
-                    repo.trusted_level,
-                    repo.index_cache
+                    repo.trusted_level
                 )
                 .execute(&self.db)
                 .await?;

@@ -158,6 +158,7 @@ export default {
   'repo.key_changed.old': 'Old fingerprint',
   'repo.key_changed.new': 'New fingerprint',
   'repo.key_changed.trust': 'Trust new key',
+  'repo.key_changed.trusted': 'New key trusted.',
   'repo.extensions.empty': 'No extensions in this repository.',
   'repo.extensions.load_failed': 'Failed to load extensions.',
   'repo.extensions.install': 'Install',

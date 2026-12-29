@@ -31,6 +31,9 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- "Trust new key" now works when an extension repository changes its key. Before, the only way was to
+  remove the repository and add it again.
+- Restoring a backup could leave an extension repository unusable until Kani was restarted.
 - The Updates page and the list of orphaned series included series in the trash.
 - Removing a series from the orphaned list said it was permanent. It moves to the trash, as it does
   elsewhere, and can now be undone.

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT url, name, maintainer_key, trusted_level, index_cache FROM repo_trust ORDER BY url",
+  "query": "SELECT url, name, maintainer_key, trusted_level FROM repo_trust ORDER BY url",
   "describe": {
     "columns": [
       {
@@ -22,11 +22,6 @@
         "name": "trusted_level",
         "ordinal": 3,
         "type_info": "Text"
-      },
-      {
-        "name": "index_cache",
-        "ordinal": 4,
-        "type_info": "Text"
       }
     ],
     "parameters": {
@@ -36,9 +31,8 @@
       false,
       false,
       false,
-      false,
-      true
+      false
     ]
   },
-  "hash": "8e217642e9f96a29348de864cbdf4423b7df9907c9c570a653d6d824573a73a3"
+  "hash": "9612877a383caffdff867275f68d0ab9090d64fbaff2a398891530859231a756"
 }
