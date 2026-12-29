@@ -21,10 +21,10 @@ pub struct RequestCache {
     chapter_list: Cache<(i64, String, i32, i32, String), String>,
     pages: Cache<(i64, String, String), String>,
     search_results: Cache<(i64, String, i32, i32, String), String>,
-    pub preference_schema: DashMap<i64, Vec<kani_core::PreferenceSpec>>,
+    preference_schema: Arc<DashMap<i64, Vec<kani_core::PreferenceSpec>>>,
     /// Filter defaults an extension declares, by source. Fixed until the
     /// extension is replaced, and consulted on every browse.
-    filter_defaults: DashMap<i64, Vec<kani_shared::types::ActiveFilter>>,
+    filter_defaults: Arc<DashMap<i64, Vec<kani_shared::types::ActiveFilter>>>,
     /// Reading stats keyed by (user_id, period_days). 10-minute TTL.
     pub stats: Cache<(i64, i32), Arc<ReadingStats>>,
     /// CBZ page-index lists keyed by (chapter_id, file_mtime_unix). A changed file
@@ -81,8 +81,8 @@ impl RequestCache {
                 .time_to_live(Duration::from_secs(90))
                 .support_invalidation_closures()
                 .build(),
-            preference_schema: DashMap::new(),
-            filter_defaults: DashMap::new(),
+            preference_schema: Arc::default(),
+            filter_defaults: Arc::default(),
             stats: Cache::builder()
                 .max_capacity(500)
                 .time_to_live(Duration::from_secs(10 * 60))
@@ -218,8 +218,6 @@ impl RequestCache {
         schema: Vec<kani_core::PreferenceSpec>,
     ) {
         self.preference_schema.insert(source_id, schema);
-        // A replaced extension can declare different defaults.
-        self.filter_defaults.remove(&source_id);
     }
 
     pub(crate) fn get_filter_defaults(
@@ -315,6 +313,8 @@ impl RequestCache {
             .search_results
             .invalidate_entries_if(move |(id, ..), _| *id == sid);
         self.preference_schema.remove(&source_id);
+        // A replaced extension can declare different defaults.
+        self.filter_defaults.remove(&source_id);
     }
 }
 
@@ -805,6 +805,18 @@ mod tests {
     fn preference_schema_missing_source_returns_none() {
         let cache = RequestCache::new();
         assert!(cache.get_preference_schema(99).is_none());
+    }
+
+    #[test]
+    fn replacing_a_source_clears_its_filter_defaults_for_every_handle() {
+        let cache = RequestCache::new();
+        let other_handle = cache.clone();
+        other_handle.insert_filter_defaults(5, vec![]);
+        assert!(cache.get_filter_defaults(5).is_some());
+
+        cache.invalidate_source(5);
+
+        assert!(other_handle.get_filter_defaults(5).is_none());
     }
 
     #[test]

@@ -185,7 +185,7 @@ pub enum ArtifactFormat {
 }
 
 impl ArtifactFormat {
-    fn ext(self) -> &'static str {
+    pub fn ext(self) -> &'static str {
         match self {
             ArtifactFormat::Yaml => "yaml",
             ArtifactFormat::Wasm => "wasm",

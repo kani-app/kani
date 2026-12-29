@@ -11,7 +11,10 @@ use std::path::Path;
 
 async fn install_approved(svc: &AppService) -> i64 {
     let user = common::insert_user(&svc.db, "installer").await;
-    let id = svc.install_wasm_source(&fixture_wasm()).await.unwrap();
+    let id = svc
+        .install_wasm_source(&fixture_wasm(), None)
+        .await
+        .unwrap();
     svc.approve_unrestricted_access(id, user).await.unwrap();
     id
 }
@@ -242,9 +245,11 @@ async fn interrupted_install(yaml_to_wasm: bool, crash: Crash) {
     let dir = tempfile::tempdir().unwrap();
     let svc = start(dir.path()).await;
     if yaml_to_wasm {
-        svc.install_yaml_source(yaml_v1.as_bytes()).await.unwrap();
+        svc.install_yaml_source(yaml_v1.as_bytes(), None)
+            .await
+            .unwrap();
     } else {
-        svc.install_wasm_source(&wasm).await.unwrap();
+        svc.install_wasm_source(&wasm, None).await.unwrap();
     }
     let storage = dir.path().join("wasm");
     crash_during_install(&svc, &storage, crash, new).await;
@@ -358,8 +363,8 @@ async fn stays_deleted(ext: &str) {
     let svc = start(dir.path()).await;
     let user = common::insert_user(&svc.db, "admin").await;
     let id = match ext {
-        "yaml" => svc.install_yaml_source(&bytes).await.unwrap(),
-        _ => svc.install_wasm_source(&bytes).await.unwrap(),
+        "yaml" => svc.install_yaml_source(&bytes, None).await.unwrap(),
+        _ => svc.install_wasm_source(&bytes, None).await.unwrap(),
     };
     let artifact = dir.path().join("wasm").join(format!("fixture.{ext}"));
     assert!(artifact.exists());
@@ -396,7 +401,10 @@ async fn interrupted_reinstall(format: kani_core::file_storage::ArtifactFormat, 
     let dir = tempfile::tempdir().unwrap();
     let svc = start(dir.path()).await;
     let user = common::insert_user(&svc.db, "admin").await;
-    let id = svc.install_yaml_source(yaml.as_bytes()).await.unwrap();
+    let id = svc
+        .install_yaml_source(yaml.as_bytes(), None)
+        .await
+        .unwrap();
     svc.delete_source(id, user).await.unwrap();
     let wasm = fixture_wasm();
     let new: (ArtifactFormat, &str, &[u8]) = match format {

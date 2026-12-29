@@ -24,12 +24,12 @@ async fn enabled_and_error(svc: &AppService, name: &str) -> (bool, Option<String
 async fn updating_a_disabled_source_leaves_it_off() {
     let svc = common::test_service().await;
     let id = svc
-        .install_yaml_source(yaml("1.0.0").as_bytes())
+        .install_yaml_source(yaml("1.0.0").as_bytes(), None)
         .await
         .unwrap();
     svc.toggle_source_enabled(id, false).await.unwrap();
 
-    svc.install_yaml_source(yaml("2.0.0").as_bytes())
+    svc.install_yaml_source(yaml("2.0.0").as_bytes(), None)
         .await
         .unwrap();
 
@@ -42,10 +42,15 @@ async fn updating_a_disabled_source_leaves_it_off() {
 #[tokio::test]
 async fn updating_a_disabled_wasm_source_leaves_it_off() {
     let svc = common::test_service().await;
-    let id = svc.install_wasm_source(&fixture_wasm()).await.unwrap();
+    let id = svc
+        .install_wasm_source(&fixture_wasm(), None)
+        .await
+        .unwrap();
     svc.toggle_source_enabled(id, false).await.unwrap();
 
-    svc.update_wasm_source(id, &fixture_wasm()).await.unwrap();
+    svc.update_wasm_source(id, &fixture_wasm(), None)
+        .await
+        .unwrap();
 
     assert!(!svc.get_source(id).await.unwrap().enabled);
     assert!(!svc.sources.contains_key(id), "the update started it");
@@ -55,10 +60,13 @@ async fn updating_a_disabled_wasm_source_leaves_it_off() {
 async fn reloading_a_disabled_source_leaves_it_off() {
     let svc = common::test_service().await;
     let yaml_id = svc
-        .install_yaml_source(yaml("1.0.0").as_bytes())
+        .install_yaml_source(yaml("1.0.0").as_bytes(), None)
         .await
         .unwrap();
-    let wasm_id = svc.install_wasm_source(&fixture_wasm()).await.unwrap();
+    let wasm_id = svc
+        .install_wasm_source(&fixture_wasm(), None)
+        .await
+        .unwrap();
     for id in [yaml_id, wasm_id] {
         svc.toggle_source_enabled(id, false).await.unwrap();
 
@@ -74,7 +82,7 @@ async fn a_source_that_failed_at_startup_comes_back_once_it_is_fixed() {
     let dir = tempfile::tempdir().unwrap();
     let svc = start_in(dir.path()).await;
     let id = svc
-        .install_yaml_source(yaml("1.0.0").as_bytes())
+        .install_yaml_source(yaml("1.0.0").as_bytes(), None)
         .await
         .unwrap();
     drop(svc);
@@ -101,7 +109,7 @@ async fn a_source_that_failed_at_startup_comes_back_once_it_is_fixed() {
 async fn a_failed_enable_is_reported_and_not_saved() {
     let svc = common::test_service().await;
     let id = svc
-        .install_yaml_source(yaml("1.0.0").as_bytes())
+        .install_yaml_source(yaml("1.0.0").as_bytes(), None)
         .await
         .unwrap();
     svc.toggle_source_enabled(id, false).await.unwrap();
@@ -131,7 +139,10 @@ async fn a_failed_enable_is_reported_and_not_saved() {
 async fn a_broken_wasm_file_says_why_and_does_not_stop_the_others() {
     let dir = tempfile::tempdir().unwrap();
     let svc = start_in(dir.path()).await;
-    let broken = svc.install_wasm_source(&fixture_wasm()).await.unwrap();
+    let broken = svc
+        .install_wasm_source(&fixture_wasm(), None)
+        .await
+        .unwrap();
     let name = svc.get_source(broken).await.unwrap().name;
     drop(svc);
     let storage = dir.path().join("wasm");
@@ -164,9 +175,12 @@ fn unrestricted(version: &str) -> String {
 async fn a_source_asking_for_unrestricted_access_waits_for_approval() {
     let svc = common::test_service().await;
     let user = common::insert_user(&svc.db, "admin").await;
-    let wasm = svc.install_wasm_source(&fixture_wasm()).await.unwrap();
+    let wasm = svc
+        .install_wasm_source(&fixture_wasm(), None)
+        .await
+        .unwrap();
     let yaml = svc
-        .install_yaml_source(unrestricted("1.0.0").as_bytes())
+        .install_yaml_source(unrestricted("1.0.0").as_bytes(), None)
         .await
         .unwrap();
     for id in [wasm, yaml] {
@@ -195,7 +209,7 @@ async fn an_update_that_first_asks_for_unrestricted_access_waits_for_approval() 
     let svc = common::test_service().await;
     let user = common::insert_user(&svc.db, "admin").await;
     let id = svc
-        .install_yaml_source(yaml("1.0.0").as_bytes())
+        .install_yaml_source(yaml("1.0.0").as_bytes(), None)
         .await
         .unwrap();
     svc.approve_unrestricted_access(id, user)
@@ -203,20 +217,20 @@ async fn an_update_that_first_asks_for_unrestricted_access_waits_for_approval() 
         .expect_err("nothing to approve yet");
     assert!(svc.sources.contains_key(id));
 
-    svc.install_yaml_source(unrestricted("2.0.0").as_bytes())
+    svc.install_yaml_source(unrestricted("2.0.0").as_bytes(), None)
         .await
         .unwrap();
     assert_eq!(status(&svc, id).await, "needs_approval");
     assert!(!svc.sources.contains_key(id), "the old backend was left on");
 
     svc.approve_unrestricted_access(id, user).await.unwrap();
-    svc.install_yaml_source(unrestricted("3.0.0").as_bytes())
+    svc.install_yaml_source(unrestricted("3.0.0").as_bytes(), None)
         .await
         .unwrap();
     assert_eq!(status(&svc, id).await, "on", "approval is remembered");
 
     svc.delete_source(id, user).await.unwrap();
-    svc.install_yaml_source(unrestricted("3.0.0").as_bytes())
+    svc.install_yaml_source(unrestricted("3.0.0").as_bytes(), None)
         .await
         .unwrap();
     assert_eq!(status(&svc, id).await, "needs_approval");
@@ -227,7 +241,7 @@ async fn approving_a_disabled_source_does_not_start_it() {
     let svc = common::test_service().await;
     let user = common::insert_user(&svc.db, "admin").await;
     let id = svc
-        .install_yaml_source(unrestricted("1.0.0").as_bytes())
+        .install_yaml_source(unrestricted("1.0.0").as_bytes(), None)
         .await
         .unwrap();
     svc.toggle_source_enabled(id, false).await.unwrap();
@@ -244,7 +258,7 @@ async fn startup_does_not_run_an_unapproved_file() {
     let svc = start_in(dir.path()).await;
     let user = common::insert_user(&svc.db, "admin").await;
     let id = svc
-        .install_yaml_source(yaml("1.0.0").as_bytes())
+        .install_yaml_source(yaml("1.0.0").as_bytes(), None)
         .await
         .unwrap();
     drop(svc);
@@ -274,7 +288,7 @@ async fn startup_does_not_run_an_unapproved_file() {
 async fn a_failed_source_says_why_until_a_reload_succeeds() {
     let svc = common::test_service().await;
     let id = svc
-        .install_yaml_source(yaml("1.0.0").as_bytes())
+        .install_yaml_source(yaml("1.0.0").as_bytes(), None)
         .await
         .unwrap();
     let storage = svc.settings.read().await.wasm_storage_path.clone();
@@ -307,7 +321,10 @@ async fn preferences_can_be_read_while_a_yaml_source_is_not_running() {
         "{}preferences:\n  - key: quality\n    label: Quality\n    kind: text\n",
         unrestricted("1.0.0")
     );
-    let id = svc.install_yaml_source(text.as_bytes()).await.unwrap();
+    let id = svc
+        .install_yaml_source(text.as_bytes(), None)
+        .await
+        .unwrap();
     assert!(!svc.sources.contains_key(id));
 
     let schema = svc.get_source_pref_schema(id).await.unwrap();

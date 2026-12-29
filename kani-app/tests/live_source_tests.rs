@@ -631,14 +631,16 @@ async fn a_declared_rate_limit_applies_to_page_fetches_not_only_catalogue_calls(
     let client = kani_core::http::SmartClient::new(None)
         .unwrap()
         .with_allow_loopback_egress(true);
-    client.register_rate_limit(
+    client.declare_source(
+        1,
         "127.0.0.1",
-        &kani_shared::extension::RateLimitConfig {
+        Some(&kani_shared::extension::RateLimitConfig {
             requests_per_second: 5.0,
             burst: 1,
             max_concurrent: 1,
             ..Default::default()
-        },
+        }),
+        false,
     );
 
     let started = std::time::Instant::now();

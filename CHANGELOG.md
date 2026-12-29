@@ -17,9 +17,19 @@ Kani uses [Semantic Versioning](https://semver.org/).
 - An extension that asks to contact any website no longer runs until someone who may install sources
   allows it. This is enforced by the server, and also applies when an update first asks for it.
   Sources that were already on stay approved.
+- Installing or replacing an extension by hand is now recorded in the audit log and shows up at once
+  on other open pages, as repository installs already did.
 
 ### Fixed
 
+- An extension's rate limit applied only after a restart, and switching the source off and on removed
+  it. It now applies as soon as the source runs, and an update that changes it takes effect at once.
+- Switching on a source did not check its Kani version, required capabilities or hooks, so it could
+  run until the next restart and then stop.
+- Global search kept using a source's old filter defaults after an update.
+- A Mihon import could not match a source installed since the last restart.
+- Extension files placed on disk had no icon, description or languages.
+- Two manual installs of the same extension at the same moment could fail or lose its file.
 - Updating a source that was switched off switched it back on.
 - A source that failed to load at startup was switched off for good, even after its file was fixed.
   It now stays on, is shown as failed, and is tried again at the next start. The upgrade switches

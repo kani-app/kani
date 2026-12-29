@@ -1,10 +1,10 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id FROM sources WHERE name = ?",
+  "query": "SELECT status = 'failed' AS \"failed!: bool\" FROM source_status WHERE id = ?",
   "describe": {
     "columns": [
       {
-        "name": "id",
+        "name": "failed!: bool",
         "ordinal": 0,
         "type_info": "Integer"
       }
@@ -16,5 +16,5 @@
       false
     ]
   },
-  "hash": "a4ad274925f901794ccb88b77e77744f3a3fed081d863186e8f7483675eea48f"
+  "hash": "d9e23b58d5879a199fa400e13204e489ecced5afa2f86256516c30150b3d10fe"
 }

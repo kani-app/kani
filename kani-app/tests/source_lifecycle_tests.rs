@@ -240,8 +240,11 @@ enum Artifact {
 
 async fn install(svc: &kani_app::service::AppService, artifact: &Artifact) -> i64 {
     match artifact {
-        Artifact::Yaml(text) => svc.install_yaml_source(text.as_bytes()).await.unwrap(),
-        Artifact::Wasm(bytes) => svc.install_wasm_source(bytes).await.unwrap(),
+        Artifact::Yaml(text) => svc
+            .install_yaml_source(text.as_bytes(), None)
+            .await
+            .unwrap(),
+        Artifact::Wasm(bytes) => svc.install_wasm_source(bytes, None).await.unwrap(),
     }
 }
 
@@ -439,32 +442,21 @@ async fn a_domains_limit_lasts_as_long_as_its_sources(removal: Removal) {
     let svc = test_service().await;
     let user = insert_user(&svc.db, "admin").await;
     let mut ids = Vec::new();
-    for (name, url) in [
-        ("first", "https://api.shared.example"),
-        ("second", "https://www.shared.example"),
-        ("unrelated", "https://other.example"),
+    for (name, url, rps) in [
+        ("first", "https://api.shared.example", 1),
+        ("second", "https://www.shared.example", 2),
+        ("unrelated", "https://other.example", 1),
     ] {
-        let id = insert_source(&svc.db, name).await;
-        sqlx::query("UPDATE sources SET base_url = ?, enabled = 1 WHERE id = ?")
-            .bind(url)
-            .bind(id)
-            .execute(&svc.db)
-            .await
-            .unwrap();
-        ids.push(id);
+        let yaml = format!(
+            "id: {name}\nname: {name}\nversion: \"1.0.0\"\nbase_url: \"{url}\"\n\
+             metadata:\n  rate_limit:\n    rps: {rps}\n    burst: 1\n    max_concurrent: 1\n"
+        );
+        ids.push(
+            svc.install_yaml_source(yaml.as_bytes(), None)
+                .await
+                .unwrap(),
+        );
     }
-    svc.smart_client.register_rate_limit(
-        "shared.example",
-        &kani_shared::extension::RateLimitConfig {
-            requests_per_second: 1.0,
-            burst: 1,
-            max_concurrent: 1,
-            max_hook_requests: 3,
-            max_requests: None,
-            max_response_bytes: None,
-            max_operation_seconds: None,
-        },
-    );
     let limited = || svc.smart_client.rate_states.contains_key("shared.example");
     let remove = async |id| match removal {
         Removal::Disable => svc.toggle_source_enabled(id, false).await.unwrap(),

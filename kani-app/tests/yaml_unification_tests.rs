@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use kani_app::source::{SourceBackend, loader};
+use kani_app::source::{SourceBackend, WasmSource, YamlSource};
 use kani_core::cache::InMemoryCache;
 use kani_core::http::SmartClient;
 use kani_core::wasm::WasmRuntime;
@@ -58,7 +58,7 @@ fn interpreted(origin_base: &str) -> SourceBackend {
         kani_yaml::parse_and_validate(FIXTURE_YAML, std::path::Path::new("fixture-gen.yaml"))
             .expect("fixture-gen.yaml must validate");
     config.base_url = origin_base.to_string();
-    loader::build_yaml_source(
+    SourceBackend::Yaml(Box::new(YamlSource::new(
         Arc::new(config),
         SmartClient::new(None)
             .unwrap()
@@ -67,7 +67,7 @@ fn interpreted(origin_base: &str) -> SourceBackend {
         "fixture-gen:".into(),
         HashMap::new(),
         false,
-    )
+    )))
 }
 
 /// path 1 — compiled. Load the codegen'd component, inject the origin as the
@@ -94,7 +94,7 @@ fn compiled(origin_base: &str) -> Option<SourceBackend> {
     let mut prefs = HashMap::new();
     prefs.insert("base_url".to_string(), origin_base.to_string());
 
-    Some(loader::build_wasm_source(
+    Some(SourceBackend::Wasm(Box::new(WasmSource::new(
         engine,
         instance_pre,
         SmartClient::new(None)
@@ -103,13 +103,14 @@ fn compiled(origin_base: &str) -> Option<SourceBackend> {
         None,
         true,
         false,
+        25,
         prefs,
         Arc::new(InMemoryCache::new()),
         "fixture-gen:".to_string(),
         None,
         None,
         0,
-    ))
+    ))))
 }
 
 macro_rules! compiled_or_skip {

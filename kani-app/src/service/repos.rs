@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use serde::{Deserialize, Serialize};
 
 use kani_core::http::SmartResponse;
@@ -7,10 +5,21 @@ use kani_core::http::SmartResponse;
 use crate::{
     events::AppEvent,
     models::{BlockedRepo, RepoRow},
-    source::{loader, signing},
+    source::signing,
 };
 
+use super::activation::Origin;
 use super::{AppService, Result, ServiceError};
+use crate::ids::UserId;
+use kani_core::file_storage::ArtifactFormat;
+
+#[derive(Default)]
+struct InstallRequest<'a> {
+    existing_id: Option<i64>,
+    expected_id: Option<&'a str>,
+    repo_url: Option<String>,
+    user_id: Option<UserId>,
+}
 
 const MAX_INDEX_BYTES: usize = 1024 * 1024;
 const MAX_ARTIFACT_BYTES: usize = 10 * 1024 * 1024;
@@ -462,13 +471,6 @@ impl AppService {
         existing_source_id: Option<i64>,
         user_id: Option<crate::ids::UserId>,
     ) -> Result<i64> {
-        let lock = self
-            .install_locks
-            .entry(extension_id.to_string())
-            .or_default()
-            .clone();
-        let _install_guard = lock.lock().await;
-
         let repo = self.get_repo(repo_id).await?;
         self.check_repo_blocked(&repo.url).await?;
 
@@ -521,328 +523,138 @@ impl AppService {
         signing::verify_artifact(&artifact_bytes, &entry.author_key, &entry.signature)
             .map_err(|e| ServiceError::Validation(format!("Signature verification failed: {e}")))?;
 
-        let settings = self.settings.read().await;
-        let storage_path = settings
-            .wasm_storage_path
-            .to_str()
-            .ok_or_else(|| ServiceError::Internal("Failed to convert storage path".to_string()))?
-            .to_string();
-        drop(settings);
-
-        let source_id = match entry.format.as_str() {
-            "yaml" => {
-                self.install_yaml_artifact(
-                    &artifact_bytes,
-                    &storage_path,
-                    existing_source_id,
-                    Some(extension_id),
-                )
-                .await?
-            }
-            "wasm" => {
-                self.install_wasm_artifact(
-                    &artifact_bytes,
-                    &storage_path,
-                    existing_source_id,
-                    Some(extension_id),
-                )
-                .await?
-            }
+        let format = match entry.format.as_str() {
+            "yaml" => ArtifactFormat::Yaml,
+            "wasm" => ArtifactFormat::Wasm,
             fmt => {
                 return Err(ServiceError::Validation(format!(
                     "Unknown extension format: {fmt}"
                 )));
             }
         };
-
-        let action = if existing_source_id.is_some() {
-            "source.update"
-        } else {
-            "source.install"
-        };
-        self.audit(
-            user_id,
-            action,
-            Some(extension_id),
-            Some(serde_json::json!({ "repo": repo.url, "version": entry.version })),
+        self.install_artifact(
+            format,
+            artifact_bytes,
+            InstallRequest {
+                existing_id: existing_source_id,
+                expected_id: Some(extension_id),
+                repo_url: Some(repo.url),
+                user_id,
+            },
         )
-        .await;
-        let _ = self.refresh_tx.send(AppEvent::SourceInstalled {
-            source_id,
-            source_name: extension_id.to_string(),
-            from_repo: repo.url,
-        });
-
-        Ok(source_id)
+        .await
     }
 
     /// Install a compiled WASM extension from raw bytes: the manual counterpart to
     /// [`Self::install_yaml_source`], finding or creating the source row by the
     /// artifact's own id. Runs the same pipeline as a repository install.
-    pub async fn install_wasm_source(&self, bytes: &[u8]) -> Result<i64> {
-        let storage_path = self.storage_path_string().await?;
-        self.install_wasm_artifact(bytes, &storage_path, None, None)
+    pub async fn install_wasm_source(&self, bytes: &[u8], user_id: Option<UserId>) -> Result<i64> {
+        let request = InstallRequest {
+            user_id,
+            ..Default::default()
+        };
+        self.install_artifact(ArtifactFormat::Wasm, bytes.to_vec(), request)
             .await
     }
 
     /// Replace the artifact of an existing source with compiled WASM bytes. The
     /// artifact must declare the source's own id, exactly as a repository update must.
-    pub async fn update_wasm_source(&self, source_id: i64, bytes: &[u8]) -> Result<i64> {
-        let storage_path = self.storage_path_string().await?;
-        self.install_wasm_artifact(bytes, &storage_path, Some(source_id), None)
-            .await
-    }
-
-    async fn storage_path_string(&self) -> Result<String> {
-        let settings = self.settings.read().await;
-        settings
-            .wasm_storage_path
-            .to_str()
-            .map(str::to_string)
-            .ok_or_else(|| ServiceError::Internal("Failed to convert storage path".to_string()))
-    }
-
-    /// Install an interpreted-YAML extension from raw YAML bytes — the manual
-    /// add-source counterpart to [`Self::install_wasm_source`]. Validates, saves to
-    /// storage, upserts the source row (find-or-create/revive by the YAML's own
-    /// id, so reinstalling a previously-removed source works), and hot-loads the
-    /// backend. Returns the source id.
-    pub async fn install_yaml_source(&self, bytes: &[u8]) -> Result<i64> {
-        let settings = self.settings.read().await;
-        let storage_path = settings
-            .wasm_storage_path
-            .to_str()
-            .ok_or_else(|| ServiceError::Internal("Failed to convert storage path".to_string()))?
-            .to_string();
-        drop(settings);
-        self.install_yaml_artifact(bytes, &storage_path, None, None)
-            .await
-    }
-
-    async fn install_yaml_artifact(
+    pub async fn update_wasm_source(
         &self,
+        source_id: i64,
         bytes: &[u8],
-        storage_path: &str,
-        existing_id: Option<i64>,
-        expected_id: Option<&str>,
+        user_id: Option<UserId>,
     ) -> Result<i64> {
-        let text = std::str::from_utf8(bytes).map_err(|_| {
-            ServiceError::Validation("YAML artifact is not valid UTF-8".to_string())
-        })?;
-        let text_owned = text.to_owned();
-        let validated = tokio::task::spawn_blocking(move || {
-            stacker::grow(16 * 1024 * 1024, || {
-                kani_yaml::parse_and_validate(&text_owned, std::path::Path::new("extension.yaml"))
-            })
-        })
-        .await
-        .map_err(|e| ServiceError::Internal(format!("YAML validation task panicked: {e}")))?
-        .map_err(|errs| {
-            let msg = errs
-                .iter()
-                .map(|e| e.to_string())
-                .collect::<Vec<_>>()
-                .join("; ");
-            ServiceError::Validation(format!("Invalid YAML extension: {msg}"))
-        })?;
+        let request = InstallRequest {
+            existing_id: Some(source_id),
+            user_id,
+            ..Default::default()
+        };
+        self.install_artifact(ArtifactFormat::Wasm, bytes.to_vec(), request)
+            .await
+    }
 
-        self.check_artifact_identity(&validated.id, expected_id, existing_id)
+    /// Install an interpreted-YAML extension from raw YAML bytes: the manual counterpart to
+    /// [`Self::install_wasm_source`]. Runs the same pipeline as a repository install.
+    pub async fn install_yaml_source(&self, bytes: &[u8], user_id: Option<UserId>) -> Result<i64> {
+        let request = InstallRequest {
+            user_id,
+            ..Default::default()
+        };
+        self.install_artifact(ArtifactFormat::Yaml, bytes.to_vec(), request)
+            .await
+    }
+
+    async fn install_artifact(
+        &self,
+        format: ArtifactFormat,
+        bytes: Vec<u8>,
+        request: InstallRequest<'_>,
+    ) -> Result<i64> {
+        let host = self.source_host();
+        let prepared = host.prepare(format, bytes.clone(), Origin::Install).await?;
+        let name = prepared.metadata.id.clone();
+        let version = prepared.metadata.version.clone();
+        let _guard = self.lock_source(&name).await;
+        self.check_artifact_identity(&name, request.expected_id, request.existing_id)
             .await?;
-        self.check_artifact(&crate::install_gating::ArtifactFacts {
-            id: &validated.id,
-            min_kani_version: validated.min_kani_version.as_deref(),
-            dsl_schema_version: None,
-            requires_capabilities: &validated.requires_capabilities,
-            scripts: &crate::source::yaml_source::yaml_hook_scripts(&validated),
-            icon: validated.metadata.icon.as_deref(),
-            base_url: &validated.base_url,
-        })
-        .await?;
+        let replaces = sqlx::query_scalar!(
+            "SELECT id FROM sources WHERE name = ? AND deleted_at IS NULL",
+            name
+        )
+        .fetch_optional(&self.db)
+        .await?
+        .is_some();
 
-        let previous_version = self.stored_version(existing_id, &validated.id).await?;
-        let previous = kani_core::file_storage::snapshot_artifacts(storage_path, &validated.id)
+        let storage = self.settings.read().await.wasm_storage_path.clone();
+        let storage = storage
+            .to_str()
+            .ok_or_else(|| ServiceError::Internal("Failed to convert storage path".to_string()))?;
+        let previous = kani_core::file_storage::snapshot_artifacts(storage, &name)
             .await
             .map_err(ServiceError::Core)?;
-        let staged = kani_core::file_storage::stage_install(
-            storage_path,
-            &validated.id,
-            kani_core::file_storage::ArtifactFormat::Yaml,
-            &validated.version,
-            text.as_bytes(),
-        )
-        .await
-        .map_err(ServiceError::Core)?;
+        let staged =
+            kani_core::file_storage::stage_install(storage, &name, format, &version, &bytes)
+                .await
+                .map_err(ServiceError::Core)?;
         let written = async {
             staged.commit_files().await.map_err(ServiceError::Core)?;
-            self.upsert_source_row((&validated).into(), existing_id)
+            host.record(&prepared.metadata, request.existing_id, None)
                 .await
         }
         .await;
-        let sid = match written {
-            Ok(sid) => sid,
+        let id = match written {
+            Ok(id) => id,
             Err(e) => {
-                restore_after_failed_install(storage_path, &validated.id, previous).await;
+                restore_after_failed_install(storage, &name, previous).await;
                 if let Err(cleanup) = staged.abandon().await {
-                    tracing::warn!("{}: staged install cleanup failed: {cleanup}", validated.id);
+                    tracing::warn!("{name}: staged install cleanup failed: {cleanup}");
                 }
                 return Err(e);
             }
         };
         staged.finish().await.map_err(ServiceError::Core)?;
-        if previous_version.is_some_and(|v| v != validated.version) {
-            crate::cache::invalidate_extension_cache(self.ext_cache.as_ref(), &validated.id, sid)
-                .await;
-        }
-
-        let prefs = self.load_pref_map(sid).await.unwrap_or_default();
-        let ns = format!("{}:", validated.id);
-        let (extension_id, base_url) = (validated.id.clone(), validated.base_url.clone());
-        let browser_enabled = self.browser_enabled_flag(sid).await;
-        let backend = loader::build_yaml_source(
-            Arc::new(validated),
-            crate::service::local_network::client_for(&self.db, sid, &self.smart_client).await,
-            Arc::clone(&self.ext_cache),
-            ns,
-            prefs,
-            browser_enabled,
-        );
-        self.start_source(sid, &extension_id, &base_url, backend)
-            .await?;
+        host.go_live(id, prepared).await?;
         self.invalidate_library();
-        Ok(sid)
-    }
 
-    async fn install_wasm_artifact(
-        &self,
-        bytes: &[u8],
-        storage_path: &str,
-        existing_id: Option<i64>,
-        expected_id: Option<&str>,
-    ) -> Result<i64> {
-        let bytes_owned = bytes.to_vec();
-        let runtime_clone = self.wasm_runtime.clone();
-        let component =
-            tokio::task::spawn_blocking(move || runtime_clone.compile_component(&bytes_owned))
-                .await
-                .map_err(|e| ServiceError::Internal(format!("Compile task panicked: {e}")))?
-                .map_err(|e| {
-                    ServiceError::Validation(format!("Not a loadable WASM extension: {e}"))
-                })?;
-
-        let (metadata, raw_schema) = {
-            let mut inst =
-                kani_core::sources::SourceInstance::new(self.smart_client.clone(), None, false);
-            inst.load(
-                self.wasm_runtime.engine(),
-                &component,
-                self.wasm_runtime.linker(),
-            )
-            .await
-            .map_err(ServiceError::Core)?;
-            let raw = inst.get_metadata().await.map_err(ServiceError::Core)?;
-            let schema = inst.get_preferences().await.ok();
-            let meta: kani_shared::ExtensionMetadata = serde_json::from_str(&raw).map_err(|e| {
-                ServiceError::Validation(format!("Invalid extension metadata: {e}"))
-            })?;
-            (meta, schema)
+        let action = if replaces {
+            "source.update"
+        } else {
+            "source.install"
         };
-
-        crate::install_gating::check_extension_id(&metadata.id)
-            .map_err(ServiceError::Validation)?;
-        self.check_artifact_identity(&metadata.id, expected_id, existing_id)
-            .await?;
-        self.check_artifact(&crate::install_gating::ArtifactFacts {
-            id: &metadata.id,
-            min_kani_version: metadata.min_kani_version.as_deref(),
-            dsl_schema_version: metadata.dsl_schema_version,
-            requires_capabilities: &metadata.requires_capabilities,
-            scripts: &kani_core::scripting::HookScripts::from_metadata(&metadata),
-            icon: metadata.icon.as_deref(),
-            base_url: &metadata.base_url,
-        })
-        .await?;
-        let instance_pre = self
-            .wasm_runtime
-            .instantiate_pre(&component)
-            .map_err(ServiceError::Core)?;
-
-        let previous_version = self.stored_version(existing_id, &metadata.id).await?;
-        let previous = kani_core::file_storage::snapshot_artifacts(storage_path, &metadata.id)
-            .await
-            .map_err(ServiceError::Core)?;
-        let staged = kani_core::file_storage::stage_install(
-            storage_path,
-            &metadata.id,
-            kani_core::file_storage::ArtifactFormat::Wasm,
-            &metadata.version,
-            bytes,
+        self.audit(
+            request.user_id,
+            action,
+            Some(&name),
+            Some(serde_json::json!({ "repo": request.repo_url, "version": version })),
         )
-        .await
-        .map_err(ServiceError::Core)?;
-        let written = async {
-            staged.commit_files().await.map_err(ServiceError::Core)?;
-            self.upsert_source_row((&metadata).into(), existing_id)
-                .await
-        }
         .await;
-        let sid = match written {
-            Ok(sid) => sid,
-            Err(e) => {
-                restore_after_failed_install(storage_path, &metadata.id, previous).await;
-                if let Err(cleanup) = staged.abandon().await {
-                    tracing::warn!("{}: staged install cleanup failed: {cleanup}", metadata.id);
-                }
-                return Err(e);
-            }
-        };
-        staged.finish().await.map_err(ServiceError::Core)?;
-        if previous_version.is_some_and(|v| v != metadata.version) {
-            crate::cache::invalidate_extension_cache(self.ext_cache.as_ref(), &metadata.id, sid)
-                .await;
-        }
-
-        super::sources::register_client_identity(&self.smart_client, &metadata);
-        let prefs = self.load_pref_map(sid).await.unwrap_or_default();
-        let ns = format!("{}:", metadata.id);
-        let pure_reg = super::sources::compile_pure_registry(&metadata);
-        let hook_reg = super::sources::compile_hook_registry(&metadata);
-        let max_hk = kani_core::budget::SourceLimits::from_rate_limit(metadata.rate_limit.as_ref());
-        let backend = loader::build_wasm_source(
-            self.wasm_runtime.engine().clone(),
-            instance_pre,
-            crate::service::local_network::client_for(&self.db, sid, &self.smart_client).await,
-            Some(metadata.base_url.clone()),
-            metadata.unrestricted_http,
-            self.browser_enabled_flag(sid).await,
-            prefs,
-            Arc::clone(&self.ext_cache),
-            ns,
-            pure_reg,
-            hook_reg,
-            max_hk,
-        );
-        self.start_source(sid, &metadata.id, &metadata.base_url, backend)
-            .await?;
-        if let Some(schema) = raw_schema {
-            self.cache.insert_preference_schema(sid, schema);
-        }
-        self.invalidate_library();
-        Ok(sid)
-    }
-
-    /// Refuses an artifact that fails any check every install path applies to the artifact
-    /// itself, whichever way it arrived.
-    async fn check_artifact(&self, facts: &crate::install_gating::ArtifactFacts<'_>) -> Result<()> {
-        let solver =
-            crate::install_gating::solver_for(facts.requires_capabilities, &self.smart_client)
-                .await;
-        match crate::install_gating::check_artifact(facts, env!("CARGO_PKG_VERSION"), solver)
-            .into_iter()
-            .next()
-        {
-            Some(problem) => Err(ServiceError::Validation(problem)),
-            None => Ok(()),
-        }
+        let _ = self.refresh_tx.send(AppEvent::SourceInstalled {
+            source_id: id,
+            source_name: name,
+            from_repo: request.repo_url,
+        });
+        Ok(id)
     }
 
     /// Refuses an artifact whose own id differs from the repository entry it was installed
@@ -874,120 +686,6 @@ impl AppService {
             }
         }
         Ok(())
-    }
-
-    async fn stored_version(
-        &self,
-        existing_id: Option<i64>,
-        extension_id: &str,
-    ) -> Result<Option<String>> {
-        let version: Option<String> = match existing_id {
-            Some(id) => {
-                sqlx::query_scalar("SELECT version FROM sources WHERE id = ?")
-                    .bind(id)
-                    .fetch_optional(&self.db_read)
-                    .await?
-            }
-            None => {
-                sqlx::query_scalar("SELECT version FROM sources WHERE name = ?")
-                    .bind(extension_id)
-                    .fetch_optional(&self.db_read)
-                    .await?
-            }
-        };
-        Ok(version)
-    }
-
-    async fn upsert_source_row(&self, row: SourceRow<'_>, existing_id: Option<i64>) -> Result<i64> {
-        let languages = serde_json::to_string(row.languages)
-            .map_err(|e| ServiceError::Internal(e.to_string()))?;
-        let existing = match existing_id {
-            Some(id) => Some(id),
-            None => {
-                sqlx::query_scalar!("SELECT id FROM sources WHERE name = ?", row.name)
-                    .fetch_optional(&self.db_read)
-                    .await?
-            }
-        };
-
-        if let Some(id) = existing {
-            sqlx::query!(
-                "UPDATE sources SET name = ?, version = ?, base_url = ?, unrestricted_http = ?, \
-                 schema_version = ?, languages = ?, description = ?, icon = ?, \
-                 enabled = CASE WHEN deleted_at IS NULL THEN enabled ELSE 1 END, \
-                 load_error = NULL, deleted_at = NULL WHERE id = ?",
-                row.name,
-                row.version,
-                row.base_url,
-                row.unrestricted_http,
-                row.schema_version,
-                languages,
-                row.description,
-                row.icon,
-                id
-            )
-            .execute(&self.db)
-            .await?;
-            return Ok(id);
-        }
-
-        let id = sqlx::query_scalar!(
-            "INSERT INTO sources (name, version, base_url, enabled, unrestricted_http, \
-             schema_version, languages, description, icon) \
-             VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?) RETURNING id",
-            row.name,
-            row.version,
-            row.base_url,
-            row.unrestricted_http,
-            row.schema_version,
-            languages,
-            row.description,
-            row.icon
-        )
-        .fetch_one(&self.db)
-        .await?;
-        Ok(id)
-    }
-}
-
-struct SourceRow<'a> {
-    name: &'a str,
-    version: &'a str,
-    base_url: &'a str,
-    unrestricted_http: bool,
-    schema_version: i64,
-    languages: &'a [String],
-    description: Option<&'a str>,
-    icon: Option<&'a str>,
-}
-
-impl<'a> From<&'a kani_yaml::ValidatedExtension> for SourceRow<'a> {
-    fn from(ext: &'a kani_yaml::ValidatedExtension) -> Self {
-        Self {
-            name: &ext.id,
-            version: &ext.version,
-            base_url: &ext.base_url,
-            unrestricted_http: ext.unrestricted_http,
-            schema_version: ext.schema_version as i64,
-            languages: &ext.metadata.languages,
-            description: ext.metadata.description.as_deref(),
-            icon: ext.metadata.icon.as_deref(),
-        }
-    }
-}
-
-impl<'a> From<&'a kani_shared::ExtensionMetadata> for SourceRow<'a> {
-    fn from(meta: &'a kani_shared::ExtensionMetadata) -> Self {
-        Self {
-            name: &meta.id,
-            version: &meta.version,
-            base_url: &meta.base_url,
-            unrestricted_http: meta.unrestricted_http,
-            schema_version: meta.schema_version as i64,
-            languages: &meta.languages,
-            description: meta.description.as_deref(),
-            icon: meta.icon.as_deref(),
-        }
     }
 }
 

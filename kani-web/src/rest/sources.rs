@@ -388,7 +388,7 @@ pub(super) async fn set_local_hosts(
     tag = "sources"
 )]
 pub(super) async fn upload_wasm(
-    _: AuthGuard<crate::permissions::guards::SourceInstall>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceInstall>,
     State(state): State<AppState>,
     Path(id): Path<i64>,
     mut multipart: Multipart,
@@ -400,7 +400,9 @@ pub(super) async fn upload_wasm(
     }
     state.get_source(id).await?;
     let bytes = read_wasm_field(&mut multipart).await?;
-    state.update_wasm_source(id, bytes.as_ref()).await?;
+    state
+        .update_wasm_source(id, bytes.as_ref(), Some(user.id))
+        .await?;
     source_state(&state, id).await
 }
 
@@ -437,7 +439,7 @@ async fn read_wasm_field(multipart: &mut Multipart) -> Result<bytes::Bytes, AppE
     tag = "sources"
 )]
 pub(super) async fn install_wasm(
-    _: AuthGuard<crate::permissions::guards::SourceInstall>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceInstall>,
     State(state): State<AppState>,
     mut multipart: Multipart,
 ) -> Result<impl IntoResponse, AppError> {
@@ -447,7 +449,9 @@ pub(super) async fn install_wasm(
         ));
     }
     let bytes = read_wasm_field(&mut multipart).await?;
-    let id = state.install_wasm_source(bytes.as_ref()).await?;
+    let id = state
+        .install_wasm_source(bytes.as_ref(), Some(user.id))
+        .await?;
     source_state(&state, id).await
 }
 
@@ -464,7 +468,7 @@ pub(super) async fn install_wasm(
     tag = "sources"
 )]
 pub(super) async fn install_wasm_from_url(
-    _: AuthGuard<crate::permissions::guards::SourceInstall>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceInstall>,
     State(state): State<AppState>,
     ValidatedJson(payload): ValidatedJson<FetchWasmRequest>,
 ) -> Result<impl IntoResponse, AppError> {
@@ -475,7 +479,7 @@ pub(super) async fn install_wasm_from_url(
     }
     let response = state.proxy_client.safe_get(&payload.url, None).await?;
     let bytes = response.bytes_limited(MAX_WASM_BYTES).await?;
-    let id = state.install_wasm_source(&bytes).await?;
+    let id = state.install_wasm_source(&bytes, Some(user.id)).await?;
     source_state(&state, id).await
 }
 
@@ -492,7 +496,7 @@ pub(super) async fn install_wasm_from_url(
     tag = "sources"
 )]
 pub(super) async fn fetch_wasm(
-    _: AuthGuard<crate::permissions::guards::SourceInstall>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceInstall>,
     State(state): State<AppState>,
     Path(id): Path<i64>,
     ValidatedJson(payload): ValidatedJson<FetchWasmRequest>,
@@ -508,7 +512,7 @@ pub(super) async fn fetch_wasm(
 
     let bytes = response.bytes_limited(MAX_WASM_BYTES).await?;
 
-    state.update_wasm_source(id, &bytes).await?;
+    state.update_wasm_source(id, &bytes, Some(user.id)).await?;
 
     source_state(&state, id).await
 }
@@ -526,7 +530,7 @@ pub(super) async fn fetch_wasm(
     tag = "sources"
 )]
 pub(super) async fn install_yaml(
-    _: AuthGuard<crate::permissions::guards::SourceInstall>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceInstall>,
     State(state): State<AppState>,
     ValidatedJson(payload): ValidatedJson<InstallYamlRequest>,
 ) -> Result<impl IntoResponse, AppError> {
@@ -536,7 +540,7 @@ pub(super) async fn install_yaml(
         ));
     }
     let id = state
-        .install_yaml_source(payload.content.as_bytes())
+        .install_yaml_source(payload.content.as_bytes(), Some(user.id))
         .await?;
     source_state(&state, id).await
 }
@@ -554,7 +558,7 @@ pub(super) async fn install_yaml(
     tag = "sources"
 )]
 pub(super) async fn fetch_yaml(
-    _: AuthGuard<crate::permissions::guards::SourceInstall>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceInstall>,
     State(state): State<AppState>,
     ValidatedJson(payload): ValidatedJson<FetchYamlRequest>,
 ) -> Result<impl IntoResponse, AppError> {
@@ -565,7 +569,7 @@ pub(super) async fn fetch_yaml(
     }
     let response = state.proxy_client.safe_get(&payload.url, None).await?;
     let bytes = response.bytes_limited(MAX_WASM_BYTES).await?;
-    let id = state.install_yaml_source(&bytes).await?;
+    let id = state.install_yaml_source(&bytes, Some(user.id)).await?;
     source_state(&state, id).await
 }
 
