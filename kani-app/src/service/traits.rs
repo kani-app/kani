@@ -37,7 +37,14 @@ pub trait SourceDomain: Send + Sync {
     async fn get_source_health(&self) -> Result<Vec<SourceHealthRow>>;
     async fn get_metadata(&self, id: i64) -> Result<String>;
     async fn toggle_source_enabled(&self, id: i64, enabled: bool) -> Result<()>;
-    async fn toggle_source_favourite(&self, id: i64, favourited: bool) -> Result<()>;
+    async fn toggle_source_favourite(
+        &self,
+        user_id: UserId,
+        id: i64,
+        favourited: bool,
+    ) -> Result<()>;
+    async fn favourite_source_ids(&self, user_id: UserId)
+    -> Result<std::collections::HashSet<i64>>;
     async fn get_filter_list(&self, id: i64) -> Result<kani_core::WitFilterList>;
     async fn get_all_preferences(&self, source_id: i64) -> Result<Vec<(String, String)>>;
     async fn set_preference(&self, source_id: i64, key: &str, value: &str) -> Result<()>;
@@ -109,8 +116,20 @@ impl SourceDomain for AppService {
         self.toggle_source_enabled(id, enabled).await
     }
 
-    async fn toggle_source_favourite(&self, id: i64, favourited: bool) -> Result<()> {
-        self.toggle_source_favourite(id, favourited).await
+    async fn toggle_source_favourite(
+        &self,
+        user_id: UserId,
+        id: i64,
+        favourited: bool,
+    ) -> Result<()> {
+        self.toggle_source_favourite(user_id, id, favourited).await
+    }
+
+    async fn favourite_source_ids(
+        &self,
+        user_id: UserId,
+    ) -> Result<std::collections::HashSet<i64>> {
+        self.favourite_source_ids(user_id).await
     }
 
     async fn get_filter_list(&self, id: i64) -> Result<kani_core::WitFilterList> {
@@ -1324,7 +1343,15 @@ mod tests {
         async fn toggle_source_enabled(&self, _id: i64, _enabled: bool) -> Result<()> {
             unimplemented!()
         }
-        async fn toggle_source_favourite(&self, _id: i64, _favourited: bool) -> Result<()> {
+        async fn favourite_source_ids(&self, _: UserId) -> Result<std::collections::HashSet<i64>> {
+            unimplemented!()
+        }
+        async fn toggle_source_favourite(
+            &self,
+            _: UserId,
+            _id: i64,
+            _favourited: bool,
+        ) -> Result<()> {
             unimplemented!()
         }
         async fn get_filter_list(&self, _id: i64) -> Result<kani_core::WitFilterList> {
@@ -1409,7 +1436,6 @@ mod tests {
             version: "0.1".into(),
             base_url: "https://example.com".into(),
             enabled: true,
-            favourited: false,
             unrestricted_http: false,
             browser_enabled: true,
             download_concurrency: None,

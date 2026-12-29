@@ -1,6 +1,7 @@
 // @ts-check
 
 import * as api from '../api.js';
+import { defaultSearchScope } from '../search-scope.js';
 import { hasPermission } from '../session.js';
 import { navigate } from '../router.js';
 import { getParam, replaceState as urlReplaceState } from '../url-params.js';
@@ -98,6 +99,7 @@ export async function init(container) {
   } catch {
     _sources = [];
   }
+  if (!scopeParam) _scope = defaultSearchScope(_sources);
 
   function _updateUrl() {
     /** @type {Record<string, string>} */

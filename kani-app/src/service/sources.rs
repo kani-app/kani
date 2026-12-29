@@ -39,7 +39,7 @@ impl AppService {
     pub async fn get_source(&self, id: i64) -> Result<Source> {
         let source = sqlx::query_as!(
             Source,
-            "SELECT s.id, s.name, s.version, s.base_url, s.enabled, s.favourited, \
+            "SELECT s.id, s.name, s.version, s.base_url, s.enabled, \
              s.unrestricted_http, s.browser_enabled, s.download_concurrency, \
              s.icon, s.description, s.languages, s.schema_version, \
              s.load_error, st.status AS \"status!: String\", \
@@ -71,7 +71,7 @@ impl AppService {
     async fn query_sources(&self, include_removed: bool) -> Result<Vec<Source>> {
         sqlx::query_as!(
             Source,
-            "SELECT s.id, s.name, s.version, s.base_url, s.enabled, s.favourited, \
+            "SELECT s.id, s.name, s.version, s.base_url, s.enabled, \
              s.unrestricted_http, s.browser_enabled, s.download_concurrency, \
              s.icon, s.description, s.languages, s.schema_version, \
              s.load_error, st.status AS \"status!: String\", \
@@ -173,6 +173,9 @@ impl AppService {
         sqlx::query!("DELETE FROM source_preferences WHERE source_id = ?", id)
             .execute(&mut *tx)
             .await?;
+        sqlx::query!("DELETE FROM user_favourite_sources WHERE source_id = ?", id)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query!("DELETE FROM source_health WHERE source_id = ?", id)
             .execute(&mut *tx)
             .await?;
@@ -183,7 +186,7 @@ impl AppService {
         .execute(&mut *tx)
         .await?;
         sqlx::query!(
-            "UPDATE sources SET deleted_at = datetime('now'), enabled = 0, favourited = 0, \
+            "UPDATE sources SET deleted_at = datetime('now'), enabled = 0, \
              download_concurrency = NULL, load_error = NULL, browser_enabled = 1, \
              local_hosts = NULL, unrestricted_approved = 0, origin_repo = NULL, \
              author_key = NULL, available_version = NULL, available_repo_id = NULL \
@@ -262,15 +265,44 @@ impl AppService {
         self.relaunch(id, &name).await
     }
 
-    pub async fn toggle_source_favourite(&self, id: i64, favourited: bool) -> Result<()> {
-        sqlx::query!(
-            "UPDATE sources SET favourited = ? WHERE id = ?",
-            favourited,
-            id
-        )
-        .execute(&self.db)
-        .await?;
+    pub async fn toggle_source_favourite(
+        &self,
+        user_id: crate::ids::UserId,
+        id: i64,
+        favourited: bool,
+    ) -> Result<()> {
+        if favourited {
+            sqlx::query!(
+                "INSERT OR IGNORE INTO user_favourite_sources (user_id, source_id) \
+                 SELECT ?, id FROM sources WHERE id = ? AND deleted_at IS NULL",
+                user_id,
+                id
+            )
+            .execute(&self.db)
+            .await?;
+        } else {
+            sqlx::query!(
+                "DELETE FROM user_favourite_sources WHERE user_id = ? AND source_id = ?",
+                user_id,
+                id
+            )
+            .execute(&self.db)
+            .await?;
+        }
         Ok(())
+    }
+
+    pub async fn favourite_source_ids(
+        &self,
+        user_id: crate::ids::UserId,
+    ) -> Result<std::collections::HashSet<i64>> {
+        let ids = sqlx::query_scalar!(
+            "SELECT source_id FROM user_favourite_sources WHERE user_id = ?",
+            user_id
+        )
+        .fetch_all(&self.db_read)
+        .await?;
+        Ok(ids.into_iter().collect())
     }
 
     /// Returns the base URL of a source, or an empty string if the source has none.
@@ -660,24 +692,25 @@ impl AppService {
 
     pub async fn global_search(
         &self,
+        user_id: crate::ids::UserId,
         query: &str,
         scope: SearchScope,
         page: i32,
         page_size: i32,
     ) -> Result<Vec<GlobalSearchResult>> {
-        let favourited_only = matches!(scope, SearchScope::FavouritedOnly) as i64;
+        let favourites = self.favourite_source_ids(user_id).await?;
 
         let ids_to_search: IndexMap<i64, String> = sqlx::query!(
             "SELECT s.id, s.name FROM sources s JOIN source_status st ON st.id = s.id \
-             WHERE st.status IN ('on', 'failed') AND (s.favourited = 1 OR ? = 0)",
-            favourited_only
+             WHERE st.status IN ('on', 'failed')"
         )
         .fetch_all(&self.db_read)
         .await?
         .into_iter()
         .filter(|r| match &scope {
             SearchScope::Sources(ids) => ids.contains(&r.id),
-            _ => true,
+            SearchScope::FavouritedOnly => favourites.contains(&r.id),
+            SearchScope::AllEnabled => true,
         })
         .map(|r| (r.id, r.name))
         .collect();

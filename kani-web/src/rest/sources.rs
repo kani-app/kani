@@ -1,6 +1,7 @@
 //! Extension source management & browsing routes.
 
 use super::*;
+use kani_app::SourceForUser;
 use kani_app::service::repos::Installer;
 
 pub fn router() -> Router<AppState> {
@@ -109,7 +110,7 @@ pub fn router() -> Router<AppState> {
     tag = "sources"
 )]
 pub(super) async fn list_sources(
-    _: AuthGuard<crate::permissions::guards::SourceBrowse>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceBrowse>,
     State(svc): State<Arc<dyn SourceDomain>>,
     Query(query): Query<SourceListQuery>,
 ) -> Result<impl IntoResponse, AppError> {
@@ -118,6 +119,11 @@ pub(super) async fn list_sources(
     } else {
         svc.list_sources().await?
     };
+    let favourites = svc.favourite_source_ids(user.id).await?;
+    let sources: Vec<_> = sources
+        .into_iter()
+        .map(|source| SourceForUser::new(source, &favourites))
+        .collect();
     Ok(Json(sources))
 }
 
@@ -182,7 +188,7 @@ pub(super) async fn list_metadata_providers(
 #[derive(serde::Serialize)]
 struct SourceDetail {
     #[serde(flatten)]
-    source: kani_shared::types::Source,
+    source: SourceForUser,
     #[serde(skip_serializing_if = "Option::is_none")]
     backend: Option<&'static str>,
 }
@@ -199,7 +205,7 @@ struct SourceDetail {
     tag = "sources"
 )]
 pub(super) async fn get_source(
-    _: AuthGuard<crate::permissions::guards::SourceBrowse>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceBrowse>,
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<impl IntoResponse, AppError> {
@@ -222,6 +228,8 @@ pub(super) async fn get_source(
             None
         }
     };
+    let favourites = state.favourite_source_ids(user.id).await?;
+    let source = SourceForUser::new(source, &favourites);
     Ok(Json(SourceDetail { source, backend }))
 }
 
@@ -959,19 +967,19 @@ pub(super) async fn toggle_source_enabled(
     params(("id" = i64, Path, description = "Source ID")),
     request_body = ToggleFavouritedRequest,
     responses(
-        (status = 200, description = "Source favourite state toggled"),
+        (status = 200, description = "Favourite set or cleared for the signed-in user"),
         (status = 401, description = "Not authenticated"),
     ),
     security(("session" = [])),
     tag = "sources"
 )]
 pub(super) async fn toggle_source_favourite(
-    _: AuthGuard<crate::permissions::guards::SourceBrowse>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceBrowse>,
     State(svc): State<Arc<dyn SourceDomain>>,
     Path(source_id): Path<i64>,
     Json(body): Json<ToggleFavouritedRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    svc.toggle_source_favourite(source_id, body.favourited)
+    svc.toggle_source_favourite(user.id, source_id, body.favourited)
         .await?;
     Ok(Json(json!({})))
 }
@@ -1486,7 +1494,6 @@ mod tests {
                 version: "1.0".into(),
                 base_url: "https://example.com".into(),
                 enabled: true,
-                favourited: false,
                 unrestricted_http: false,
                 browser_enabled: true,
                 download_concurrency: None,
@@ -1523,7 +1530,18 @@ mod tests {
         async fn toggle_source_enabled(&self, _: i64, _: bool) -> kani_app::error::Result<()> {
             unimplemented!()
         }
-        async fn toggle_source_favourite(&self, _: i64, _: bool) -> kani_app::error::Result<()> {
+        async fn favourite_source_ids(
+            &self,
+            _: UserId,
+        ) -> kani_app::error::Result<std::collections::HashSet<i64>> {
+            Ok(std::collections::HashSet::from([1]))
+        }
+        async fn toggle_source_favourite(
+            &self,
+            _: UserId,
+            _: i64,
+            _: bool,
+        ) -> kani_app::error::Result<()> {
             unimplemented!()
         }
         async fn get_filter_list(

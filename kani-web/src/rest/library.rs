@@ -761,12 +761,12 @@ pub(super) async fn get_recent_updates(
     tag = "library"
 )]
 pub(super) async fn global_search_handler(
-    _: AuthGuard<crate::permissions::guards::SourceBrowse>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceBrowse>,
     State(state): State<AppState>,
     Query(q): Query<GlobalSearchQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     let mut list = state
-        .global_search(&q.query, q.scope, q.page, q.page_size)
+        .global_search(user.id, &q.query, q.scope, q.page, q.page_size)
         .await?;
 
     let source_ids: Vec<i64> = list

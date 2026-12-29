@@ -914,7 +914,6 @@ pub struct Source {
     pub version: String,
     pub base_url: String,
     pub enabled: bool,
-    pub favourited: bool,
     pub unrestricted_http: bool,
     #[serde(default = "default_true")]
     #[cfg_attr(feature = "ssr", sqlx(default))]
@@ -1926,7 +1925,6 @@ mod tests {
             version: "1.0.0".into(),
             base_url: "https://example.com".into(),
             enabled: true,
-            favourited: false,
             unrestricted_http: false,
             browser_enabled: true,
             download_concurrency: None,

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT s.id, s.name, s.version, s.base_url, s.enabled, s.favourited, s.unrestricted_http, s.browser_enabled, s.download_concurrency, s.icon, s.description, s.languages, s.schema_version, s.load_error, st.status AS \"status!: String\", scb.state as circuit_state, rt.name AS \"origin?: String\", s.author_key, s.available_version, s.available_repo_id FROM sources s JOIN source_status st ON st.id = s.id LEFT JOIN repo_trust rt ON rt.url = s.origin_repo LEFT JOIN source_circuit_breakers scb ON scb.source_id = s.id WHERE s.id = ?",
+  "query": "SELECT s.id, s.name, s.version, s.base_url, s.enabled, s.unrestricted_http, s.browser_enabled, s.download_concurrency, s.icon, s.description, s.languages, s.schema_version, s.load_error, st.status AS \"status!: String\", scb.state as circuit_state, rt.name AS \"origin?: String\", s.author_key, s.available_version, s.available_repo_id FROM sources s JOIN source_status st ON st.id = s.id LEFT JOIN repo_trust rt ON rt.url = s.origin_repo LEFT JOIN source_circuit_breakers scb ON scb.source_id = s.id WHERE s.deleted_at IS NULL OR (? AND s.id IN (SELECT source_id FROM manga WHERE deleted_at IS NULL)) LIMIT 1000",
   "describe": {
     "columns": [
       {
@@ -29,78 +29,73 @@
         "type_info": "Bool"
       },
       {
-        "name": "favourited",
+        "name": "unrestricted_http",
         "ordinal": 5,
         "type_info": "Bool"
       },
       {
-        "name": "unrestricted_http",
+        "name": "browser_enabled",
         "ordinal": 6,
         "type_info": "Bool"
       },
       {
-        "name": "browser_enabled",
-        "ordinal": 7,
-        "type_info": "Bool"
-      },
-      {
         "name": "download_concurrency",
-        "ordinal": 8,
+        "ordinal": 7,
         "type_info": "Integer"
       },
       {
         "name": "icon",
-        "ordinal": 9,
+        "ordinal": 8,
         "type_info": "Text"
       },
       {
         "name": "description",
-        "ordinal": 10,
+        "ordinal": 9,
         "type_info": "Text"
       },
       {
         "name": "languages",
-        "ordinal": 11,
+        "ordinal": 10,
         "type_info": "Text"
       },
       {
         "name": "schema_version",
-        "ordinal": 12,
+        "ordinal": 11,
         "type_info": "Integer"
       },
       {
         "name": "load_error",
-        "ordinal": 13,
+        "ordinal": 12,
         "type_info": "Text"
       },
       {
         "name": "status!: String",
-        "ordinal": 14,
+        "ordinal": 13,
         "type_info": "Text"
       },
       {
         "name": "circuit_state",
-        "ordinal": 15,
+        "ordinal": 14,
         "type_info": "Text"
       },
       {
         "name": "origin?: String",
-        "ordinal": 16,
+        "ordinal": 15,
         "type_info": "Text"
       },
       {
         "name": "author_key",
-        "ordinal": 17,
+        "ordinal": 16,
         "type_info": "Text"
       },
       {
         "name": "available_version",
-        "ordinal": 18,
+        "ordinal": 17,
         "type_info": "Text"
       },
       {
         "name": "available_repo_id",
-        "ordinal": 19,
+        "ordinal": 18,
         "type_info": "Integer"
       }
     ],
@@ -108,7 +103,6 @@
       "Right": 1
     },
     "nullable": [
-      false,
       false,
       false,
       false,
@@ -130,5 +124,5 @@
       true
     ]
   },
-  "hash": "18d300d4ee01f85e3656b585c0fee0b595486635c7143fa65dc7e023ded0f6e8"
+  "hash": "8a7384babbbd2e65d22963ac171eb04fef09a607a4a6df94912729bcd4a0131b"
 }

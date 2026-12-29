@@ -373,7 +373,7 @@ impl AppService {
 
         let source = sqlx::query_as!(
             kani_shared::types::Source,
-            "SELECT s.id, s.name, s.version, s.base_url, s.enabled, s.favourited, \
+            "SELECT s.id, s.name, s.version, s.base_url, s.enabled, \
              s.unrestricted_http, s.browser_enabled, s.download_concurrency, \
              s.icon, s.description, s.languages, s.schema_version, \
              s.load_error, st.status AS \"status!: String\", \

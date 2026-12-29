@@ -21,7 +21,7 @@ pub use error::ServiceError;
 pub use models::{
     AuditEntry, ChapterPageManifest, ChapterRow, DailyActivity, GenreCount, LibraryManga,
     LocalMangaDetails, Manga, MangaReadCount, OrphanedManga, PageInfo, PendingImportRow,
-    ReadingStats,
+    ReadingStats, SourceForUser,
 };
 pub use service::backup::{BackupPreview, RestoreOptions, RestoreResult};
 pub use service::dedup::{DuplicatePair, SimilarMangaHit};
