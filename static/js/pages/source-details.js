@@ -25,7 +25,7 @@ import { TileSizeSelect } from '../components/tile-size-select.js';
 import { FALLBACK_PAGE_SIZE, MAX_PAGE_SIZE, gridCapacity, gridFitEnabled, observeCapacity } from '../grid-columns.js';
 import { Icon } from '../components/icon.js';
 import { sourceIconSrc } from '../source-icon.js';
-import { offerApproval, sourceStatusBadge } from '../source-status.js';
+import { confirmingAuthor, offerApproval, sourceStatusBadge } from '../source-status.js';
 import { setPageHeader, clearPageHeader } from '../components/app-header.js';
 import { createSourcesHeaderActions } from '../components/sources-header.js';
 import { createErrorState } from '../components/error-state.js';
@@ -298,6 +298,9 @@ function SourceSettingsPage({ source, onDeleted, onStatusChange }) {
     ? t('source.settings.status.off_failed', { reason })
     : t(`source.settings.status.${current.status}`);
 
+  const originLabel = current.origin
+    ?? (current.author_key ? t('source.settings.origin.removed') : t('source.settings.origin.unknown'));
+
   const [dlConcurrency, setDlConcurrency] = useState(
     /** @type {string} */ (source.download_concurrency != null ? String(source.download_concurrency) : '')
   );
@@ -365,6 +368,10 @@ function SourceSettingsPage({ source, onDeleted, onStatusChange }) {
     const fresh = await changeStatus(() => api.toggleSourceEnabled(sid, input.checked));
     input.checked = fresh.enabled;
   }
+
+  const handleUpdate = () => changeStatus(() => confirmingAuthor(
+    (author) => api.updateFromRepo(current.available_repo_id, current.name, sid, author),
+  ));
 
   const handleApprove = () => changeStatus(async () => ({ id: sid, status: 'needs_approval' }));
 
@@ -526,13 +533,28 @@ function SourceSettingsPage({ source, onDeleted, onStatusChange }) {
 
           <div class="py-4 first:pt-3 last:pb-3 border-b border-border-subtle last:border-b-0">
             <div class="flex items-center justify-between gap-4">
-              <p class="text-sm font-medium text-text">${t('source.settings.version')}</p>
+              <div class="min-w-0">
+                <p class="text-sm font-medium text-text">${t('source.settings.version')}</p>
+                ${current.available_version && html`
+                  <p class="text-xs text-text-muted mt-0.5">${t('source.settings.version.available', { version: current.available_version })}</p>
+                `}
+              </div>
               <span class="flex items-center gap-2 shrink-0">
-                ${source.version?.includes('+debug') && html`
+                ${current.version?.includes('+debug') && html`
                   <span class="text-2xs px-1.5 py-0.5 rounded bg-warn/20 text-warn font-medium leading-none" title="Built with debug info — readable WASM backtraces, larger binary">DEBUG</span>
                 `}
-                <span class="text-sm text-text-muted">v${(source.version ?? '?').replace('+debug', '')}</span>
+                <span class="text-sm text-text-muted">v${(current.version ?? '?').replace('+debug', '')}</span>
+                ${current.available_version && hasPermission('source:install') && html`
+                  <button class="btn-secondary btn-sm" disabled=${changing} onClick=${handleUpdate}>${t('source.settings.update.action')}</button>
+                `}
               </span>
+            </div>
+          </div>
+
+          <div class="py-4 first:pt-3 last:pb-3 border-b border-border-subtle last:border-b-0">
+            <div class="flex items-center justify-between gap-4">
+              <p class="text-sm font-medium text-text shrink-0">${t('source.settings.origin')}</p>
+              <span class="text-sm text-text-muted text-right min-w-0 break-words">${originLabel}</span>
             </div>
           </div>
 

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE sources SET available_version = NULL, available_repo_id = NULL WHERE id = ? AND available_repo_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "595172a2eec7c78617b464edf2d8c3e6f97218dfec87028a7b7323b01a49fc22"
+}

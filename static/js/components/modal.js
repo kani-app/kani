@@ -225,7 +225,7 @@ function ConfirmModal({ title, message, confirmLabel, cancelLabel, danger, remem
         </div>
       `}
     >
-      <p class="text-sm text-text-muted">${message}</p>
+      <p class="text-sm text-text-muted break-words">${message}</p>
     </${Modal}>
   `;
 }
@@ -286,7 +286,7 @@ function AlertModal({ message, title, closeLabel, onClose }) {
         <button type="button" class="btn-primary btn-sm" onClick=${onClose}>${closeLabel}</button>
       `}
     >
-      <p class="text-sm text-text">${message}</p>
+      <p class="text-sm text-text break-words">${message}</p>
     </${Modal}>
   `;
 }

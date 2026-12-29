@@ -11,17 +11,28 @@ Kani uses [Semantic Versioning](https://semver.org/).
 - Every source shows its status: on, off, needs approval, or failed with the reason.
 - `POST /rest/sources/{id}/approve_unrestricted`. Sources in the API now include `status` and
   `load_error`, and installing, updating, enabling and reloading a source return its `status`.
+- Kani checks extension repositories for updates once a day. Sources with a newer version are marked in
+  the source list and can be updated from their Settings tab. Nothing is installed automatically.
+- A source's Settings tab shows which repository it was installed from. Sources in the API now include
+  `origin`, `author_key`, `available_version` and `available_repo_id`.
 
 ### Changed
 
 - An extension that asks to contact any website no longer runs until someone who may install sources
   allows it. This is enforced by the server, and also applies when an update first asks for it.
   Sources that were already on stay approved.
+- Replacing a source with one from a different author, or with an unsigned file, now needs
+  confirmation. The API answers `428` with the code `author_changed` until the request is repeated
+  with `confirm_author`.
 - Installing or replacing an extension by hand is now recorded in the audit log and shows up at once
   on other open pages, as repository installs already did.
 
 ### Fixed
 
+- The repository page did not recognise an installed source whose name differed from its id.
+- The setup wizard suggested `/library` even when another folder was configured, and continued to the
+  next step when saving the folder failed.
+- "What's new" opened on a brand new install.
 - An extension's rate limit applied only after a restart, and switching the source off and on removed
   it. It now applies as soon as the source runs, and an update that changes it takes effect at once.
 - Switching on a source did not check its Kani version, required capabilities or hooks, so it could

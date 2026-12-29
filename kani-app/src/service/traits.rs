@@ -1412,6 +1412,10 @@ mod tests {
             description: None,
             languages: None,
             schema_version: 1,
+            origin: None,
+            author_key: None,
+            available_version: None,
+            available_repo_id: None,
         };
         let svc: Arc<dyn SourceDomain> = Arc::new(FixedSources { list: vec![source] });
         let result = svc.list_sources().await.unwrap();

@@ -32,7 +32,7 @@ Ed25519 key. This is deployment trust, not an assertion that any arbitrary URL i
 
 ## Browse, install, and update
 
-Refresh a repository to fetch a newly signed index. Browse its extensions and review version,
+Kani refreshes every repository once a day; refresh one yourself to fetch its index at once. Browse its extensions and review version,
 description, language, content rating, network access, minimum Kani version, and required
 capabilities before installing.
 
@@ -51,7 +51,8 @@ rotation through a trusted announcement before accepting it. If compromise is su
 the URL, disable affected sources, preserve logs and artifacts, and wait for a verified recovery
 statement.
 
-Author-key rotation affects the artifacts signed by that author. Maintainer-key rotation affects
+Author-key rotation affects the artifacts signed by that author. Kani asks for confirmation before
+an update signed by a new key replaces an installed source. Maintainer-key rotation affects
 the entire index trust anchor. They require different recovery steps.
 
 ## Blocking and installation policy

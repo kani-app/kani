@@ -19,13 +19,6 @@ pub(crate) fn is_newer(latest: &str, current: &str) -> bool {
     }
 }
 
-pub(crate) async fn check_for_update(
-    client: &kani_core::http::SmartClient,
-    current: &str,
-) -> Option<UpdateInfo> {
-    check_for_update_impl(client, current, RELEASES_URL).await
-}
-
 /// Test-only: run the update check against a chosen releases URL.
 #[cfg(any(test, feature = "test-util"))]
 pub async fn check_for_update_at(
@@ -76,17 +69,36 @@ async fn check_for_update_impl(
 
 impl AppService {
     pub(crate) async fn run_update_check(&self) -> crate::error::Result<()> {
+        self.run_update_check_impl(RELEASES_URL).await
+    }
+
+    #[cfg(any(test, feature = "test-util"))]
+    pub async fn run_update_check_at(&self, releases_url: &str) -> crate::error::Result<()> {
+        self.run_update_check_impl(releases_url).await
+    }
+
+    async fn run_update_check_impl(&self, releases_url: &str) -> crate::error::Result<()> {
         if !self.settings.read().await.update_check_enabled {
             tracing::debug!("update check disabled by setting");
             return Ok(());
         }
 
         let current = crate::service::diagnostics::current_version();
-        if let Some(info) = check_for_update(&self.smart_client, &current).await {
-            tracing::info!("Kani {} is available (running {current})", info.latest);
-            *self.latest_version.write().await = Some(info);
-        } else {
-            *self.latest_version.write().await = None;
+        let kani = async {
+            let info = check_for_update_impl(&self.smart_client, &current, releases_url).await;
+            if let Some(info) = &info {
+                tracing::info!("Kani {} is available (running {current})", info.latest);
+            }
+            *self.latest_version.write().await = info;
+        };
+        let ((), failures) = tokio::join!(kani, self.refresh_all_repos());
+
+        let failures = failures?;
+        if !failures.is_empty() {
+            return Err(crate::error::ServiceError::Internal(format!(
+                "Could not check every repository. {}",
+                failures.join("; ")
+            )));
         }
         Ok(())
     }

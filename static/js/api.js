@@ -374,29 +374,32 @@ export async function reloadSource(id) {
 /**
  * Fetch and install a WASM extension from a URL (find-or-create by its id).
  * @param {string} url
+ * @param {string} [confirmAuthor]
  */
-export async function fetchWasm(url) {
-  return _req('POST', '/sources/wasm/fetch', { body: { url } });
+export async function fetchWasm(url, confirmAuthor) {
+  return _req('POST', '/sources/wasm/fetch', { body: { url }, params: { confirm_author: confirmAuthor } });
 }
 
-/** Install an interpreted-YAML extension from raw YAML text (find-or-create by id). @param {string} content */
-export async function installYaml(content) {
-  return _req('POST', '/sources/yaml', { body: { content } });
+/** Install an interpreted-YAML extension from raw YAML text (find-or-create by id). @param {string} content @param {string} [confirmAuthor] */
+export async function installYaml(content, confirmAuthor) {
+  return _req('POST', '/sources/yaml', { body: { content }, params: { confirm_author: confirmAuthor } });
 }
 
-/** Fetch and install an interpreted-YAML extension from a URL. @param {string} url */
-export async function fetchYaml(url) {
-  return _req('POST', '/sources/yaml/fetch', { body: { url } });
+/** Fetch and install an interpreted-YAML extension from a URL. @param {string} url @param {string} [confirmAuthor] */
+export async function fetchYaml(url, confirmAuthor) {
+  return _req('POST', '/sources/yaml/fetch', { body: { url }, params: { confirm_author: confirmAuthor } });
 }
 
 /**
  * Upload a .wasm file to install an extension.
  * @param {File} file
+ * @param {string} [confirmAuthor]
  */
-export async function uploadWasm(file) {
+export async function uploadWasm(file, confirmAuthor) {
   const body = new FormData();
   body.append('file', file);
-  const res = await fetch('/rest/sources/wasm', {
+  const query = confirmAuthor ? `?confirm_author=${encodeURIComponent(confirmAuthor)}` : '';
+  const res = await fetch(`/rest/sources/wasm${query}`, {
     method: 'POST',
     credentials: 'include',
     headers: { 'X-CSRF-Token': _csrfToken() },
@@ -418,7 +421,7 @@ export async function uploadWasm(file) {
       body,
     });
   }
-  return null;
+  return _parseBody(res);
 }
 
 /** @param {number} sid @param {number} page @param {number} size @param {string} [filters] @param {AbortSignal} [signal] */
@@ -570,18 +573,25 @@ export async function listRepoExtensions(id) {
   return _req('GET', `/sources/repos/${id}/extensions`);
 }
 
-/** @param {number} repoId @param {string} extensionId */
-export async function installFromRepo(repoId, extensionId) {
-  return _req('POST', '/sources/install', { body: { repo_id: repoId, extension_id: extensionId } });
+/** @param {number} repoId @param {string} extensionId @param {string} [confirmAuthor] */
+export async function installFromRepo(repoId, extensionId, confirmAuthor) {
+  return _req('POST', '/sources/install', {
+    body: { repo_id: repoId, extension_id: extensionId },
+    params: { confirm_author: confirmAuthor },
+  });
 }
 
 /**
  * @param {number} repoId
  * @param {string} extensionId
  * @param {number} sourceId
+ * @param {string} [confirmAuthor]
  */
-export async function updateFromRepo(repoId, extensionId, sourceId) {
-  return _req('POST', `/sources/${sourceId}/update`, { body: { repo_id: repoId, extension_id: extensionId } });
+export async function updateFromRepo(repoId, extensionId, sourceId, confirmAuthor) {
+  return _req('POST', `/sources/${sourceId}/update`, {
+    body: { repo_id: repoId, extension_id: extensionId },
+    params: { confirm_author: confirmAuthor },
+  });
 }
 
 

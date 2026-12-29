@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE sources SET deleted_at = datetime('now'), enabled = 0, favourited = 0, download_concurrency = NULL, load_error = NULL, browser_enabled = 1, local_hosts = NULL, unrestricted_approved = 0, origin_repo = NULL, author_key = NULL, available_version = NULL, available_repo_id = NULL WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "d18579d9845327f7a5346fb299f02c6236fa8e4da43b9a9969d7d011fa7bfd96"
+}

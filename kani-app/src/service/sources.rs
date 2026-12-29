@@ -43,9 +43,12 @@ impl AppService {
              s.unrestricted_http, s.browser_enabled, s.download_concurrency, \
              s.icon, s.description, s.languages, s.schema_version, \
              s.load_error, st.status AS \"status!: String\", \
-             scb.state as circuit_state \
+             scb.state as circuit_state, \
+             rt.name AS \"origin?: String\", s.author_key, \
+             s.available_version, s.available_repo_id \
              FROM sources s \
              JOIN source_status st ON st.id = s.id \
+             LEFT JOIN repo_trust rt ON rt.url = s.origin_repo \
              LEFT JOIN source_circuit_breakers scb ON scb.source_id = s.id \
              WHERE s.id = ? AND s.deleted_at IS NULL",
             id
@@ -64,9 +67,12 @@ impl AppService {
              s.unrestricted_http, s.browser_enabled, s.download_concurrency, \
              s.icon, s.description, s.languages, s.schema_version, \
              s.load_error, st.status AS \"status!: String\", \
-             scb.state as circuit_state \
+             scb.state as circuit_state, \
+             rt.name AS \"origin?: String\", s.author_key, \
+             s.available_version, s.available_repo_id \
              FROM sources s \
              JOIN source_status st ON st.id = s.id \
+             LEFT JOIN repo_trust rt ON rt.url = s.origin_repo \
              LEFT JOIN source_circuit_breakers scb ON scb.source_id = s.id \
              WHERE s.deleted_at IS NULL \
              LIMIT 1000"
@@ -169,7 +175,9 @@ impl AppService {
         sqlx::query!(
             "UPDATE sources SET deleted_at = datetime('now'), enabled = 0, favourited = 0, \
              download_concurrency = NULL, load_error = NULL, browser_enabled = 1, \
-             local_hosts = NULL, unrestricted_approved = 0 WHERE id = ?",
+             local_hosts = NULL, unrestricted_approved = 0, origin_repo = NULL, \
+             author_key = NULL, available_version = NULL, available_repo_id = NULL \
+             WHERE id = ?",
             id
         )
         .execute(&mut *tx)

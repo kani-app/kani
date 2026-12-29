@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT origin_repo, author_key FROM sources WHERE name = ? AND deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "origin_repo",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "author_key",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "451d193b92eb27c1e535d64b210e029e0d804d9d21dc79c2ff58fc47f9ee6cd4"
+}

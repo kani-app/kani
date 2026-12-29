@@ -9,13 +9,14 @@ import * as api from '../api.js';
 import { Modal } from './modal.js';
 import { SearchInput } from './form/search-input.js';
 import { SidebarNav } from './sidebar-nav.js';
+import { hasPermission } from '../session.js';
 import { iconStarFilled, iconStarOutline } from '../icons.js';
 import { navigate } from '../router.js';
 import { t } from '../i18n.js';
 import { StatusDot } from './status-dot.js';
 import { Tabs } from './tabs.js';
 import { sourceIconSrc } from '../source-icon.js';
-import { offerApproval, sourceStatusBadge } from '../source-status.js';
+import { confirmingAuthor, offerApproval, sourceStatusBadge } from '../source-status.js';
 import { showApiError } from './toast.js';
 const html = htm.bind(h);
 
@@ -79,19 +80,12 @@ export function AddSourceModal({ open, onClose, onCreated }) {
 
     let installed;
     try {
-      if (isYaml) {
-        if (mode === 'yaml') {
-          installed = await api.installYaml(yamlText);
-        } else if (mode === 'url') {
-          installed = await api.fetchYaml(url);
-        } else {
-          const text = await /** @type {File} */ (wasmFile).text();
-          installed = await api.installYaml(text);
-        }
-      } else {
-        if (mode === 'url') installed = await api.fetchWasm(url);
-        else installed = await api.uploadWasm(/** @type {File} */ (wasmFile));
-      }
+      const file = /** @type {File} */ (wasmFile);
+      const text = isYaml && mode === 'file' ? await file.text() : yamlText;
+      installed = await confirmingAuthor((author) => {
+        if (mode === 'url') return isYaml ? api.fetchYaml(url, author) : api.fetchWasm(url, author);
+        return isYaml ? api.installYaml(text, author) : api.uploadWasm(file, author);
+      });
     } catch (e) {
       setError(/** @type {any} */ (e)?.message ?? t('source.add.error.install_failed'));
       setLoading(false);
@@ -99,6 +93,7 @@ export function AddSourceModal({ open, onClose, onCreated }) {
     }
 
     setLoading(false);
+    if (!installed) return;
     onClose();
     try {
       await offerApproval(installed, t('source.approve.this_extension'));
@@ -283,6 +278,7 @@ export function SourcesSidebar({ sources, activeSourceId, onCreated }) {
                             <span>v${(src.version ?? '').replace('+debug', '')}${src.language ? ` · ${src.language}` : ''}</span>
                             ${src.version?.includes('+debug') && html`<span class="text-2xs px-1 py-0.5 rounded bg-warn/20 text-warn font-medium leading-none">DEBUG</span>`}
                             ${src.status !== 'on' && html`<span class=${'text-2xs px-1 py-0.5 rounded font-medium leading-none ' + sourceStatusBadge(src.status).tone}>${sourceStatusBadge(src.status).label}</span>`}
+                            ${src.available_version && hasPermission('source:install') && html`<span class="text-2xs px-1 py-0.5 rounded bg-accent/15 text-accent font-medium leading-none">${t('source.update.badge')}</span>`}
                             ${src.circuit_state === 'open' && html`<${StatusDot} state="open" label=${t('source.circuit.open')} />`}
                             ${src.circuit_state === 'half_open' && html`<${StatusDot} state="half_open" label=${t('source.circuit.half_open')} />`}
                         </span>

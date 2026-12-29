@@ -13,13 +13,32 @@ use super::{AppService, Result, ServiceError};
 use crate::ids::UserId;
 use kani_core::file_storage::ArtifactFormat;
 
+#[derive(Debug, Clone, Default)]
+pub struct Installer {
+    pub user_id: Option<UserId>,
+    pub confirm_author: Option<String>,
+}
+
+impl From<Option<UserId>> for Installer {
+    fn from(user_id: Option<UserId>) -> Self {
+        Self {
+            user_id,
+            confirm_author: None,
+        }
+    }
+}
+
 #[derive(Default)]
 struct InstallRequest<'a> {
     existing_id: Option<i64>,
     expected_id: Option<&'a str>,
+    updating: Option<&'a str>,
     repo_url: Option<String>,
-    user_id: Option<UserId>,
+    author_key: Option<String>,
+    by: Installer,
 }
+
+const UNSIGNED: &str = "unsigned";
 
 const MAX_INDEX_BYTES: usize = 1024 * 1024;
 const MAX_ARTIFACT_BYTES: usize = 10 * 1024 * 1024;
@@ -131,6 +150,7 @@ impl AppService {
             .execute(&self.db)
             .await?;
             self.audit(user_id, "repo.refresh", Some(url), None).await;
+            self.relate_installed(row.id, url, &index).await?;
             return Ok(RepoAddResult::Added { id: row.id, name });
         }
 
@@ -160,6 +180,7 @@ impl AppService {
                 Some(serde_json::json!({ "fingerprint": new_fp })),
             )
             .await;
+            self.relate_installed(id, url, &index).await?;
             Ok(RepoAddResult::Added { id, name })
         } else {
             Ok(RepoAddResult::ConfirmationRequired {
@@ -240,40 +261,124 @@ impl AppService {
             parsed
         };
 
-        self.audit(user_id, "repo.refresh", Some(&repo.url), None)
-            .await;
+        if user_id.is_some() {
+            self.audit(user_id, "repo.refresh", Some(&repo.url), None)
+                .await;
+        }
+        self.relate_installed(id, &repo.url, &index).await?;
         let _ = self.refresh_tx.send(AppEvent::RepoRefreshed {
             repo_id: id,
             repo_name: index.name.clone(),
         });
 
-        for entry in &index.extensions {
-            let installed = sqlx::query!(
-                "SELECT id as \"id!\", version FROM sources WHERE name = ? AND deleted_at IS NULL",
-                entry.id
-            )
-            .fetch_optional(&self.db_read)
-            .await?;
-            if let Some(row) = installed
-                && is_newer_version(&entry.version, &row.version)
+        Ok(())
+    }
+
+    pub async fn refresh_all_repos(&self) -> Result<Vec<String>> {
+        let mut failures = Vec::new();
+        for repo in self.list_repos().await? {
+            match self.refresh_repo(repo.id, None).await {
+                Ok(()) | Err(ServiceError::Forbidden(_)) => {}
+                Err(e) => {
+                    tracing::warn!("Could not check repository {}: {e}", repo.url);
+                    failures.push(format!("{}: {e}", repo.name));
+                }
+            }
+        }
+        Ok(failures)
+    }
+
+    async fn relate_installed(&self, repo_id: i64, url: &str, index: &RepoIndex) -> Result<()> {
+        let installed = sqlx::query!(
+            "SELECT id AS \"id!\", name, version, origin_repo, author_key, available_version, \
+             available_repo_id FROM sources WHERE deleted_at IS NULL AND (origin_repo = ? OR origin_repo IS NULL)",
+            url
+        )
+        .fetch_all(&self.db)
+        .await?;
+        for source in installed {
+            let entry = index.extensions.iter().find(|e| e.id == source.name);
+            if let Some(entry) = entry
+                && source.author_key.is_none()
             {
+                let _guard = self.lock_source(&source.name).await;
+                if source.origin_repo.is_some() || self.is_installed_artifact(entry).await {
+                    sqlx::query!(
+                        "UPDATE sources SET origin_repo = ?, author_key = ? \
+                         WHERE id = ? AND author_key IS NULL AND origin_repo IS ? \
+                         AND deleted_at IS NULL",
+                        url,
+                        entry.author_key,
+                        source.id,
+                        source.origin_repo
+                    )
+                    .execute(&self.db)
+                    .await?;
+                }
+            }
+
+            let Some(update) = entry.filter(|e| is_newer_version(&e.version, &source.version))
+            else {
+                sqlx::query!(
+                    "UPDATE sources SET available_version = NULL, available_repo_id = NULL \
+                     WHERE id = ? AND available_repo_id = ?",
+                    source.id,
+                    repo_id
+                )
+                .execute(&self.db)
+                .await?;
+                continue;
+            };
+            let known = source.available_version.as_deref();
+            if source.available_repo_id != Some(repo_id)
+                && known.is_some_and(|known| !is_newer_version(&update.version, known))
+            {
+                continue;
+            }
+            sqlx::query!(
+                "UPDATE sources SET available_version = ?, available_repo_id = ? \
+                 WHERE id = ? AND version = ?",
+                update.version,
+                repo_id,
+                source.id,
+                source.version
+            )
+            .execute(&self.db)
+            .await?;
+            if known != Some(update.version.as_str()) {
                 let _ = self.refresh_tx.send(AppEvent::UpdateAvailable {
-                    source_id: row.id,
-                    source_name: entry.name.clone(),
-                    installed_version: row.version,
-                    available_version: entry.version.clone(),
-                    repo_id: id,
+                    source_id: source.id,
+                    source_name: update.name.clone(),
+                    installed_version: source.version,
+                    available_version: update.version.clone(),
+                    repo_id,
                 });
             }
         }
         Ok(())
     }
 
+    async fn is_installed_artifact(&self, entry: &RepoExtensionEntry) -> bool {
+        let dir = self.settings.read().await.wasm_storage_path.clone();
+        tokio::fs::read(dir.join(format!("{}.{}", entry.id, entry.format)))
+            .await
+            .is_ok_and(|bytes| signing::verify_sha256(&bytes, &entry.sha256).is_ok())
+    }
+
     pub async fn remove_repo(&self, id: i64, user_id: Option<crate::ids::UserId>) -> Result<()> {
         let repo = self.get_repo(id).await?;
+        let mut tx = self.db.begin().await?;
         sqlx::query!("DELETE FROM repo_trust WHERE id = ?", id)
-            .execute(&self.db)
+            .execute(&mut *tx)
             .await?;
+        sqlx::query!(
+            "UPDATE sources SET available_version = NULL, available_repo_id = NULL \
+             WHERE available_repo_id = ?",
+            id
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
         self.audit(user_id, "repo.remove", Some(&repo.url), None)
             .await;
         Ok(())
@@ -298,9 +403,9 @@ impl AppService {
         &self,
         repo_id: i64,
         extension_id: &str,
-        user_id: Option<crate::ids::UserId>,
+        by: impl Into<Installer>,
     ) -> Result<i64> {
-        self.install_or_update_from_repo(repo_id, extension_id, None, user_id)
+        self.install_or_update_from_repo(repo_id, extension_id, None, by.into())
             .await
     }
 
@@ -309,10 +414,15 @@ impl AppService {
         repo_id: i64,
         extension_id: &str,
         existing_source_id: i64,
-        user_id: Option<crate::ids::UserId>,
+        by: impl Into<Installer>,
     ) -> Result<()> {
-        self.install_or_update_from_repo(repo_id, extension_id, Some(existing_source_id), user_id)
-            .await?;
+        self.install_or_update_from_repo(
+            repo_id,
+            extension_id,
+            Some(existing_source_id),
+            by.into(),
+        )
+        .await?;
         Ok(())
     }
 
@@ -469,7 +579,7 @@ impl AppService {
         repo_id: i64,
         extension_id: &str,
         existing_source_id: Option<i64>,
-        user_id: Option<crate::ids::UserId>,
+        by: Installer,
     ) -> Result<i64> {
         let repo = self.get_repo(repo_id).await?;
         self.check_repo_blocked(&repo.url).await?;
@@ -491,13 +601,6 @@ impl AppService {
             env!("CARGO_PKG_VERSION"),
         )
         .map_err(ServiceError::Validation)?;
-
-        if let Some(sid) = existing_source_id {
-            let _ = self.refresh_tx.send(AppEvent::SourceUpdating {
-                source_id: sid,
-                source_name: entry.name.clone(),
-            });
-        }
 
         let artifact_url = resolve_url(&repo.url, &entry.url);
         // The repo is the trust anchor; its artifacts must live on its own host.
@@ -538,8 +641,10 @@ impl AppService {
             InstallRequest {
                 existing_id: existing_source_id,
                 expected_id: Some(extension_id),
+                updating: Some(&entry.name),
                 repo_url: Some(repo.url),
-                user_id,
+                author_key: Some(entry.author_key),
+                by,
             },
         )
         .await
@@ -548,9 +653,9 @@ impl AppService {
     /// Install a compiled WASM extension from raw bytes: the manual counterpart to
     /// [`Self::install_yaml_source`], finding or creating the source row by the
     /// artifact's own id. Runs the same pipeline as a repository install.
-    pub async fn install_wasm_source(&self, bytes: &[u8], user_id: Option<UserId>) -> Result<i64> {
+    pub async fn install_wasm_source(&self, bytes: &[u8], by: impl Into<Installer>) -> Result<i64> {
         let request = InstallRequest {
-            user_id,
+            by: by.into(),
             ..Default::default()
         };
         self.install_artifact(ArtifactFormat::Wasm, bytes.to_vec(), request)
@@ -563,11 +668,11 @@ impl AppService {
         &self,
         source_id: i64,
         bytes: &[u8],
-        user_id: Option<UserId>,
+        by: impl Into<Installer>,
     ) -> Result<i64> {
         let request = InstallRequest {
             existing_id: Some(source_id),
-            user_id,
+            by: by.into(),
             ..Default::default()
         };
         self.install_artifact(ArtifactFormat::Wasm, bytes.to_vec(), request)
@@ -576,9 +681,9 @@ impl AppService {
 
     /// Install an interpreted-YAML extension from raw YAML bytes: the manual counterpart to
     /// [`Self::install_wasm_source`]. Runs the same pipeline as a repository install.
-    pub async fn install_yaml_source(&self, bytes: &[u8], user_id: Option<UserId>) -> Result<i64> {
+    pub async fn install_yaml_source(&self, bytes: &[u8], by: impl Into<Installer>) -> Result<i64> {
         let request = InstallRequest {
-            user_id,
+            by: by.into(),
             ..Default::default()
         };
         self.install_artifact(ArtifactFormat::Yaml, bytes.to_vec(), request)
@@ -598,13 +703,20 @@ impl AppService {
         let _guard = self.lock_source(&name).await;
         self.check_artifact_identity(&name, request.expected_id, request.existing_id)
             .await?;
-        let replaces = sqlx::query_scalar!(
-            "SELECT id FROM sources WHERE name = ? AND deleted_at IS NULL",
-            name
-        )
-        .fetch_optional(&self.db)
-        .await?
-        .is_some();
+        let author = request
+            .author_key
+            .as_deref()
+            .map(fingerprint_from_b64)
+            .transpose()
+            .map_err(ServiceError::Validation)?
+            .unwrap_or_else(|| UNSIGNED.to_string());
+        let replaces = self.check_author(&name, &author, &request).await?;
+        if let (Some(source_id), Some(source_name)) = (request.existing_id, request.updating) {
+            let _ = self.refresh_tx.send(AppEvent::SourceUpdating {
+                source_id,
+                source_name: source_name.to_string(),
+            });
+        }
 
         let storage = self.settings.read().await.wasm_storage_path.clone();
         let storage = storage
@@ -619,8 +731,18 @@ impl AppService {
                 .map_err(ServiceError::Core)?;
         let written = async {
             staged.commit_files().await.map_err(ServiceError::Core)?;
-            host.record(&prepared.metadata, request.existing_id, None)
-                .await
+            let id = host
+                .record(&prepared.metadata, request.existing_id, None)
+                .await?;
+            sqlx::query!(
+                "UPDATE sources SET origin_repo = ?, author_key = ? WHERE id = ?",
+                request.repo_url,
+                request.author_key,
+                id
+            )
+            .execute(&self.db)
+            .await?;
+            Ok(id)
         }
         .await;
         let id = match written {
@@ -643,10 +765,14 @@ impl AppService {
             "source.install"
         };
         self.audit(
-            request.user_id,
+            request.by.user_id,
             action,
             Some(&name),
-            Some(serde_json::json!({ "repo": request.repo_url, "version": version })),
+            Some(serde_json::json!({
+                "repo": request.repo_url,
+                "version": version,
+                "author": author,
+            })),
         )
         .await;
         let _ = self.refresh_tx.send(AppEvent::SourceInstalled {
@@ -655,6 +781,38 @@ impl AppService {
             from_repo: request.repo_url,
         });
         Ok(id)
+    }
+
+    async fn check_author(
+        &self,
+        name: &str,
+        author: &str,
+        request: &InstallRequest<'_>,
+    ) -> Result<bool> {
+        let Some(installed) = sqlx::query!(
+            "SELECT origin_repo, author_key FROM sources WHERE name = ? AND deleted_at IS NULL",
+            name
+        )
+        .fetch_optional(&self.db)
+        .await?
+        else {
+            return Ok(false);
+        };
+        let changed = match (&installed.author_key, &installed.origin_repo) {
+            (Some(key), _) => request.author_key.as_ref() != Some(key),
+            (None, Some(origin)) => request.repo_url.as_ref() != Some(origin),
+            (None, None) => false,
+        };
+        if changed && request.by.confirm_author.as_deref() != Some(author) {
+            return Err(ServiceError::AuthorChanged {
+                source_name: name.to_string(),
+                current: installed
+                    .author_key
+                    .and_then(|key| fingerprint_from_b64(&key).ok()),
+                offered: author.to_string(),
+            });
+        }
+        Ok(true)
     }
 
     /// Refuses an artifact whose own id differs from the repository entry it was installed
