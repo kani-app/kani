@@ -1,6 +1,4 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
+use crate::common;
 use axum::http::StatusCode;
 use common::{build_test_app, create_admin, test_state};
 use kani_app::service::api_tokens::TokenKind;

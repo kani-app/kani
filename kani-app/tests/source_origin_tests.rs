@@ -1,6 +1,4 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
+use crate::common;
 use common::test_service;
 
 use ed25519_dalek::SigningKey;

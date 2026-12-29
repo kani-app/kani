@@ -559,6 +559,56 @@ facts that bound it, rather than asserting single-threadedness the harness does 
 **Revalidate when.** A third environment-mutating test appears, a test starts reading the
 environment concurrently, or the crates adopt a serialisation guard.
 
+### Test files belong to one binary per crate
+
+**Constraint.** `kani-app` and `kani-web` set `autotests = false` and compile their integration
+tests as modules of `tests/main.rs`. A new file runs only when it is listed there.
+`setup_flow_tests` stays separate because it changes process environment variables, which `cargo
+test` would share with every other test in the binary.
+
+**Evidence.** Rebuilding the `kani-app` tests took 191 seconds with 62 binaries and 165 seconds with
+one, on the same machine and settings.
+
+**Consequence.** A file missing from `main.rs` is not compiled, so its tests would silently stop
+running.
+
+**Enforcement.** `every_test_file_is_compiled` in each crate fails and names the missing file.
+
+**Revalidate when.** A test needs process-wide state, or another crate gains many test files.
+
+## Compile time
+
+### Background jobs do not use async_trait
+
+**Constraint.** `BackgroundJob::run` returns `impl Future + Send`, and implementations write a plain
+`async fn`. `#[async_trait]` adds a `Self: 'async_trait` condition to each implementation. The
+compiler caches a `Send` proof per set of conditions, so it proved again for every job that
+`AppService` and everything it holds can move between threads.
+
+**Evidence.** A compiler self-profile of `kani-app` attributed 68 of about 100 seconds to those
+proofs, and 14 seconds after the change. Rebuilding the tests dropped from 165 to 62 seconds.
+
+**Consequence.** An `#[async_trait]` method that awaits `AppService` calls costs about a second of
+compile time or more. Use it only where a trait object is needed.
+
+**Enforcement.** None. `ErasedJob` is the single trait-object form of a job.
+
+**Revalidate when.** The compiler's trait solver changes, or a self-profile shows
+`evaluate_obligation` near the top again.
+
+### Password hashing and WASM compilation are optimised in development builds
+
+**Constraint.** `Cargo.toml` sets `opt-level = 2` for the password hashing and Cranelift packages in
+the dev profile, which the test profile inherits.
+
+**Evidence.** On four threads the `kani-app` tests ran in 59 seconds before and 26 after.
+
+**Consequence.** A build without a cache compiles those packages more slowly.
+
+**Enforcement.** None. A renamed package makes Cargo warn that the profile matches nothing.
+
+**Revalidate when.** Wasmtime or the hashing dependency changes its package layout.
+
 ## Browser-driven layout checks
 
 ### A rendered box is not proof the user can see it

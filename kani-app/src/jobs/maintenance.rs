@@ -20,7 +20,6 @@ impl Default for AnalyzeJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for AnalyzeJob {
     const JOB_TYPE: &'static str = "db_analyze";
     type Output = ();
@@ -69,7 +68,6 @@ impl Default for VacuumJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for VacuumJob {
     const JOB_TYPE: &'static str = "db_vacuum";
     type Output = ();

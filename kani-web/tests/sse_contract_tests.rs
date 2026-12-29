@@ -1,6 +1,4 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::Request;

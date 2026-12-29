@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! A signed-in user holding no permissions is refused by every permission-gated
 //! route.
 //!
@@ -12,7 +10,7 @@
 //! the same scan, so this asserts authorisation, not authentication — that is
 //! `auth_guard_contract_tests`.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::Request;

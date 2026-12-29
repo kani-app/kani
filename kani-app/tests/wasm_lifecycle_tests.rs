@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! WASM source lifecycle against the compiled
 //! `kani-fixture-source`, which makes real HTTP against a `TestOrigin`. Covers the
 //! lease/drain coordination and a live error path. Requires the fixture:

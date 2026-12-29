@@ -1,9 +1,7 @@
-#![allow(clippy::unwrap_used)]
-
 //! Global search across several sources, driven against real `YamlSource`
 //! backends so a source that fails fails the way production makes it fail.
 
-mod common;
+use crate::common;
 
 use std::collections::HashMap;
 use std::sync::Arc;

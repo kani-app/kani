@@ -5,3 +5,4 @@ test-threads = "num-cpus"
 [profile.ci]
 fail-fast = false
 retries = 1
+slow-timeout = { period = "30s", terminate-after = 4 }

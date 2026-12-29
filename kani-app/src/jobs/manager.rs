@@ -1340,7 +1340,6 @@ mod tests {
         }
     }
 
-    #[async_trait::async_trait]
     impl BackgroundJob for NoopJob {
         const JOB_TYPE: &'static str = "test_noop";
         type Output = ();

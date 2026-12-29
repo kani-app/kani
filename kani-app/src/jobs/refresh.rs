@@ -22,7 +22,6 @@ impl RefreshMangaJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for RefreshMangaJob {
     const JOB_TYPE: &'static str = "refresh_manga";
     type Output = ();

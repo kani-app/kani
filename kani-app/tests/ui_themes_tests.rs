@@ -1,8 +1,6 @@
-#![allow(clippy::unwrap_used)]
-
 //! Theme ownership prevents users from restyling or deleting another user's work.
 
-mod common;
+use crate::common;
 use common::{insert_user, test_service};
 
 use kani_app::service::ui_ext::UpsertUiThemeBody;

@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! External advisory services (HIBP breach check and GitHub update
 //! check) driven against a TestOrigin via the base-URL seams. Both are
 //! advisory: a failure must degrade silently, never block the caller.

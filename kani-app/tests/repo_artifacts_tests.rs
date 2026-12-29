@@ -1,11 +1,9 @@
-#![allow(clippy::unwrap_used)]
-
 //! Repository artifact integrity during installation.
 //!
 //! Size and digest checks precede signature verification, allowing those rejection
 //! paths to use a directly seeded trusted index without signing fixtures.
 
-mod common;
+use crate::common;
 use common::test_service;
 use kani_app::error::ServiceError;
 use kani_app::service::AppService;

@@ -20,7 +20,6 @@ impl Default for PendingDeleteRetryJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for PendingDeleteRetryJob {
     const JOB_TYPE: &'static str = "pending_delete_retry";
     type Output = ();

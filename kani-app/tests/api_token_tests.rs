@@ -1,6 +1,4 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
+use crate::common;
 use common::{insert_user, test_service};
 use kani_app::permissions::{Opds, Permission};
 

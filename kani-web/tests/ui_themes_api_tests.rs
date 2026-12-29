@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! Authorization contract for `/rest/ui/themes`.
 //!
 //! The routes only require an authenticated user, because a user manages their
@@ -7,7 +5,7 @@
 //! matter most are the ones proving a regular user cannot reach the
 //! instance-wide theme by any route: publishing it, editing it, or deleting it.
 
-mod common;
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use common::{

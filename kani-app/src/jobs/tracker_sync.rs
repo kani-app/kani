@@ -77,7 +77,6 @@ impl Default for TrackerSyncJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for TrackerSyncJob {
     const JOB_TYPE: &'static str = "tracker_sync";
     type Output = ();

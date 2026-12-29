@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! Does a password reset actually put an email on the wire?
 //!
 //! KANI-1: `EmailTransport` had one implementation and no test reached the
@@ -7,7 +5,7 @@
 //! send mail ever call it. These drive the public entry points against a
 //! capturing transport.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;

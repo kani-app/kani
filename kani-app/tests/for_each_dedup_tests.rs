@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! KANI-51: `for_each`'s `deduplicate_by` key.
 //!
 //! The key is evaluated against each main-result row once its sub-fetch has

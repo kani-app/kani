@@ -1,4 +1,3 @@
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::pedantic)]
 
 //! Backend parity suite. Kani has two source backends — compiled WASM

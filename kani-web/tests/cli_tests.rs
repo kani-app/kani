@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 

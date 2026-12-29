@@ -20,7 +20,6 @@ impl Default for ScheduledBackupJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for ScheduledBackupJob {
     const JOB_TYPE: &'static str = "scheduled_backup";
     type Output = ();

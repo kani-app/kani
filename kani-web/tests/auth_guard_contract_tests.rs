@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! Every REST route refuses an unauthenticated caller.
 //!
 //! This replaces the per-endpoint `…_returns_401_without_auth` tests. Those were
@@ -12,7 +10,7 @@
 //! A route that should be reachable without a session has to be named in
 //! [`PUBLIC`] with a reason, which is the list worth reviewing in a security pass.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

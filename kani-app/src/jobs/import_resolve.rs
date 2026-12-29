@@ -31,7 +31,6 @@ pub struct ImportResolveOutcome {
     pub deferred: u32,
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for ImportResolveJob {
     const JOB_TYPE: &'static str = "import_resolve";
     type Output = ImportResolveOutcome;

@@ -60,7 +60,6 @@ pub mod test_jobs {
         }
     }
 
-    #[async_trait::async_trait]
     impl BackgroundJob for TestJob {
         const JOB_TYPE: &'static str = "test_job";
         type Output = String;
@@ -94,7 +93,6 @@ pub mod test_jobs {
         }
     }
 
-    #[async_trait::async_trait]
     impl BackgroundJob for SlowTestJob {
         const JOB_TYPE: &'static str = "test_slow_job";
         type Output = ();
@@ -146,7 +144,6 @@ pub mod test_jobs {
         }
     }
 
-    #[async_trait::async_trait]
     impl BackgroundJob for FailingDownloadJob {
         const JOB_TYPE: &'static str = "test_failing_download_job";
         type Output = ();

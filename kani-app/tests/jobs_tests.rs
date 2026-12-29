@@ -1,6 +1,4 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
+use crate::common;
 use common::{insert_chapter, insert_manga, insert_source, start_mock_page_server, test_service};
 use kani_app::jobs::BackgroundJob;
 use kani_app::jobs::JobId;
