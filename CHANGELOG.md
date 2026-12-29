@@ -36,6 +36,10 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- In YAML extensions, `.map()`, `.join()` and the other list operations read a missing or `null` value as
+  an empty list. One title without an artist could make the whole request fail.
+- Chapter lists of several thousand entries could fail with `limit:max_iterations`. The limit now grows
+  with the number of rows.
 - Queued downloads start as soon as the previous one ends. Each used to wait up to 10 seconds, and one
   busy source held up the downloads and scans of every other source.
 - Opening a chapter that is queued for download waits for it, and moves it to the front of the queue.

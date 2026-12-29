@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub(super) const MAX_EVAL_ITERATIONS: u32 = 100_000;
+pub(super) const ROWS_PER_STEP_ALLOWANCE: u64 = 500;
 pub(super) const MAX_EVAL_DEPTH: u32 = 50;
 pub(super) const MAX_LIST_SIZE: usize = 10_000;
 
@@ -45,6 +46,7 @@ impl Default for EvalLimits {
 #[derive(Debug)]
 pub struct EvalBudget {
     pub steps_remaining: AtomicU32,
+    steps_allowed: AtomicU32,
     pub depth_current: AtomicU32,
     pub limits: EvalLimits,
 }
@@ -63,6 +65,7 @@ impl EvalBudget {
     pub(crate) fn with_limits(limits: EvalLimits) -> Self {
         Self {
             steps_remaining: AtomicU32::new(limits.max_iterations),
+            steps_allowed: AtomicU32::new(limits.max_iterations),
             depth_current: AtomicU32::new(0),
             limits,
         }
@@ -71,7 +74,21 @@ impl EvalBudget {
     pub fn reset(&self) {
         self.steps_remaining
             .store(self.limits.max_iterations, Ordering::Relaxed);
+        self.steps_allowed
+            .store(self.limits.max_iterations, Ordering::Relaxed);
         self.depth_current.store(0, Ordering::Relaxed);
+    }
+
+    pub(crate) fn allow_rows(&self, rows: usize) {
+        let extra = u64::from(self.limits.max_iterations).saturating_mul(rows as u64)
+            / ROWS_PER_STEP_ALLOWANCE;
+        let extra = u32::try_from(extra).unwrap_or(u32::MAX);
+        for steps in [&self.steps_remaining, &self.steps_allowed] {
+            steps.store(
+                steps.load(Ordering::Relaxed).saturating_add(extra),
+                Ordering::Relaxed,
+            );
+        }
     }
 
     pub(crate) fn charge_step(&self) -> Result<(), String> {
@@ -83,7 +100,7 @@ impl EvalBudget {
         if prev.is_err() {
             Err(format!(
                 "limit:max_iterations:{}",
-                self.limits.max_iterations
+                self.steps_allowed.load(Ordering::Relaxed)
             ))
         } else {
             Ok(())
@@ -280,6 +297,7 @@ impl Value {
     pub(crate) fn into_list(self, op: &str) -> Result<Vec<Value>, String> {
         match self {
             Value::List(v) => Ok(v),
+            Value::Null | Value::Json(serde_json::Value::Null) => Ok(Vec::new()),
             Value::Json(serde_json::Value::Array(arr)) => Ok(arr
                 .into_iter()
                 .map(|v| match v {
@@ -430,7 +448,7 @@ where
         })),
 
         Expr::At { target, index } => Some(recurse(target, env).await.and_then(|v| match v {
-            Value::Null => Ok(Value::Null),
+            Value::Null | Value::Json(serde_json::Value::Null) => Ok(Value::Null),
             v => v.into_list("at").map(|items| {
                 let i = if *index < 0 {
                     items.len().checked_sub((-*index) as usize)
@@ -1946,6 +1964,122 @@ merge([
         assert!(description.contains("Alternative names:\nAlternative"));
         assert!(description.contains("Year: 2024"));
         assert!(description.contains("Rating: 4.5 from 12 ratings"));
+    }
+
+    async fn evaluate(source: &str, items: serde_json::Value) -> Result<serde_json::Value, String> {
+        use crate::evaluator::json_eval;
+        use crate::wasm::HostState;
+        use kani_shared::ast::{BlueprintBuilder, Expr};
+
+        let parsed = kani_yaml::dsl::parse(source).expect("parse the expression");
+        let expression = Expr::try_from(parsed).expect("lower the expression");
+        let blueprint = BlueprintBuilder::new("/items")
+            .field_opt("value", expression)
+            .build();
+        let document = serde_json::json!({ "items": items }).to_string();
+        json_eval::extract_json_str(&mut HostState::default(), &document, &blueprint).await
+    }
+
+    #[tokio::test]
+    async fn list_operations_read_null_and_missing_values_as_an_empty_list() {
+        for (source, expected) in [
+            (
+                r#"self.ptr("/tags").map($item.str())"#,
+                serde_json::json!([]),
+            ),
+            (
+                r#"self.ptr("/tags").flat_map([$item.str()])"#,
+                serde_json::json!([]),
+            ),
+            (
+                r#"self.ptr("/tags").filter($item != null)"#,
+                serde_json::json!([]),
+            ),
+            (r#"self.ptr("/tags").join(", ")"#, serde_json::json!("")),
+            (r#"self.ptr("/tags").take(1)"#, serde_json::json!([])),
+            (
+                r#"merge([["a"], self.ptr("/tags")])"#,
+                serde_json::json!(["a"]),
+            ),
+            (r#"self.ptr("/tags").at(0)"#, serde_json::Value::Null),
+        ] {
+            let result = evaluate(source, serde_json::json!([{ "tags": null }, {}]))
+                .await
+                .unwrap_or_else(|e| panic!("{source}: {e}"));
+            for row in 0..2 {
+                assert_eq!(result["rows"][row]["value"], expected, "{source}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn list_operations_still_reject_a_value_of_another_type() {
+        for wrong in [
+            serde_json::json!("text"),
+            serde_json::json!(3),
+            serde_json::json!({ "a": 1 }),
+        ] {
+            let error = evaluate(
+                r#"self.ptr("/tags").map($item.str())"#,
+                serde_json::json!([{ "tags": wrong }]),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(error, "map: expected a List");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_ten_thousand_row_listing_fits_the_step_limit() {
+        let items: Vec<_> = (0..super::MAX_LIST_SIZE)
+            .map(|n| serde_json::json!({ "tags": [n.to_string(), "b", "c"] }))
+            .collect();
+        let result = evaluate(
+            r#"self.ptr("/tags").map($item.str().trim().lower()).join(", ")"#,
+            serde_json::Value::Array(items),
+        )
+        .await
+        .expect("an ordinary expression over many rows");
+        let rows = result["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), super::MAX_LIST_SIZE);
+        assert_eq!(rows[9_999]["value"], "9999, b, c");
+    }
+
+    #[tokio::test]
+    async fn a_ten_thousand_row_page_fits_the_step_limit() {
+        use crate::evaluator::html_eval;
+        use crate::wasm::HostState;
+        use kani_shared::ast::{BlueprintBuilder, Expr};
+
+        let expression = Expr::try_from(
+            kani_yaml::dsl::parse(
+                r#"self.attr("href").split("/").map($item.trim().lower()).join("-")"#,
+            )
+            .expect("parse the expression"),
+        )
+        .expect("lower the expression");
+        let blueprint = BlueprintBuilder::new("a")
+            .field("value", expression)
+            .build();
+        let body: String = (0..super::MAX_LIST_SIZE)
+            .map(|n| format!(r#"<a href="title/part/{n}"></a>"#))
+            .collect();
+        let result = html_eval::extract_html_str(&mut HostState::default(), &body, &blueprint)
+            .await
+            .expect("an ordinary expression over many rows");
+        assert_eq!(result["rows"][9_999]["value"], "title-part-9999");
+    }
+
+    #[tokio::test]
+    async fn a_runaway_expression_still_trips_the_step_limit() {
+        let numbers: Vec<u32> = (0..500).collect();
+        let error = evaluate(
+            r#"self.ptr("/n").map(self.ptr("/n").map(self.ptr("/n").array_len()))"#,
+            serde_json::json!([{ "n": numbers }, { "n": numbers }]),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.starts_with("limit:max_iterations:"), "{error}");
     }
 }
 
