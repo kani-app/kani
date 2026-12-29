@@ -4,6 +4,7 @@ pub mod archive_export;
 pub mod audit_prune;
 pub mod backup;
 pub mod circuit_breaker;
+pub mod claim;
 pub mod download;
 pub mod error;
 pub mod framework;
@@ -26,6 +27,7 @@ pub mod update_check;
 pub mod v8_reap;
 pub mod webhook_delivery;
 
+pub use claim::DownloadClaim;
 pub use error::{DownloadErrorKind, JobError, RetryPolicy};
 pub use framework::{
     BackgroundJob, JobConcurrencySnapshot, JobContext, JobId, JobPriority, JobProgress,

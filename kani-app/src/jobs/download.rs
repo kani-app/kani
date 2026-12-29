@@ -8,8 +8,10 @@ use tokio::task::JoinSet;
 
 use crate::events::{AppEvent, RefreshProgressEvent};
 use crate::ids::{ChapterId, MangaId};
+use crate::jobs::claim::DownloadClaim;
 use crate::jobs::error::{DownloadErrorKind, JobError};
 use crate::jobs::framework::{BackgroundJob, JobContext, JobId, JobPriority};
+use crate::service::chapter_name;
 
 pub(crate) fn classify_download_error(err: DownloadError) -> DownloadErrorKind {
     match err {
@@ -106,10 +108,28 @@ pub(crate) async fn run_chapter_download(
     .await
     .unwrap_or(0);
 
-    let task = svc
-        .build_download_task(chapter_id)
-        .await
-        .map_err(|e| JobError::Internal(e.to_string()))?;
+    let task = match svc.build_download_task(chapter_id).await {
+        Ok(task) => task,
+        Err(e) => {
+            let message = e.to_string();
+            let kind = DownloadErrorKind::Unknown {
+                message: message.clone(),
+            };
+            record_failure(&svc.db, chapter_id, &kind, resume_offset).await?;
+            if let Some(row) = sqlx::query!(
+                "SELECT volume, chapter_number, name FROM chapters WHERE id = ?",
+                chapter_id
+            )
+            .fetch_optional(&svc.db)
+            .await?
+            {
+                let name = chapter_name(row.volume, row.chapter_number, row.name);
+                svc.downloader
+                    .emit_chapter_failed(chapter_id.0, name, message.clone());
+            }
+            return Err(JobError::Internal(message));
+        }
+    };
 
     let completed = (
         task.chapter_id,
@@ -164,21 +184,31 @@ pub(crate) async fn run_chapter_download(
         }
         Err(e) => {
             let kind = classify_download_error(e);
-            let kind_json = serde_json::to_string(&kind).unwrap_or_default();
             let is_storage = matches!(kind, DownloadErrorKind::StorageError { .. });
             let new_offset = if is_storage { 0i64 } else { resume_offset };
-            sqlx::query!(
-                "UPDATE chapters SET download_status = ?, download_error = ?, resume_offset = ? WHERE id = ?",
-                DownloadStatus::Pending,
-                kind_json,
-                new_offset,
-                chapter_id,
-            )
-            .execute(&svc.db)
-            .await?;
+            record_failure(&svc.db, chapter_id, &kind, new_offset).await?;
             Err(JobError::Download(kind))
         }
     }
+}
+
+async fn record_failure(
+    pool: &sqlx::SqlitePool,
+    chapter_id: ChapterId,
+    kind: &DownloadErrorKind,
+    resume_offset: i64,
+) -> sqlx::Result<()> {
+    let kind_json = serde_json::to_string(kind).unwrap_or_default();
+    sqlx::query!(
+        "UPDATE chapters SET download_status = ?, download_error = ?, resume_offset = ? WHERE id = ?",
+        DownloadStatus::Pending,
+        kind_json,
+        resume_offset,
+        chapter_id,
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -230,6 +260,10 @@ impl BackgroundJob for ChapterDownloadJob {
 
     fn source_id(&self) -> Option<i64> {
         Some(self.source_id)
+    }
+
+    fn download_claim(&self) -> Option<DownloadClaim> {
+        Some(DownloadClaim::Chapter(self.chapter_id))
     }
 
     fn attempt_count(&self) -> u32 {
@@ -294,6 +328,10 @@ impl BackgroundJob for MangaDownloadAllJob {
 
     fn description(&self) -> String {
         format!("Download all chapters ({})", self.manga_title)
+    }
+
+    fn download_claim(&self) -> Option<DownloadClaim> {
+        Some(DownloadClaim::Manga(self.manga_id))
     }
 
     fn source_id(&self) -> Option<i64> {

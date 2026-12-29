@@ -223,7 +223,7 @@ async fn manga_download_all_job_no_pending_chapters_completes_immediately() {
 }
 
 #[tokio::test]
-async fn manga_download_all_job_claims_all_pending_chapters() {
+async fn manga_download_all_job_tries_all_pending_chapters() {
     let svc = test_service().await;
     let source_id = insert_source(&svc.db, "src").await;
     let manga_id = insert_manga(&svc.db, source_id, "m1", "Manga").await;
@@ -248,15 +248,15 @@ async fn manga_download_all_job_claims_all_pending_chapters() {
     }
 
     for ch_id in [ch1, ch2, ch3] {
-        let dl_status: i64 =
-            sqlx::query_scalar!("SELECT download_status FROM chapters WHERE id = ?", ch_id,)
+        let error: Option<String> =
+            sqlx::query_scalar("SELECT download_error FROM chapters WHERE id = ?")
+                .bind(ch_id)
                 .fetch_one(&svc.db)
                 .await
                 .unwrap();
-        assert_ne!(
-            dl_status, 0,
-            "chapter {} should have been claimed (status 0 = still Pending)",
-            ch_id
+        assert!(
+            error.is_some(),
+            "chapter {ch_id} should have been tried, and its missing source recorded"
         );
     }
 }
