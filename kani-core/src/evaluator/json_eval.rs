@@ -129,6 +129,7 @@ async fn extract_json_with_doc(
     if items.len() > max_rows {
         return Err(format!("limit:max_list_size:{max_rows}"));
     }
+    state.eval_budget.allow_rows(items.len());
 
     let mut scalars = serde_json::Map::new();
     for scalar in &blueprint.scalars {
@@ -422,6 +423,7 @@ pub async fn deduplicate_rows(result: &mut serde_json::Value, key: &Expr) -> Res
     }
 
     let budget = Arc::new(EvalBudget::new());
+    budget.allow_rows(rows.len());
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut keep = Vec::with_capacity(rows.len());
 

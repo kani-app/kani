@@ -149,6 +149,9 @@ These are the starting points for extraction chains:
 
 #### List Methods
 
+Every operation that takes a list, `.map()`, `.filter()`, and `.fold()` included, treats `Null` and a JSON
+`null` as an empty list. `.at(n)` returns `Null` for them. Any other type that is not a list is an error.
+
 | Method | Input Type | Return Type | Description |
 |--------|-----------|-------------|-------------|
 | `.at(n)` | List | Any | Get the element at index `n`. Negative indices count from the end: `-1` is the last element. Returns `Null` if out of bounds, so an absent segment or capture group can be defaulted with `.fallback()`. Works on any `List`, including results from `.split()`, `.select()`, and `.children()`. |
@@ -2558,7 +2561,7 @@ backend. Both backends share `build_blueprint` and `build_blueprint_core` in `ka
 
 ### 5.2 Evaluator resource limits
 
-The evaluator (`kani-core/src/evaluator/shared.rs`) enforces host-side caps (not author-overridable): `MAX_EVAL_ITERATIONS` (100 000), `MAX_EVAL_DEPTH` (50), `MAX_LIST_SIZE` (10 000), `MAX_STRING_LENGTH` (1 000 000). Exceeding a cap aborts evaluation with a limit error.
+The evaluator (`kani-core/src/evaluator/shared.rs`) enforces host-side caps (not author-overridable): `MAX_EVAL_ITERATIONS` (100 000 steps for one extraction, plus 200 for each container row), `MAX_EVAL_DEPTH` (50), `MAX_LIST_SIZE` (10 000), `MAX_STRING_LENGTH` (1 000 000). Exceeding a cap aborts evaluation with a limit error.
 
 **Operation budget.** Every top-level operation (one popular, search, details, chapter-list or pages
 call, or one WASM guest call) has one budget, shared by everything that operation causes: the main

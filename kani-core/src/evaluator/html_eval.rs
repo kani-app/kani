@@ -135,6 +135,7 @@ async fn extract_html_with_doc(
     if container_elements.len() > max_rows {
         return Err(format!("limit:max_list_size:{max_rows}"));
     }
+    state.eval_budget.allow_rows(container_elements.len());
 
     let mut scalars = serde_json::Map::new();
     for scalar in &blueprint.scalars {

@@ -43,9 +43,10 @@ A map literal is valid only as the argument to `lookup`.
 Expressions produce string, number, integer, boolean, null, list, HTML element, or JSON node
 values. Elements and JSON nodes are intermediate values and cannot be emitted as final fields.
 
-Most missing DOM and JSON navigation yields null and propagates through later operations. Numeric
-and date parse failures also yield null. `fallback` replaces null or an empty string; it does not
-catch evaluator errors such as an out-of-range list access.
+Most missing DOM and JSON navigation yields null and propagates through later operations. List
+operations such as `map` and `join` read null as an empty list. Numeric and date parse failures also
+yield null. `fallback` replaces null or an empty string; it does not catch evaluator errors such as
+calling a list operation on a string.
 
 ## Roots
 
