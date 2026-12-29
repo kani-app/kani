@@ -1,26 +1,5 @@
 use super::*;
 use crate::ids::{ChapterId, MangaId, UserId};
-use std::collections::HashMap;
-
-#[derive(Clone, Default)]
-pub struct ReadProgressBuffer(std::sync::Arc<std::sync::Mutex<HashMap<(i64, i64), i64>>>);
-
-impl ReadProgressBuffer {
-    pub fn record(&self, user_id: i64, chapter_id: i64, page: i64) {
-        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        map.insert((user_id, chapter_id), page);
-    }
-
-    pub fn remove(&self, user_id: i64, chapter_id: i64) {
-        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        map.remove(&(user_id, chapter_id));
-    }
-
-    fn drain(&self) -> HashMap<(i64, i64), i64> {
-        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        std::mem::take(&mut *map)
-    }
-}
 
 impl AppService {
     /// Manga this user has muted new-chapter notifications for.
@@ -51,75 +30,23 @@ impl AppService {
                 "Chapter {chapter_id} not found"
             )));
         }
-        self.progress_buffer.record(user_id.0, chapter_id.0, page);
+        sqlx::query(
+            r#"INSERT INTO user_chapter_tracking (user_id, chapter_id, last_page_read, is_read, last_read_at)
+               VALUES (?1, ?2, ?3,
+                   COALESCE(?3 >= ((SELECT page_count FROM chapters WHERE id = ?2) - 1), false),
+                   datetime('now'))
+               ON CONFLICT (user_id, chapter_id) DO UPDATE SET
+                   last_page_read = excluded.last_page_read,
+                   is_read = user_chapter_tracking.is_read OR excluded.is_read,
+                   last_read_at = datetime('now')"#,
+        )
+        .bind(user_id)
+        .bind(chapter_id)
+        .bind(page)
+        .execute(&self.db)
+        .await?;
+        self.cache.invalidate_stats(user_id);
         Ok(())
-    }
-
-    pub async fn flush_progress_buffer(&self) {
-        let entries = self.progress_buffer.drain();
-        if entries.is_empty() {
-            return;
-        }
-        let mut tx = match self.db.begin().await {
-            Ok(tx) => tx,
-            Err(e) => {
-                tracing::warn!("Progress flush begin failed: {e}");
-                return;
-            }
-        };
-        let mut affected_users: HashSet<i64> = HashSet::new();
-        for ((user_id, chapter_id), page) in &entries {
-            let result = sqlx::query(
-                r#"INSERT INTO user_chapter_tracking (user_id, chapter_id, last_page_read, is_read, last_read_at)
-                   VALUES (?1, ?2, ?3,
-                       COALESCE(?3 >= ((SELECT page_count FROM chapters WHERE id = ?2) - 1), false),
-                       datetime('now'))
-                   ON CONFLICT (user_id, chapter_id) DO UPDATE SET
-                       last_page_read = excluded.last_page_read,
-                       is_read = user_chapter_tracking.is_read OR excluded.is_read,
-                       last_read_at = datetime('now')"#,
-            )
-            .bind(user_id)
-            .bind(chapter_id)
-            .bind(page)
-            .execute(&mut *tx)
-            .await;
-            match result {
-                Ok(_) => {
-                    affected_users.insert(*user_id);
-                }
-                Err(e) => {
-                    tracing::warn!("Progress flush: user={user_id} chapter={chapter_id}: {e}");
-                }
-            }
-        }
-        if let Err(e) = tx.commit().await {
-            tracing::warn!("Progress flush commit failed: {e}");
-            return;
-        }
-        for user_id in affected_users {
-            self.cache.invalidate_stats(UserId(user_id));
-        }
-    }
-
-    pub fn spawn_progress_flush(&self) {
-        let svc = self.clone();
-        let token = self.shutdown_token.clone();
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                tokio::select! {
-                    _ = token.cancelled() => {
-                        svc.flush_progress_buffer().await;
-                        break;
-                    }
-                    _ = interval.tick() => {
-                        svc.flush_progress_buffer().await;
-                    }
-                }
-            }
-        });
     }
 
     pub async fn set_chapter_read_status(
@@ -150,9 +77,6 @@ impl AppService {
         .execute(&self.db)
         .await?;
 
-        for chapter_id in &chapter_ids {
-            self.progress_buffer.remove(user_id.0, chapter_id.0);
-        }
         self.cache.invalidate_stats(user_id);
         Ok(())
     }

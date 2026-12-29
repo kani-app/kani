@@ -23,6 +23,10 @@ let _everConnected = false;
 /** Accumulates per-manga new chapter counts during a scan run. Reset on each 'started' event. */
 let _scanNewChapters = /** @type {Map<number, number>} */ (new Map());
 
+/** Terminal events of recent jobs: one can finish before the page that started it subscribes. */
+const _finishedJobs = /** @type {Map<string, any>} */ (new Map());
+const MAX_FINISHED_JOBS = 100;
+
 /**
  * Subscribe to lifecycle events for a single job id.
  * Auto-unsubscribes on the first terminal event (completed, failed, cancelled).
@@ -31,18 +35,31 @@ let _scanNewChapters = /** @type {Map<number, number>} */ (new Map());
  * @returns {() => void} cleanup function
  */
 export function subscribeJob(jobId, { onProgress, onComplete, onFailed, onCancelled } = {}) {
-  function handler(/** @type {CustomEvent} */ e) {
-    const data = /** @type {any} */ (e).detail;
-    if (data.job_id !== jobId) return;
+  let active = true;
+  function handler(/** @type {any} */ { detail: data }) {
+    if (!active || data.job_id !== jobId) return;
     const type = data.type;
     if (type === 'job_progress') { onProgress?.(data); return; }
     if (type === 'job_completed') { onComplete?.(data); cleanup(); return; }
     if (type === 'job_failed')    { onFailed?.(data);   cleanup(); return; }
     if (type === 'job_cancelled') { onCancelled?.(data); cleanup(); return; }
   }
-  function cleanup() { window.removeEventListener('kani:sse', handler); }
+  function cleanup() { active = false; window.removeEventListener('kani:sse', handler); }
   window.addEventListener('kani:sse', handler);
+  const finished = _finishedJobs.get(jobId);
+  if (finished) queueMicrotask(() => handler({ detail: finished }));
   return cleanup;
+}
+
+/**
+ * Settles when a job ends; rejects with its event if it failed or was cancelled.
+ * @param {string} jobId
+ * @returns {Promise<any>}
+ */
+export function jobFinished(jobId) {
+  return new Promise((resolve, reject) => {
+    subscribeJob(jobId, { onComplete: resolve, onFailed: reject, onCancelled: reject });
+  });
 }
 
 /**
@@ -158,6 +175,11 @@ function _updateChapterEntry(chapterId, chapterName, update) {
 
 function _handleEvent(data) {
   const type = data.type;
+
+  if (type === 'job_completed' || type === 'job_failed' || type === 'job_cancelled') {
+    _finishedJobs.set(data.job_id, data);
+    if (_finishedJobs.size > MAX_FINISHED_JOBS) _finishedJobs.delete(_finishedJobs.keys().next().value);
+  }
 
   if (type === 'state_snapshot') {
     const prev = getSession('bootId');

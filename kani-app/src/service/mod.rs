@@ -124,7 +124,6 @@ pub struct AppService {
     /// concurrent install/update of the same extension so the upsert (which keys on
     /// `sources.name`) cannot race two writers into duplicate rows + backends.
     pub(crate) install_locks: Arc<activation::SourceLocks>,
-    pub(crate) progress_buffer: progress::ReadProgressBuffer,
     pub(crate) undo_tokens: Arc<DashMap<uuid::Uuid, (crate::ids::MangaId, std::time::Instant)>>,
     #[cfg(any(test, feature = "test-util"))]
     pub mock_sources: Arc<DashMap<i64, Arc<dyn kani_core::downloader::PageListFetcher>>>,
@@ -763,7 +762,6 @@ impl AppService {
             job_manager,
             latest_version: Arc::new(tokio::sync::RwLock::new(None)),
             install_locks: Arc::new(DashMap::new()),
-            progress_buffer: progress::ReadProgressBuffer::default(),
             undo_tokens: Arc::new(DashMap::new()),
             #[cfg(any(test, feature = "test-util"))]
             mock_sources: Arc::new(DashMap::new()),
@@ -966,7 +964,6 @@ impl AppService {
             job_manager,
             latest_version: Arc::new(tokio::sync::RwLock::new(None)),
             install_locks: Arc::new(DashMap::new()),
-            progress_buffer: progress::ReadProgressBuffer::default(),
             undo_tokens: Arc::new(DashMap::new()),
             mock_sources: Arc::new(DashMap::new()),
         };

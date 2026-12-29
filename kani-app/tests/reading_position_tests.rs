@@ -34,7 +34,7 @@ async fn fetch_progress(
 }
 
 #[tokio::test]
-async fn progress_coalesces_to_latest_page() {
+async fn the_latest_page_is_saved_at_once() {
     let svc = test_service().await;
     let user_id = insert_user(&svc.db, "alice").await;
     let chapter_id = setup_chapter(&svc, 10).await;
@@ -49,22 +49,15 @@ async fn progress_coalesces_to_latest_page() {
         .await
         .unwrap();
 
-    assert!(
-        fetch_progress(&svc, user_id, chapter_id).await.is_none(),
-        "should not be in DB before flush"
-    );
-
-    svc.flush_progress_buffer().await;
-
     let (page, is_read) = fetch_progress(&svc, user_id, chapter_id)
         .await
-        .expect("row should exist after flush");
+        .expect("saved at once");
     assert_eq!(page, 5, "latest page wins (not max)");
     assert!(!is_read, "page 5 < page_count-1 = 9, not read");
 }
 
 #[tokio::test]
-async fn flush_sets_is_read_at_end_of_chapter() {
+async fn reaching_the_last_page_marks_the_chapter_read() {
     let svc = test_service().await;
     let user_id = insert_user(&svc.db, "alice").await;
     let chapter_id = setup_chapter(&svc, 10).await;
@@ -72,11 +65,10 @@ async fn flush_sets_is_read_at_end_of_chapter() {
     svc.set_chapter_progress(user_id, chapter_id, 9)
         .await
         .unwrap();
-    svc.flush_progress_buffer().await;
 
     let (page, is_read) = fetch_progress(&svc, user_id, chapter_id)
         .await
-        .expect("row should exist after flush");
+        .expect("saved at once");
     assert_eq!(page, 9);
     assert!(is_read, "page 9 >= page_count-1 = 9, should be read");
 }
@@ -90,28 +82,20 @@ async fn is_read_sticky_after_backward_flip() {
     svc.set_chapter_progress(user_id, chapter_id, 9)
         .await
         .unwrap();
-    svc.flush_progress_buffer().await;
 
     svc.set_chapter_progress(user_id, chapter_id, 3)
         .await
         .unwrap();
-    svc.flush_progress_buffer().await;
 
     let (page, is_read) = fetch_progress(&svc, user_id, chapter_id)
         .await
-        .expect("row should exist after flush");
+        .expect("saved at once");
     assert_eq!(page, 3, "backward flip updates page");
     assert!(is_read, "once read stays read (OR semantics)");
 }
 
 #[tokio::test]
-async fn flush_noop_when_buffer_empty() {
-    let svc = test_service().await;
-    svc.flush_progress_buffer().await;
-}
-
-#[tokio::test]
-async fn set_read_status_wins_over_buffered_progress() {
+async fn marking_unread_clears_the_saved_page() {
     let svc = test_service().await;
     let user_id = insert_user(&svc.db, "alice").await;
     let chapter_id = setup_chapter(&svc, 10).await;
@@ -122,12 +106,11 @@ async fn set_read_status_wins_over_buffered_progress() {
     svc.set_chapter_read_status(user_id, vec![chapter_id], false)
         .await
         .unwrap();
-    svc.flush_progress_buffer().await;
 
     let row = fetch_progress(&svc, user_id, chapter_id).await;
     assert_eq!(
         row,
         Some((0, false)),
-        "explicit unread must win over buffered page flip"
+        "an explicit unread wins over an earlier page"
     );
 }

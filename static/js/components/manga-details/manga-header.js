@@ -91,7 +91,7 @@ function _showExternalLinkDialog(url) {
  *   getChapters: () => any[],
  *   onDownloadAll: () => Promise<{ jobId: string | null }>,
  *   onCancelAll: () => Promise<void>,
- *   onScan: () => Promise<{new_chapters?: number}>,
+ *   onScan: () => Promise<{new_chapters: number}>,
  *   onAddedToLibrary: (newDbId: number) => void,
  *   onSwitchToChapters: () => void,
  * }} HeroCtx
@@ -575,7 +575,7 @@ function _renderBtnGroup(btnGroupEl, info, source, ctx) {
         scanBtn.disabled = true;
         try {
           const res = await onScan();
-          const count = res?.new_chapters ?? 0;
+          const count = res.new_chapters;
           showToast(
             count > 0 ? t('manga.header.scan.found', { count, s: count !== 1 ? 's' : '' }) : t('manga.header.scan.none'),
             { type: count > 0 ? 'success' : 'info' },

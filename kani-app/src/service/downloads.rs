@@ -465,13 +465,17 @@ impl AppService {
     /// Returns the N most recently downloaded chapters (download_status = 2).
     pub async fn get_download_history(&self, limit: i64) -> Result<Vec<serde_json::Value>> {
         let rows = sqlx::query!(
-            "SELECT c.id, c.name, c.chapter_number, c.volume, c.manga_id, m.name as manga_title, c.downloaded_at
+            "SELECT c.id, c.name, c.chapter_number, c.volume, c.manga_id, m.name as manga_title, \
+                    c.downloaded_at, c.download_status, c.download_error
              FROM chapters c
              JOIN manga m ON m.id = c.manga_id
-             WHERE c.download_status = ?
-             ORDER BY c.downloaded_at DESC
-             LIMIT ?",
+             WHERE c.download_status = ?1
+                OR (c.download_status = ?2 AND c.download_error IS NOT NULL
+                    AND c.is_orphaned = 0 AND m.deleted_at IS NULL)
+             ORDER BY c.download_status = ?1, c.downloaded_at DESC
+             LIMIT ?3",
             DownloadStatus::Complete,
+            DownloadStatus::Pending,
             limit
         )
         .fetch_all(&self.db_read)
@@ -481,6 +485,11 @@ impl AppService {
             .into_iter()
             .map(|r| {
                 let formatted_name = super::chapter_name(r.volume, r.chapter_number, r.name);
+                let failed = r.download_status != DownloadStatus::Complete as i64;
+                let error = r
+                    .download_error
+                    .filter(|_| failed)
+                    .and_then(|e| serde_json::from_str::<serde_json::Value>(&e).ok());
                 serde_json::json!({
                     "id":           r.id,
                     "name":         formatted_name,
@@ -488,7 +497,8 @@ impl AppService {
                     "mangaId":      r.manga_id,
                     "mangaTitle":   r.manga_title,
                     "downloadedAt": r.downloaded_at.map(|t| t.unix_timestamp_nanos() / 1_000_000),
-                    "status":       "completed",
+                    "status":       if failed { "failed" } else { "completed" },
+                    "error":        error,
                 })
             })
             .collect();

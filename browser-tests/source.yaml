@@ -1,0 +1,89 @@
+id: __ID__
+name: __NAME__
+version: "1.0.0"
+base_url: "__BASE__"
+language: en
+nsfw: false
+
+get_url: "__BASE__/title/$manga_id$"
+
+endpoints:
+  popular:
+    route: "/__SHELF__/popular"
+    type: json
+    queries:
+      page: "$page$"
+      size: "$page_size$"
+    container: "/items"
+    has_next_page: 'json("/more").bool()'
+    fields: &listing
+      id: 'self.ptr("/id").str()'
+      title: 'self.ptr("/title").str()'
+      cover_url:
+        expr: 'self.ptr("/cover").str()'
+        optional: true
+
+  search:
+    route: "/__SHELF__/search"
+    type: json
+    queries:
+      q: "$query$"
+      page: "$page$"
+      size: "$page_size$"
+    container: "/items"
+    has_next_page: 'json("/more").bool()'
+    fields: *listing
+
+  manga_details:
+    route: "/__SHELF__/title/$manga_id$"
+    type: json
+    container: ""
+    fields:
+      id: '"$manga_id$"'
+      title: 'json("/title").str()'
+      description:
+        expr: 'json("/description").str()'
+        optional: true
+      status: 'json("/status").str().fallback("unknown")'
+      authors:
+        expr: 'json("/author").str()'
+        optional: true
+      tags:
+        expr: 'json("/tags").map($item.str()).join(", ")'
+        optional: true
+      cover_url:
+        expr: 'json("/cover").str()'
+        optional: true
+
+  chapter_list:
+    route: "/__SHELF__/title/$manga_id$/chapters"
+    type: json
+    queries:
+      page: "$page$"
+      size: "$page_size$"
+    container: "/items"
+    has_next_page: 'json("/more").bool()'
+    fields:
+      id: 'self.ptr("/id").str()'
+      number: 'self.ptr("/number").float().fallback(0.0)'
+      title:
+        expr: 'self.ptr("/title").str()'
+        optional: true
+      volume:
+        expr: 'self.ptr("/volume").int()'
+        optional: true
+      scanlator:
+        expr: 'self.ptr("/group").str()'
+        optional: true
+      date_uploaded:
+        expr: 'self.ptr("/date").str().date_parse_rfc3339()'
+        optional: true
+      language: '"en"'
+
+  pages:
+    route: "/chapter/$chapter_id$"
+    type: json
+    container: "/pages"
+    fields:
+      index: "index()"
+      url: 'self.ptr("/url").str()'

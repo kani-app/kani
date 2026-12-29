@@ -277,3 +277,46 @@ async fn an_interrupted_download_all_picks_its_chapters_up_again() {
     }
     panic!("the restarted job never tried the chapter it had claimed");
 }
+
+#[tokio::test]
+async fn history_lists_failed_downloads_with_their_reason_before_completed_ones() {
+    let svc = test_service().await;
+    let source = insert_source(&svc.db, "src").await;
+    let manga = insert_manga(&svc.db, source, "m1", "Manga").await;
+    let [done, failed, untouched, retrying] = [1.0, 2.0, 3.0, 4.0].map(|n| (n, format!("c{n}")));
+    let mut ids = Vec::new();
+    for (number, key) in [done, failed, untouched, retrying] {
+        ids.push(insert_chapter(&svc.db, manga, &key, number).await);
+    }
+    let reason = r#"{"kind":"auth_required"}"#;
+    for (id, status, error) in [
+        (ids[0], 2, None),
+        (ids[1], 0, Some(reason)),
+        (ids[3], 1, Some(reason)),
+    ] {
+        sqlx::query(
+            "UPDATE chapters SET download_status = ?1, download_error = ?2, \
+             downloaded_at = CASE WHEN ?1 = 2 THEN datetime('now') END WHERE id = ?3",
+        )
+        .bind(status)
+        .bind(error)
+        .bind(id)
+        .execute(&svc.db)
+        .await
+        .unwrap();
+    }
+
+    let history = svc.get_download_history(10).await.unwrap();
+
+    let seen: Vec<_> = history
+        .iter()
+        .map(|h| (h["id"].as_i64().unwrap(), &h["status"], &h["error"]["kind"]))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (ids[1].0, &"failed".into(), &"auth_required".into()),
+            (ids[0].0, &"completed".into(), &serde_json::Value::Null),
+        ]
+    );
+}
