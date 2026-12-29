@@ -84,6 +84,7 @@ nav:
     - Architecture: developer/architecture.md
     - Crate map: developer/crate-map.md
     - Request flow: developer/request-flow.md
+    - One way to do it: developer/one-way.md
     - Local development: developer/local-dev.md
     - Migrations: developer/migrations.md
     - Test conventions: developer/test-conventions.md

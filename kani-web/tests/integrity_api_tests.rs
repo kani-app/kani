@@ -126,7 +126,7 @@ async fn orphan_delete_defaults_to_a_dry_run() {
     std::fs::create_dir_all(victim.parent().unwrap()).unwrap();
     std::fs::write(&victim, b"not really a cbz").unwrap();
 
-    let app = build_test_app(state).await;
+    let app = build_test_app(state.clone()).await;
     let cookie = common::login(&app, u, p).await;
     let res = app
         .oneshot(post(
@@ -159,7 +159,7 @@ async fn orphan_delete_removes_only_what_it_is_given() {
     std::fs::write(&doomed, b"x").unwrap();
     std::fs::write(&spared, b"y").unwrap();
 
-    let app = build_test_app(state).await;
+    let app = build_test_app(state.clone()).await;
     let cookie = common::login(&app, u, p).await;
     let res = app
         .oneshot(post(
