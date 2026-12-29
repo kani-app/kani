@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT name, base_url, unrestricted_http FROM sources WHERE id = ? AND deleted_at IS NULL",
+  "query": "SELECT s.name, s.load_error, st.status AS \"status!: String\" FROM sources s JOIN source_status st ON st.id = s.id WHERE s.id = ? AND s.deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -9,14 +9,14 @@
         "type_info": "Text"
       },
       {
-        "name": "base_url",
+        "name": "load_error",
         "ordinal": 1,
         "type_info": "Text"
       },
       {
-        "name": "unrestricted_http",
+        "name": "status!: String",
         "ordinal": 2,
-        "type_info": "Bool"
+        "type_info": "Text"
       }
     ],
     "parameters": {
@@ -24,9 +24,9 @@
     },
     "nullable": [
       false,
-      false,
+      true,
       false
     ]
   },
-  "hash": "50405f916a6fe861e818601a3f575b20effe3d4c3565220290d69db13f300003"
+  "hash": "a3052aa7c5d5fa738cf56182152f5dfb2d16d4d2a867c97b09f97cbd0839ff74"
 }

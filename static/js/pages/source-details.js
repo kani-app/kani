@@ -18,13 +18,14 @@ import { renderPagination } from '../components/pagination.js';
 import { createMangaCard } from '../components/manga-card.js';
 import { fetchPagedGrid } from '../components/paged-grid.js';
 import { Modal, mountIntoModalRoot, showConfirm } from '../components/modal.js';
-import { showApiError } from '../components/toast.js';
+import { showApiError, showToast } from '../components/toast.js';
 import { SourcesSidebar, AddSourceModal } from '../components/sources-sidebar.js';
 import { PreferenceRow, PreferenceDetailView } from '../components/preference-row.js';
 import { TileSizeSelect } from '../components/tile-size-select.js';
 import { FALLBACK_PAGE_SIZE, MAX_PAGE_SIZE, gridCapacity, gridFitEnabled, observeCapacity } from '../grid-columns.js';
 import { Icon } from '../components/icon.js';
 import { sourceIconSrc } from '../source-icon.js';
+import { offerApproval, sourceStatusBadge } from '../source-status.js';
 import { setPageHeader, clearPageHeader } from '../components/app-header.js';
 import { createSourcesHeaderActions } from '../components/sources-header.js';
 import { createErrorState } from '../components/error-state.js';
@@ -71,7 +72,9 @@ function _isInfinite() {
 }
 let _query = '';
 let _sourceName = '';
-let _sourceEnabled = true;
+/** @type {{ status: string, load_error?: string }} */
+let _sourceState = { status: 'on' };
+const _isUsable = () => _sourceState.status === 'on';
 let _activeTab = 'popular';
 /** @type {AbortController | null} */
 let _abort = null;
@@ -121,8 +124,19 @@ let _pendingFilterParams = {};
  * @param {any} raw
  * @returns {any}
  */
-/** Builds the "source disabled" empty-state element shown in place of browse content. */
+/** Builds the empty state shown in place of browse content while the source cannot be used. */
 function _disabledStateEl() {
+  const { status, load_error: reason } = _sourceState;
+  if (status === 'failed') {
+    return createEmptyState({ icon: iconWarning, title: t('source.failed.title'), subtitle: reason });
+  }
+  if (status === 'needs_approval') {
+    return createEmptyState({
+      icon: iconWarning,
+      title: t('source.needs_approval.title'),
+      subtitle: t('source.needs_approval.hint'),
+    });
+  }
   return createEmptyState({
     icon: iconWarning,
     title: t('source.disabled.title'),
@@ -267,17 +281,22 @@ function SourcePreferencesPanel({ sourceId }) {
  * On desktop, preferences are rendered inline. On mobile, they open in a modal.
  * @param {{
  *   source: any,
- *   activeIds: Set<number>,
  *   onDeleted: () => void,
- *   onEnabledChange?: (enabled: boolean) => void,
+ *   onStatusChange?: (source: any) => void,
  * }} props
  */
-function SourceSettingsPage({ source, activeIds, onDeleted, onEnabledChange }) {
+function SourceSettingsPage({ source, onDeleted, onStatusChange }) {
   const sid = source.id;
-  const isActive = activeIds.has(sid);
 
-  const [enabled, setEnabled] = useState(source.enabled ?? false);
-  const [confirming, setConfirming] = useState(false);
+  const [current, setCurrent] = useState(source);
+  const [changing, setChanging] = useState(false);
+  const badge = sourceStatusBadge(current.status);
+  const reason = current.load_error;
+  const statusDetail = reason && current.status === 'failed'
+    ? reason
+    : reason && current.status === 'off'
+    ? t('source.settings.status.off_failed', { reason })
+    : t(`source.settings.status.${current.status}`);
 
   const [dlConcurrency, setDlConcurrency] = useState(
     /** @type {string} */ (source.download_concurrency != null ? String(source.download_concurrency) : '')
@@ -309,18 +328,45 @@ function SourceSettingsPage({ source, activeIds, onDeleted, onEnabledChange }) {
     }
   }, [sid]);
 
-  async function toggleEnabled(val) {
-    if (val && source.unrestricted_http && !confirming) {
-      setConfirming(true);
-      return;
-    }
-    setConfirming(false);
-    try {
-      await api.toggleSourceEnabled(sid, val);
-      setEnabled(val);
-      onEnabledChange?.(val);
-    } catch { }
+  async function refreshStatus() {
+    const fresh = await api.getSource(sid);
+    setCurrent(fresh);
+    if (fresh.status !== current.status) onStatusChange?.(fresh);
+    return fresh;
   }
+
+  /** @param {() => Promise<any>} action */
+  async function changeStatus(action) {
+    setChanging(true);
+    let failure = null;
+    try {
+      await offerApproval(await action(), source.name);
+    } catch (e) {
+      failure = e;
+    }
+    try {
+      const fresh = await refreshStatus();
+      if (failure && fresh.load_error) {
+        showToast(t('source.settings.load_failed', { reason: fresh.load_error }), { type: 'error' });
+      } else if (failure) {
+        showApiError(failure);
+      }
+      return fresh;
+    } catch (e) {
+      showApiError(e);
+      return current;
+    } finally {
+      setChanging(false);
+    }
+  }
+
+  /** @param {HTMLInputElement} input */
+  async function toggleEnabled(input) {
+    const fresh = await changeStatus(() => api.toggleSourceEnabled(sid, input.checked));
+    input.checked = fresh.enabled;
+  }
+
+  const handleApprove = () => changeStatus(async () => ({ id: sid, status: 'needs_approval' }));
 
   async function handleSaveDlConcurrency() {
     const val = dlConcurrency.trim() === '' ? null : Number(dlConcurrency);
@@ -352,10 +398,12 @@ function SourceSettingsPage({ source, activeIds, onDeleted, onEnabledChange }) {
     try {
       await api.reloadSource(sid);
       setReloadMsg('ok');
-    } catch {
+    } catch (e) {
       setReloadMsg('err');
+      showApiError(e);
     } finally {
       setReloading(false);
+      refreshStatus().catch(showApiError);
       setTimeout(() => setReloadMsg(null), 3000);
     }
   }
@@ -433,13 +481,16 @@ function SourceSettingsPage({ source, activeIds, onDeleted, onEnabledChange }) {
 
           <div class="py-4 first:pt-3 last:pb-3 border-b border-border-subtle last:border-b-0">
             <div class="flex items-center justify-between gap-4">
-              <div>
-                <p class="text-sm font-medium text-text">${t('source.settings.runtime_status')}</p>
-                <p class="text-xs text-text-muted mt-0.5">${t('source.settings.runtime_status.desc')}</p>
+              <div class="min-w-0">
+                <p class="text-sm font-medium text-text">${t('source.settings.status')}</p>
+                <p class="text-xs text-text-muted mt-0.5 break-words">${statusDetail}</p>
               </div>
-              <span class=${'shrink-0 inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full ' + (isActive ? 'bg-success/20 text-success' : 'bg-surface-2 text-text-muted')}>
-                ${isActive ? t('source.settings.loaded') : t('source.settings.unloaded')}
-              </span>
+              <div class="flex flex-col items-end gap-2 shrink-0 sm:flex-row sm:items-center">
+                <span class=${'inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full ' + badge.tone}>${badge.label}</span>
+                ${current.status === 'needs_approval' && hasPermission('source:install') && html`
+                  <button class="btn-secondary btn-sm" disabled=${changing} onClick=${handleApprove}>${t('source.approve.action')}</button>
+                `}
+              </div>
             </div>
           </div>
 
@@ -453,25 +504,14 @@ function SourceSettingsPage({ source, activeIds, onDeleted, onEnabledChange }) {
                 <input
                   type="checkbox"
                   class="kani-toggle__input"
-                  checked=${enabled}
-                  aria-label=${enabled ? t('source.settings.disable') : t('source.settings.enable')}
-                  onChange=${(e) => toggleEnabled(/** @type {HTMLInputElement} */ (e.target).checked)}
+                  checked=${current.enabled}
+                  disabled=${changing}
+                  aria-label=${current.enabled ? t('source.settings.disable') : t('source.settings.enable')}
+                  onChange=${(e) => toggleEnabled(/** @type {HTMLInputElement} */ (e.target))}
                 />
                 <span class="kani-toggle__track"></span>
               </label>
             </div>
-            ${confirming && html`
-              <div class="mt-3 rounded-lg bg-warn/10 border border-warn/30 p-3 flex flex-col gap-2">
-                <p class="text-sm text-warn flex items-center gap-1.5">
-                  <${Icon} svg=${iconWarning} />
-                  ${t('source.settings.unrestricted_warning')}
-                </p>
-                <div class="flex items-center gap-2 justify-end">
-                  <button class="btn-ghost btn-sm" onClick=${() => setConfirming(false)}>${t('common.cancel')}</button>
-                  <button class="btn-danger btn-sm" onClick=${() => toggleEnabled(true)}>${t('source.settings.enable_anyway')}</button>
-                </div>
-              </div>
-            `}
           </div>
 
           ${source.unrestricted_http && html`
@@ -676,7 +716,7 @@ export async function init(container, { id }) {
   _query = _urlParams.get('q') ?? '';
   _tileSize = getTileSize();
   _sourceName = '';
-  _sourceEnabled = true;
+  _sourceState = { status: 'on' };
   _settingsMountEl = null;
   _prefsMountEl = null;
   _popularPanelEl = null;
@@ -845,13 +885,13 @@ export async function init(container, { id }) {
     if (tab === 'prefs') _mountPrefs();
     if (tab === 'popular' && !_popularFetched) {
       _popularFetched = true;
-      if (!_sourceEnabled) {
+      if (!_isUsable()) {
         _showDisabledPanel(/** @type {HTMLElement} */ (container.querySelector('[data-panel="popular"]')));
       } else {
         _fetch(popularGridEl, popularPaginEl, false);
       }
     }
-    if (tab === 'search' && !_sourceEnabled) {
+    if (tab === 'search' && !_isUsable()) {
       _showDisabledPanel(/** @type {HTMLElement} */ (container.querySelector('[data-panel="search"]')));
     }
   };
@@ -976,8 +1016,8 @@ export async function init(container, { id }) {
       document.title = t('source.title.named', { name: src.name });
       _updateBreadcrumb();
     }
-    if (src && src.enabled === false) {
-      _sourceEnabled = false;
+    if (src) _sourceState = src;
+    if (!_isUsable()) {
       if (_activeTab === 'popular') {
         _popularFetched = false;
         _showDisabledPanel(/** @type {HTMLElement} */ (container.querySelector('[data-panel="popular"]')));
@@ -1045,15 +1085,7 @@ async function _mountSettings() {
   if (_settingsMounted || !_settingsMountEl) return;
   _settingsMounted = true;
 
-  const [sourceRes, activeIdsRes] = await Promise.allSettled([
-    api.getSource(_sourceId),
-    api.getActiveSourceIds(),
-  ]);
-
-  const source    = sourceRes.status === 'fulfilled' ? sourceRes.value : null;
-  const activeIds = new Set(activeIdsRes.status === 'fulfilled' && Array.isArray(activeIdsRes.value)
-    ? activeIdsRes.value
-    : []);
+  const source = await api.getSource(_sourceId).catch(() => null);
 
   if (!source) {
     _settingsMountEl.appendChild(createErrorState({ message: t('source.error.settings') }));
@@ -1063,11 +1095,11 @@ async function _mountSettings() {
   render(
     html`<${SourceSettingsPage}
       source=${source}
-      activeIds=${activeIds}
       onDeleted=${() => navigate('/sources')}
-      onEnabledChange=${(enabled) => {
-        _sourceEnabled = enabled;
-        // Notify sidebar to re-fetch so the "Off" badge updates immediately
+      onStatusChange=${(fresh) => {
+        _sourceState = fresh;
+        const enabled = _isUsable();
+        // Notify sidebar to re-fetch so the status badge updates immediately
         updateCacheState('sourcesInvalidation', n => n + 1);
         // Refresh popular/search panels immediately
         if (_popularPanelEl) {

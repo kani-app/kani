@@ -372,8 +372,10 @@ impl AppService {
             "SELECT s.id, s.name, s.version, s.base_url, s.enabled, s.favourited, \
              s.unrestricted_http, s.browser_enabled, s.download_concurrency, \
              s.icon, s.description, s.languages, s.schema_version, \
+             s.load_error, st.status AS \"status!: String\", \
              scb.state as circuit_state \
              FROM sources s \
+             JOIN source_status st ON st.id = s.id \
              LEFT JOIN source_circuit_breakers scb ON scb.source_id = s.id \
              WHERE s.id = ?",
             manga.source_id

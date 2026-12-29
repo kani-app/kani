@@ -264,6 +264,7 @@ impl Modify for StabilityAddon {
         crate::rest::sources::install_yaml,
         crate::rest::sources::fetch_yaml,
         crate::rest::sources::reload_source_handler,
+        crate::rest::sources::approve_unrestricted,
         crate::rest::sources::get_popular_manga,
         crate::rest::sources::search_manga,
         crate::rest::sources::get_manga_details,

@@ -122,12 +122,27 @@ impl AppService {
                 .fetch_optional(&self.db_read)
                 .await?
                 .ok_or_else(|| ServiceError::NotFound(format!("Source {source_id} not found")))?;
-            let wasm_path = self
-                .settings
-                .read()
-                .await
-                .wasm_storage_path
-                .join(format!("{}.wasm", name));
+            let storage = self.settings.read().await.wasm_storage_path.clone();
+            let yaml_path = storage.join(format!("{name}.yaml"));
+            if yaml_path.exists() {
+                let text = tokio::fs::read_to_string(&yaml_path)
+                    .await
+                    .map_err(|e| ServiceError::Core(kani_core::Error::Io(e)))?;
+                let ext =
+                    kani_yaml::parse_and_validate(&text, std::path::Path::new("extension.yaml"))
+                        .map_err(|errs| {
+                            ServiceError::Internal(
+                                errs.iter()
+                                    .map(|e| e.to_string())
+                                    .collect::<Vec<_>>()
+                                    .join("; "),
+                            )
+                        })?;
+                return Ok(crate::source::yaml_source::preference_specs(
+                    &ext.preferences,
+                ));
+            }
+            let wasm_path = storage.join(format!("{name}.wasm"));
             let bytes = tokio::fs::read(&wasm_path)
                 .await
                 .map_err(|e| ServiceError::Core(kani_core::Error::Io(e)))?;

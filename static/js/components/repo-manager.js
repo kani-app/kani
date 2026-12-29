@@ -12,6 +12,7 @@ import * as api from '../api.js';
 import { hasPermission } from '../session.js';
 import { iconCube } from '../icons.js';
 import { t } from '../i18n.js';
+import { offerApproval } from '../source-status.js';
 import { updateState as updateCacheState } from '../cache.js';
 const html = htm.bind(h);
 
@@ -395,12 +396,15 @@ function ExtensionRow({ ext, repoId, sources, onInstalled }) {
     const origText = btn.textContent;
     btn.textContent = action === 'update' ? t('repo.extensions.updating') : t('repo.extensions.installing');
     try {
-      if (action === 'update') {
-        await api.updateFromRepo(repoId, ext.id, installedSource.id);
-      } else {
-        await api.installFromRepo(repoId, ext.id);
-      }
+      const result = action === 'update'
+        ? await api.updateFromRepo(repoId, ext.id, installedSource.id)
+        : await api.installFromRepo(repoId, ext.id);
       showToast(successMsg, { type: 'success' });
+      try {
+        await offerApproval(result, ext.name);
+      } catch (err) {
+        showApiError(err);
+      }
       onInstalled();
       // The repo browser refreshes its own "Installed" badges, but the sources
       // list is a separate page component with no other way to learn about

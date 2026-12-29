@@ -6,8 +6,27 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Every source shows its status: on, off, needs approval, or failed with the reason.
+- `POST /rest/sources/{id}/approve_unrestricted`. Sources in the API now include `status` and
+  `load_error`, and installing, updating, enabling and reloading a source return its `status`.
+
+### Changed
+
+- An extension that asks to contact any website no longer runs until someone who may install sources
+  allows it. This is enforced by the server, and also applies when an update first asks for it.
+  Sources that were already on stay approved.
+
 ### Fixed
 
+- Updating a source that was switched off switched it back on.
+- A source that failed to load at startup was switched off for good, even after its file was fixed.
+  It now stays on, is shown as failed, and is tried again at the next start. The upgrade switches
+  these sources back on; one that you had switched off yourself while it was broken comes back too.
+- One broken WASM file stopped the startup scan before it reached the remaining extensions.
+- A failed attempt to switch a source on was saved as on, and the page showed no error.
+- The preferences of a YAML source could not be opened while it was switched off.
 - A deleted YAML source came back, switched off, at the next restart. Deleting a source now removes
   its file in either format, and startup no longer brings a deleted source back.
 - Installing a source with the id of a deleted one gave it the deleted source's local network access,

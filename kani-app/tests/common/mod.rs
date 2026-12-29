@@ -139,3 +139,36 @@ impl SourceGoneView {
         }
     }
 }
+
+pub fn fixture_wasm() -> Vec<u8> {
+    std::fs::read(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("wasm_sources")
+            .join("fixture.wasm"),
+    )
+    .expect("wasm_sources/fixture.wasm: cargo run -p kani-cli -- build kani-fixture-source")
+}
+
+pub async fn start_in(data_dir: &std::path::Path) -> kani_app::service::AppService {
+    let svc = kani_app::service::AppService::new(data_dir).await.unwrap();
+    let wasm = data_dir.join("wasm");
+    let library = data_dir.join("library");
+    std::fs::create_dir_all(&wasm).unwrap();
+    std::fs::create_dir_all(&library).unwrap();
+    let (wasm, library) = (wasm.to_string_lossy(), library.to_string_lossy());
+    let unchanged =
+        svc.settings.read().await.wasm_storage_path == std::path::Path::new(wasm.as_ref());
+    sqlx::query("UPDATE settings SET wasm_storage_path = ?, library_path = ?")
+        .bind(wasm.as_ref())
+        .bind(library.as_ref())
+        .execute(&svc.db)
+        .await
+        .unwrap();
+    if unchanged {
+        return svc;
+    }
+    drop(svc);
+    kani_app::service::AppService::new(data_dir).await.unwrap()
+}

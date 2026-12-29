@@ -2674,6 +2674,14 @@ the extension's cache is cleared as it would be on an update (§4). Reloading a 
 same rule. A file whose declared id differs from the source it is stored under is not loaded
 under that source and is reported as a `source_load` degradation.
 
+**Whether a source runs is decided in one place.** The `source_status` view gives every source one
+status: `removed`, `off`, `needs_approval`, `failed` or `on`. An extension that declares
+`unrestricted_http: true` stays in `needs_approval`, and is not run, until a user calls
+`POST /rest/sources/{id}/approve_unrestricted`. This covers an update that adds the declaration.
+Install, update, reload and enable never change whether the user has the source switched on. A
+source that fails to load stays switched on with its reason in `load_error`, and is retried at the
+next start.
+
 **Every install path runs this pipeline.** A manual install (`POST /rest/sources/yaml`,
 `/yaml/fetch`, `/wasm`, `/wasm/fetch`) skips only the repository steps (index lookup, hash and
 signature) and finds or creates the source row by the artifact's own id. Replacing a specific

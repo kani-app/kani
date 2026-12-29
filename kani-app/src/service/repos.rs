@@ -674,7 +674,8 @@ impl AppService {
         .map_err(ServiceError::Core)?;
         let written = async {
             staged.commit_files().await.map_err(ServiceError::Core)?;
-            self.upsert_yaml_source_row(&validated, existing_id).await
+            self.upsert_source_row((&validated).into(), existing_id)
+                .await
         }
         .await;
         let sid = match written {
@@ -695,6 +696,7 @@ impl AppService {
 
         let prefs = self.load_pref_map(sid).await.unwrap_or_default();
         let ns = format!("{}:", validated.id);
+        let (extension_id, base_url) = (validated.id.clone(), validated.base_url.clone());
         let browser_enabled = self.browser_enabled_flag(sid).await;
         let backend = loader::build_yaml_source(
             Arc::new(validated),
@@ -704,12 +706,8 @@ impl AppService {
             prefs,
             browser_enabled,
         );
-        if existing_id.is_some() {
-            self.sources.hot_swap(sid, backend).await;
-        } else {
-            self.sources.insert(sid, backend);
-        }
-        self.cache.invalidate_source(sid);
+        self.start_source(sid, &extension_id, &base_url, backend)
+            .await?;
         self.invalidate_library();
         Ok(sid)
     }
@@ -783,7 +781,8 @@ impl AppService {
         .map_err(ServiceError::Core)?;
         let written = async {
             staged.commit_files().await.map_err(ServiceError::Core)?;
-            self.upsert_wasm_source_row(&metadata, existing_id).await
+            self.upsert_source_row((&metadata).into(), existing_id)
+                .await
         }
         .await;
         let sid = match written {
@@ -812,7 +811,7 @@ impl AppService {
             self.wasm_runtime.engine().clone(),
             instance_pre,
             crate::service::local_network::client_for(&self.db, sid, &self.smart_client).await,
-            Some(metadata.base_url),
+            Some(metadata.base_url.clone()),
             metadata.unrestricted_http,
             self.browser_enabled_flag(sid).await,
             prefs,
@@ -822,15 +821,11 @@ impl AppService {
             hook_reg,
             max_hk,
         );
-        if existing_id.is_some() {
-            self.sources.hot_swap(sid, backend).await;
-        } else {
-            self.sources.insert(sid, backend);
-        }
+        self.start_source(sid, &metadata.id, &metadata.base_url, backend)
+            .await?;
         if let Some(schema) = raw_schema {
             self.cache.insert_preference_schema(sid, schema);
         }
-        self.cache.invalidate_source(sid);
         self.invalidate_library();
         Ok(sid)
     }
@@ -903,51 +898,32 @@ impl AppService {
         Ok(version)
     }
 
-    async fn upsert_yaml_source_row(
-        &self,
-        ext: &kani_yaml::ValidatedExtension,
-        existing_id: Option<i64>,
-    ) -> Result<i64> {
-        let languages_json = serde_json::to_string(&ext.metadata.languages)
+    async fn upsert_source_row(&self, row: SourceRow<'_>, existing_id: Option<i64>) -> Result<i64> {
+        let languages = serde_json::to_string(row.languages)
             .map_err(|e| ServiceError::Internal(e.to_string()))?;
-        let schema_version = ext.schema_version as i64;
-
-        if let Some(id) = existing_id {
-            sqlx::query!(
-                "UPDATE sources SET name = ?, version = ?, base_url = ?, unrestricted_http = ?, \
-                 schema_version = ?, languages = ?, description = ?, icon = ?, \
-                 load_error = NULL, enabled = 1, deleted_at = NULL WHERE id = ?",
-                ext.id,
-                ext.version,
-                ext.base_url,
-                ext.unrestricted_http,
-                schema_version,
-                languages_json,
-                ext.metadata.description,
-                ext.metadata.icon,
-                id
-            )
-            .execute(&self.db)
-            .await?;
-            return Ok(id);
-        }
-
-        let existing = sqlx::query_scalar!("SELECT id FROM sources WHERE name = ?", ext.id)
-            .fetch_optional(&self.db_read)
-            .await?;
+        let existing = match existing_id {
+            Some(id) => Some(id),
+            None => {
+                sqlx::query_scalar!("SELECT id FROM sources WHERE name = ?", row.name)
+                    .fetch_optional(&self.db_read)
+                    .await?
+            }
+        };
 
         if let Some(id) = existing {
             sqlx::query!(
-                "UPDATE sources SET version = ?, base_url = ?, unrestricted_http = ?, \
+                "UPDATE sources SET name = ?, version = ?, base_url = ?, unrestricted_http = ?, \
                  schema_version = ?, languages = ?, description = ?, icon = ?, \
-                 load_error = NULL, enabled = 1, deleted_at = NULL WHERE id = ?",
-                ext.version,
-                ext.base_url,
-                ext.unrestricted_http,
-                schema_version,
-                languages_json,
-                ext.metadata.description,
-                ext.metadata.icon,
+                 enabled = CASE WHEN deleted_at IS NULL THEN enabled ELSE 1 END, \
+                 load_error = NULL, deleted_at = NULL WHERE id = ?",
+                row.name,
+                row.version,
+                row.base_url,
+                row.unrestricted_http,
+                row.schema_version,
+                languages,
+                row.description,
+                row.icon,
                 id
             )
             .execute(&self.db)
@@ -959,89 +935,59 @@ impl AppService {
             "INSERT INTO sources (name, version, base_url, enabled, unrestricted_http, \
              schema_version, languages, description, icon) \
              VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?) RETURNING id",
-            ext.id,
-            ext.version,
-            ext.base_url,
-            ext.unrestricted_http,
-            schema_version,
-            languages_json,
-            ext.metadata.description,
-            ext.metadata.icon
+            row.name,
+            row.version,
+            row.base_url,
+            row.unrestricted_http,
+            row.schema_version,
+            languages,
+            row.description,
+            row.icon
         )
         .fetch_one(&self.db)
         .await?;
         Ok(id)
     }
+}
 
-    async fn upsert_wasm_source_row(
-        &self,
-        meta: &kani_shared::ExtensionMetadata,
-        existing_id: Option<i64>,
-    ) -> Result<i64> {
-        let languages_json = serde_json::to_string(&meta.languages)
-            .map_err(|e| ServiceError::Internal(e.to_string()))?;
-        let schema_version = meta.schema_version as i64;
+struct SourceRow<'a> {
+    name: &'a str,
+    version: &'a str,
+    base_url: &'a str,
+    unrestricted_http: bool,
+    schema_version: i64,
+    languages: &'a [String],
+    description: Option<&'a str>,
+    icon: Option<&'a str>,
+}
 
-        if let Some(id) = existing_id {
-            sqlx::query!(
-                "UPDATE sources SET name = ?, version = ?, base_url = ?, unrestricted_http = ?, \
-                 icon = ?, description = ?, languages = ?, schema_version = ?, \
-                 load_error = NULL, enabled = 1, deleted_at = NULL WHERE id = ?",
-                meta.id,
-                meta.version,
-                meta.base_url,
-                meta.unrestricted_http,
-                meta.icon,
-                meta.description,
-                languages_json,
-                schema_version,
-                id
-            )
-            .execute(&self.db)
-            .await?;
-            return Ok(id);
+impl<'a> From<&'a kani_yaml::ValidatedExtension> for SourceRow<'a> {
+    fn from(ext: &'a kani_yaml::ValidatedExtension) -> Self {
+        Self {
+            name: &ext.id,
+            version: &ext.version,
+            base_url: &ext.base_url,
+            unrestricted_http: ext.unrestricted_http,
+            schema_version: ext.schema_version as i64,
+            languages: &ext.metadata.languages,
+            description: ext.metadata.description.as_deref(),
+            icon: ext.metadata.icon.as_deref(),
         }
+    }
+}
 
-        let existing = sqlx::query_scalar!("SELECT id FROM sources WHERE name = ?", meta.id)
-            .fetch_optional(&self.db_read)
-            .await?;
-
-        let id = if let Some(id) = existing {
-            sqlx::query!(
-                "UPDATE sources SET version = ?, base_url = ?, unrestricted_http = ?, \
-                 icon = ?, description = ?, languages = ?, schema_version = ?, \
-                 load_error = NULL, enabled = 1, deleted_at = NULL WHERE id = ?",
-                meta.version,
-                meta.base_url,
-                meta.unrestricted_http,
-                meta.icon,
-                meta.description,
-                languages_json,
-                schema_version,
-                id
-            )
-            .execute(&self.db)
-            .await?;
-            id
-        } else {
-            sqlx::query_scalar!(
-                "INSERT INTO sources (name, version, base_url, enabled, unrestricted_http, \
-                 icon, description, languages, schema_version) \
-                 VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?) RETURNING id",
-                meta.id,
-                meta.version,
-                meta.base_url,
-                meta.unrestricted_http,
-                meta.icon,
-                meta.description,
-                languages_json,
-                schema_version,
-            )
-            .fetch_one(&self.db)
-            .await?
-        };
-
-        Ok(id)
+impl<'a> From<&'a kani_shared::ExtensionMetadata> for SourceRow<'a> {
+    fn from(meta: &'a kani_shared::ExtensionMetadata) -> Self {
+        Self {
+            name: &meta.id,
+            version: &meta.version,
+            base_url: &meta.base_url,
+            unrestricted_http: meta.unrestricted_http,
+            schema_version: meta.schema_version as i64,
+            languages: &meta.languages,
+            description: meta.description.as_deref(),
+            icon: meta.icon.as_deref(),
+        }
     }
 }
 

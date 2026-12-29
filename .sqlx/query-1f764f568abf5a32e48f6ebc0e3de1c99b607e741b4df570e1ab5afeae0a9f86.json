@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE sources SET unrestricted_approved = 1 WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "1f764f568abf5a32e48f6ebc0e3de1c99b607e741b4df570e1ab5afeae0a9f86"
+}

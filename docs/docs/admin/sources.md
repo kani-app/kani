@@ -30,11 +30,25 @@ An extension with `unrestricted_http` can request hosts beyond its base URL. A b
 sends its capture script to the configured solver, which runs it in a browser holding a profile
 kept for that source.
 
+Such an extension is installed but does not run until someone who may install sources allows
+unrestricted access. Kani asks at install, and again when an update first requests it, which stops
+the source until you answer. If you decline, allow it later under **Status** on the source's
+Settings tab. Approval is kept across updates and restarts, and deleting the source withdraws it.
+
 ## Configure a source
 
 Open the source details page to enable or disable it, mark it as a favourite, configure declared
 preferences, inspect filters and capabilities, and browse its content. Preferences are defined by
 the extension and can include booleans, selections, numbers, text, and multi-value lists.
+
+**Status** on the Settings tab says whether a source can be used:
+
+| Status | Meaning |
+|---|---|
+| On | Loaded and ready to use |
+| Off | Switched off. Updating or reloading it does not switch it on |
+| Needs approval | Waiting for someone to allow unrestricted access |
+| Failed | Its file could not be loaded; the reason is shown. Kani tries again at every start |
 
 Disabling a source preserves local library data and downloads but prevents remote calls. Re-enable
 it before refresh, migration, or remote-only reading.

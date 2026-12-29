@@ -925,6 +925,12 @@ pub struct Source {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ssr", sqlx(default))]
     pub circuit_state: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ssr", sqlx(default))]
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ssr", sqlx(default))]
+    pub load_error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ssr", sqlx(default))]
     pub icon: Option<String>,
@@ -1913,6 +1919,8 @@ mod tests {
             browser_enabled: true,
             download_concurrency: None,
             circuit_state: None,
+            status: "on".into(),
+            load_error: None,
             icon: Some("aWNvbg==".into()),
             description: Some("A manga source".into()),
             languages: Some(r#"["en","ja"]"#.into()),
