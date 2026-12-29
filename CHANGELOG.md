@@ -21,6 +21,8 @@ Kani uses [Semantic Versioning](https://semver.org/).
   orphaned. Scheduled scans, scan all, refresh all and duplicate detection skipped it, so new
   chapters were missed. Kani now works this out from the source itself, which also corrects series
   that were already marked wrongly.
+- Importing a Mihon or Tachiyomi backup waited up to 30 seconds for every cover it could not fetch.
+  Covers are now downloaded in the background after the import.
 - The library showed a series' old source status for up to 30 seconds after a source was deleted or
   reinstalled, or the series was migrated.
 - A chapter could not be downloaded again, with "already downloaded or in progress", after its

@@ -3,6 +3,9 @@ name: Cache Warmer
 on:
   push:
     branches: [develop]
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
 
 concurrency:
   group: cache-warmer

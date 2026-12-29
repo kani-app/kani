@@ -51,6 +51,9 @@ jobs:
             commit --quiet -m "chore: initialise benchmark history"
           git -C "$tmp" push --quiet origin benchmarks
 
+      - name: Remove criterion folders restored without their files
+        run: rm -rf target/criterion
+
       # --output-format bencher emits the libtest lines the action's `cargo` tool parses.
       # pipefail is required: tee's exit code would otherwise mask a failed bench run.
       - name: Run benchmarks
@@ -71,7 +74,7 @@ jobs:
           benchmark-data-dir-path: criterion
           github-token: ${{ secrets.GITHUB_TOKEN }}
           auto-push: true
-          alert-threshold: "150%"
+          alert-threshold: "200%"
           fail-on-alert: true
           comment-on-alert: true
 

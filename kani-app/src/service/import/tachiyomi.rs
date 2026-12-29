@@ -628,20 +628,15 @@ impl AppService {
                 .await?;
             }
 
-            // Search indexing and a local cover. Chapters wait for the resolve
-            // job: the backup's id addresses nothing on this source, so asking
-            // for them now only produces extraction errors.
+            // Chapters wait for the resolve job: the backup's id addresses
+            // nothing on this source, so asking for them now only produces
+            // extraction errors. Covers are fetched in the background.
             if is_new {
-                let cover = (!m.thumbnail_url.is_empty()).then_some(m.thumbnail_url.as_str());
-                self.after_manga_added(
-                    MangaId(manga_id),
-                    source_id,
-                    &m.url,
-                    &m.title,
-                    cover,
-                    false,
-                )
-                .await;
+                self.after_manga_added(MangaId(manga_id), source_id, &m.url, &m.title, None, false)
+                    .await;
+                if !m.thumbnail_url.is_empty() {
+                    self.schedule_cover_download(MangaId(manga_id)).await;
+                }
                 resolve_sources.insert(source_id);
             }
 
