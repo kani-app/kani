@@ -584,17 +584,16 @@ impl AppService {
         let ext_cache: std::sync::Arc<dyn kani_core::cache::CacheBackend> =
             std::sync::Arc::new(crate::cache::SqliteCache::new(pool.clone()));
 
-        match kani_core::file_storage::recover_interrupted_installs(
+        let recovery = kani_core::file_storage::recover_interrupted_installs(
             &settings.wasm_storage_path.to_string_lossy(),
         )
         .await
-        {
-            Ok(actions) => {
-                for action in actions {
-                    tracing::warn!("Install recovery: {action}");
-                }
-            }
-            Err(e) => tracing::error!("Install recovery failed: {e}"),
+        .unwrap_or_else(|e| {
+            tracing::error!("Install recovery failed: {e}");
+            Default::default()
+        });
+        for action in &recovery.report {
+            tracing::warn!("Install recovery: {action}");
         }
 
         if let Err(e) = Self::scan_and_register_sources(
@@ -604,6 +603,7 @@ impl AppService {
             &wasm_runtime,
             &cache.preference_schema,
             ext_cache.as_ref(),
+            &recovery.completed,
         )
         .await
         {
@@ -1198,6 +1198,7 @@ impl AppService {
             &self.wasm_runtime,
             &pref_schemas,
             self.ext_cache.as_ref(),
+            &[],
         )
         .await?;
 

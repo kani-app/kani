@@ -39,6 +39,11 @@ the extension and can include booleans, selections, numbers, text, and multi-val
 Disabling a source preserves local library data and downloads but prevents remote calls. Re-enable
 it before refresh, migration, or remote-only reading.
 
+Deleting a source removes its extension file, preferences, health history, cached data, and any
+local network access granted to it. Its series and downloads stay in the library, marked as
+orphaned, until you install the source again or migrate them. A deleted source comes back only
+when it is installed again: Kani ignores a file for it found in the extension directory at startup.
+
 ## Health and recovery
 
 **Settings → Source health** shows load state, recent failures, circuit breakers, browser support,

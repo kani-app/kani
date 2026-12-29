@@ -363,3 +363,94 @@ async fn wasm_to_yaml_interrupted_after_the_row_is_updated() {
 async fn wasm_to_yaml_interrupted_with_a_torn_staged_file() {
     interrupted_install(false, Crash::CorruptStaged).await;
 }
+
+async fn deleted_at(svc: &AppService) -> Option<String> {
+    sqlx::query_scalar("SELECT deleted_at FROM sources WHERE name = 'fixture'")
+        .fetch_one(&svc.db)
+        .await
+        .unwrap()
+}
+
+async fn stays_deleted(ext: &str) {
+    let bytes = match ext {
+        "yaml" => fixture_yaml("1.0.0").into_bytes(),
+        _ => fixture_wasm(),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let svc = start(dir.path()).await;
+    let user = kani_shared_test::insert_user(&svc.db, "admin").await;
+    let id = match ext {
+        "yaml" => svc.install_yaml_source(&bytes).await.unwrap(),
+        _ => svc.install_wasm_source(&bytes).await.unwrap(),
+    };
+    let artifact = dir.path().join("wasm").join(format!("fixture.{ext}"));
+    assert!(artifact.exists());
+
+    svc.delete_source(id, user).await.unwrap();
+    assert!(!artifact.exists(), "{ext}: the file is removed");
+    drop(svc);
+    let svc = start(dir.path()).await;
+    assert!(deleted_at(&svc).await.is_some(), "{ext}: after a restart");
+    drop(svc);
+
+    std::fs::write(&artifact, &bytes).unwrap();
+    let svc = start(dir.path()).await;
+    assert!(
+        deleted_at(&svc).await.is_some(),
+        "{ext}: with a file left behind"
+    );
+    assert!(!svc.sources.contains_key(id));
+}
+
+#[tokio::test]
+async fn a_deleted_yaml_source_stays_deleted_after_a_restart() {
+    stays_deleted("yaml").await;
+}
+
+#[tokio::test]
+async fn a_deleted_wasm_source_stays_deleted_after_a_restart() {
+    stays_deleted("wasm").await;
+}
+
+async fn interrupted_reinstall(format: kani_core::file_storage::ArtifactFormat, crash: Crash) {
+    use kani_core::file_storage::ArtifactFormat;
+    let yaml = fixture_yaml("0.0.1");
+    let dir = tempfile::tempdir().unwrap();
+    let svc = start(dir.path()).await;
+    let user = kani_shared_test::insert_user(&svc.db, "admin").await;
+    let id = svc.install_yaml_source(yaml.as_bytes()).await.unwrap();
+    svc.delete_source(id, user).await.unwrap();
+    let wasm = fixture_wasm();
+    let new: (ArtifactFormat, &str, &[u8]) = match format {
+        ArtifactFormat::Yaml => (format, "0.0.1", yaml.as_bytes()),
+        ArtifactFormat::Wasm => (format, "0.1.0", &wasm),
+    };
+    let storage = dir.path().join("wasm");
+    crash_during_install(&svc, &storage, crash, new).await;
+    drop(svc);
+
+    let svc = start(dir.path()).await;
+    let completes = !matches!(crash, Crash::CorruptStaged);
+    assert_eq!(deleted_at(&svc).await.is_none(), completes, "{crash:?}");
+    assert_eq!(svc.sources.contains_key(id), completes, "{crash:?}");
+}
+
+#[tokio::test]
+async fn an_interrupted_yaml_reinstall_of_a_deleted_source_completes() {
+    let yaml = kani_core::file_storage::ArtifactFormat::Yaml;
+    interrupted_reinstall(yaml, Crash::AfterJournal).await;
+    interrupted_reinstall(yaml, Crash::AfterRename).await;
+}
+
+#[tokio::test]
+async fn an_interrupted_wasm_reinstall_of_a_deleted_source_completes() {
+    let wasm = kani_core::file_storage::ArtifactFormat::Wasm;
+    interrupted_reinstall(wasm, Crash::AfterJournal).await;
+    interrupted_reinstall(wasm, Crash::AfterRename).await;
+}
+
+#[tokio::test]
+async fn a_rolled_back_reinstall_leaves_the_source_deleted() {
+    let yaml = kani_core::file_storage::ArtifactFormat::Yaml;
+    interrupted_reinstall(yaml, Crash::CorruptStaged).await;
+}

@@ -24,6 +24,41 @@ pub(super) fn compile_pure_registry(
     }
 }
 
+fn host_of(url: &str) -> Option<String> {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+}
+
+async fn may_load_at_startup(
+    db: &SqlitePool,
+    name: &str,
+    completed_installs: &[String],
+) -> Result<bool> {
+    let deleted = sqlx::query_scalar!(
+        "SELECT id FROM sources WHERE name = ? AND deleted_at IS NOT NULL",
+        name
+    )
+    .fetch_optional(db)
+    .await?;
+    let Some(id) = deleted else {
+        return Ok(true);
+    };
+    if !completed_installs.iter().any(|done| done == name) {
+        tracing::warn!(
+            "Ignoring a file for the deleted source '{name}'. Install the source again to use it"
+        );
+        return Ok(false);
+    }
+    sqlx::query!(
+        "UPDATE sources SET deleted_at = NULL, enabled = 1 WHERE id = ?",
+        id
+    )
+    .execute(db)
+    .await?;
+    Ok(true)
+}
+
 pub(super) fn register_client_identity(
     client: &kani_core::http::SmartClient,
     metadata: &kani_shared::ExtensionMetadata,
@@ -235,59 +270,89 @@ impl AppService {
         Ok(())
     }
 
-    /// Soft-deletes a source: sets deleted_at on the source row, which orphans its
-    /// manga, removes the WASM file, and evicts the source from the runtime. The source
-    /// row is kept so manga.source_id FKs remain valid.
+    /// Soft-deletes a source and everything it owns. The files go first, so a source whose
+    /// files cannot be removed stays in place and the delete can be repeated. The row is kept
+    /// so manga.source_id FKs remain valid.
     pub async fn delete_source(&self, id: i64, user_id: UserId) -> Result<()> {
-        let row = sqlx::query!(
-            "SELECT name FROM sources WHERE id = ? AND deleted_at IS NULL",
+        let Some(row) = sqlx::query!(
+            "SELECT name, base_url FROM sources WHERE id = ? AND deleted_at IS NULL",
             id
         )
         .fetch_optional(&self.db_read)
-        .await?;
+        .await?
+        else {
+            return Ok(());
+        };
 
-        if let Some(row) = row {
-            let mut tx = self.db.begin().await?;
+        let storage_path = self.settings.read().await.wasm_storage_path.clone();
+        let storage = storage_path
+            .to_str()
+            .ok_or_else(|| ServiceError::Internal("wasm_storage_path is not valid UTF-8".into()))?;
+        kani_core::file_storage::delete_artifacts(storage, &row.name)
+            .await
+            .map_err(ServiceError::Core)?;
 
-            let orphaned =
-                sqlx::query_scalar!("SELECT COUNT(*) FROM manga WHERE source_id = ?", id)
-                    .fetch_one(&mut *tx)
-                    .await?;
-
-            sqlx::query!(
-                "UPDATE sources SET deleted_at = datetime('now'), enabled = FALSE WHERE id = ?",
-                id
-            )
-            .execute(&mut *tx)
+        self.unload_source(id, &row.base_url, "source-delete")
             .await?;
 
-            tx.commit().await?;
+        let mut tx = self.db.begin().await?;
+        let orphaned = sqlx::query_scalar!("SELECT COUNT(*) FROM manga WHERE source_id = ?", id)
+            .fetch_one(&mut *tx)
+            .await?;
+        sqlx::query!("DELETE FROM source_preferences WHERE source_id = ?", id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query!("DELETE FROM source_health WHERE source_id = ?", id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query!(
+            "DELETE FROM source_circuit_breakers WHERE source_id = ?",
+            id
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query!(
+            "UPDATE sources SET deleted_at = datetime('now'), enabled = 0, favourited = 0, \
+             download_concurrency = NULL, load_error = NULL, browser_enabled = 1, \
+             local_hosts = NULL WHERE id = ?",
+            id
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
 
-            let wasm_path = self.settings.read().await.wasm_storage_path.clone();
-            let storage = wasm_path
-                .to_str()
-                .ok_or_else(|| {
-                    ServiceError::Internal("wasm_storage_path is not valid UTF-8".into())
-                })?
-                .to_owned();
-            kani_core::file_storage::delete_wasm_file(&storage, &row.name)
-                .await
-                .map_err(ServiceError::Core)?;
+        self.job_manager.forget_source(id);
+        crate::cache::invalidate_extension_cache(self.ext_cache.as_ref(), &row.name, id).await;
+        let profile_dir = kani_core::v8_process::profile_dir_for(&row.name);
+        let _ = tokio::fs::remove_dir_all(&profile_dir).await;
+        self.invalidate_library();
+        self.audit(
+            Some(user_id),
+            "source.delete",
+            Some(&row.name),
+            Some(serde_json::json!({ "manga_orphaned": orphaned })),
+        )
+        .await;
 
-            self.sources.remove_and_shutdown(id, "source-delete").await;
-            let profile_dir = kani_core::v8_process::profile_dir_for(&row.name);
-            let _ = tokio::fs::remove_dir_all(&profile_dir).await;
-            self.cache.invalidate_source(id);
-            self.invalidate_library();
-            self.audit(
-                Some(user_id),
-                "source.delete",
-                Some(&row.name),
-                Some(serde_json::json!({ "manga_orphaned": orphaned })),
+        Ok(())
+    }
+
+    async fn unload_source(&self, id: i64, base_url: &str, reason: &'static str) -> Result<()> {
+        if let Some(host) = host_of(base_url) {
+            let other_hosts: Vec<String> = sqlx::query_scalar!(
+                "SELECT base_url FROM sources \
+                 WHERE id != ? AND enabled = 1 AND deleted_at IS NULL",
+                id
             )
-            .await;
+            .fetch_all(&self.db)
+            .await?
+            .iter()
+            .filter_map(|url| host_of(url))
+            .collect();
+            self.smart_client.release_domain(&host, &other_hosts);
         }
-
+        self.sources.remove_and_shutdown(id, reason).await;
+        self.cache.invalidate_source(id);
         Ok(())
     }
 
@@ -412,19 +477,8 @@ impl AppService {
 
             self.sources.hot_swap(id, backend).await;
         } else {
-            if let Ok(base_url) = self.get_source_base_url(id).await
-                && let Some(domain) = base_url
-                    .parse::<url::Url>()
-                    .ok()
-                    .and_then(|u| u.host_str().map(|h| h.to_owned()))
-            {
-                self.smart_client.deregister_rate_limit(&domain);
-                self.smart_client.deregister_identified_domain(&domain);
-            }
-            self.sources
-                .remove_and_shutdown(id, "source-disabled")
-                .await;
-            self.cache.invalidate_source(id);
+            let base_url = self.get_source_base_url(id).await?;
+            self.unload_source(id, &base_url, "source-disabled").await?;
         }
 
         Ok(())
@@ -996,6 +1050,7 @@ impl AppService {
         wasm_runtime: &WasmRuntime,
         preference_schemas: &DashMap<i64, Vec<kani_core::PreferenceSpec>>,
         ext_cache: &dyn kani_core::cache::CacheBackend,
+        completed_installs: &[String],
     ) -> Result<()> {
         tracing::info!(
             "Scanning and registering sources in {:?}",
@@ -1061,6 +1116,9 @@ impl AppService {
                 };
 
                 let canonical_id = ext.as_ref().map(|e| e.id.clone()).unwrap_or(stem);
+                if !may_load_at_startup(db, &canonical_id, completed_installs).await? {
+                    continue;
+                }
                 let enabled = ext.is_some() && load_error.is_none();
 
                 if let Some(ref ext) = ext
@@ -1106,8 +1164,8 @@ impl AppService {
                     sqlx::query(
                         "UPDATE sources SET version = ?, base_url = ?, unrestricted_http = ?, \
                          mihon_source_id = ?, load_error = ?, \
-                         enabled = CASE WHEN ? IS NULL THEN enabled ELSE 0 END, \
-                         deleted_at = NULL WHERE id = ?",
+                         enabled = CASE WHEN ? IS NULL THEN enabled ELSE 0 END \
+                         WHERE id = ?",
                     )
                     .bind(version)
                     .bind(base_url)
@@ -1176,6 +1234,9 @@ impl AppService {
                     };
 
                 let canonical_id = metadata.id.clone();
+                if !may_load_at_startup(db, &canonical_id, completed_installs).await? {
+                    continue;
+                }
                 let initially_enabled = if metadata.unrestricted_http {
                     0i64
                 } else {
@@ -1200,10 +1261,10 @@ impl AppService {
                     (src, dst, current_filename != canonical_id.as_str())
                 };
 
-                // Already registered under the canonical id — sync metadata, re-activate if
-                // soft-deleted, and ensure the file is named correctly.
+                // Already registered under the canonical id — sync metadata and ensure the
+                // file is named correctly.
                 let by_id = sqlx::query!(
-                    "SELECT id, version, base_url, unrestricted_http, mihon_source_id, deleted_at FROM sources WHERE name = ?",
+                    "SELECT id, version, base_url, unrestricted_http, mihon_source_id FROM sources WHERE name = ?",
                     canonical_id
                 )
                 .fetch_optional(db)
@@ -1222,15 +1283,9 @@ impl AppService {
                     let base_url_changed = existing.base_url != metadata.base_url;
                     let http_changed = existing.unrestricted_http != metadata.unrestricted_http;
                     let mihon_changed = existing.mihon_source_id != metadata.mihon_source_id;
-                    let was_deleted = existing.deleted_at.is_some();
-                    if version_changed
-                        || base_url_changed
-                        || http_changed
-                        || mihon_changed
-                        || was_deleted
-                    {
+                    if version_changed || base_url_changed || http_changed || mihon_changed {
                         sqlx::query!(
-                            "UPDATE sources SET version = ?, base_url = ?, unrestricted_http = ?, mihon_source_id = ?, deleted_at = NULL WHERE id = ?",
+                            "UPDATE sources SET version = ?, base_url = ?, unrestricted_http = ?, mihon_source_id = ? WHERE id = ?",
                             metadata.version,
                             metadata.base_url,
                             metadata.unrestricted_http,
@@ -1247,14 +1302,7 @@ impl AppService {
                             )
                             .await;
                         }
-                        if was_deleted {
-                            tracing::info!(
-                                "Re-activated previously deleted source '{}'",
-                                canonical_id
-                            );
-                        } else {
-                            tracing::debug!("Synced metadata for source '{}'", canonical_id);
-                        }
+                        tracing::debug!("Synced metadata for source '{}'", canonical_id);
                     }
                     let (src, dst, needs_rename) = rename_file(&filename);
                     if needs_rename

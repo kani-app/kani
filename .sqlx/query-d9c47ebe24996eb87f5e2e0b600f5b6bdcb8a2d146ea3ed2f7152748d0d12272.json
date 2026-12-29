@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, version, base_url, unrestricted_http, mihon_source_id, deleted_at FROM sources WHERE name = ?",
+  "query": "SELECT id, version, base_url, unrestricted_http, mihon_source_id FROM sources WHERE name = ?",
   "describe": {
     "columns": [
       {
@@ -27,11 +27,6 @@
         "name": "mihon_source_id",
         "ordinal": 4,
         "type_info": "Integer"
-      },
-      {
-        "name": "deleted_at",
-        "ordinal": 5,
-        "type_info": "Datetime"
       }
     ],
     "parameters": {
@@ -42,9 +37,8 @@
       false,
       false,
       false,
-      true,
       true
     ]
   },
-  "hash": "9bcc3e597976d49cc3df3a0ed24d807ed5d935de5c263e094d95ad1bd9f9abda"
+  "hash": "d9c47ebe24996eb87f5e2e0b600f5b6bdcb8a2d146ea3ed2f7152748d0d12272"
 }

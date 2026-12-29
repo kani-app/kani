@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM source_preferences WHERE source_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "6fa418ca80a69c2c7ca6c5cf772d4dd95d3a7c2d2d3ef251f0b07183271cc603"
+}

@@ -8,6 +8,15 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A deleted YAML source came back, switched off, at the next restart. Deleting a source now removes
+  its file in either format, and startup no longer brings a deleted source back.
+- Installing a source with the id of a deleted one gave it the deleted source's local network access,
+  preferences and other settings. Deleting a source now clears them, and the upgrade clears them for
+  sources that are already deleted.
+- If a source's file could not be removed, the source kept running and could not be deleted again.
+  It now stays listed, with the error shown, until the delete succeeds.
+- Turning off a source removed the rate limit of every other source on the same domain.
+- A reinstall that Kani finished after a crash left the source switched off.
 - A series moved off a deleted source, or whose deleted source was reinstalled, stayed marked as
   orphaned. Scheduled scans, scan all, refresh all and duplicate detection skipped it, so new
   chapters were missed. Kani now works this out from the source itself, which also corrects series
