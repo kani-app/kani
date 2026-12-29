@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, name FROM manga WHERE is_orphaned = FALSE AND deleted_at IS NULL",
+  "query": "SELECT id, name FROM manga WHERE deleted_at IS NULL AND id NOT IN (SELECT id FROM orphaned_manga) ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "c2d88d4615b0c41619497b91d3e38efee121b9f180e9a5d06de79fa78af3ac8f"
+  "hash": "0bd55190936c3fb7d485100e22d7b657f626e42342e059e66ac26d6de66ef880"
 }

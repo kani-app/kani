@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT m.id, m.name, m.cover_url, m.local_cover_path,\n                      COALESCE(s.name, 'Unknown') AS \"source_name!: String\"\n               FROM manga m\n               LEFT JOIN sources s ON s.id = m.source_id\n               WHERE m.is_orphaned = TRUE\n               ORDER BY m.name",
+  "query": "SELECT m.id, m.name, m.cover_url, m.local_cover_path,\n                      COALESCE(s.name, 'Unknown') AS \"source_name!: String\"\n               FROM manga m\n               LEFT JOIN sources s ON s.id = m.source_id\n               WHERE m.id IN (SELECT id FROM orphaned_manga)\n               ORDER BY m.name",
   "describe": {
     "columns": [
       {
@@ -26,7 +26,7 @@
       {
         "name": "source_name!: String",
         "ordinal": 4,
-        "type_info": "Text"
+        "type_info": "Null"
       }
     ],
     "parameters": {
@@ -37,8 +37,8 @@
       false,
       true,
       true,
-      false
+      null
     ]
   },
-  "hash": "25820e0621f69ce126971e8496acb2c4f412fb1cc2a0e5d54599f75e1c283145"
+  "hash": "9c1f975682fbfe33e58e3d77bbe9d951bfbb8d1671326500b10926d13bd9cbf4"
 }

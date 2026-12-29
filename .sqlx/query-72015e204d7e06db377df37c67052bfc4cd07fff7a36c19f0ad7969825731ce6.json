@@ -1,10 +1,10 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT COUNT(*) FROM manga WHERE is_orphaned = FALSE AND deleted_at IS NULL",
+  "query": "SELECT id FROM manga WHERE deleted_at IS NULL AND id NOT IN (SELECT id FROM orphaned_manga) ORDER BY id",
   "describe": {
     "columns": [
       {
-        "name": "COUNT(*)",
+        "name": "id",
         "ordinal": 0,
         "type_info": "Integer"
       }
@@ -16,5 +16,5 @@
       false
     ]
   },
-  "hash": "c270a73038d8b69a4d3a4f98310d1c10275b61f21ca0ac93eb486710cc2cb9d9"
+  "hash": "72015e204d7e06db377df37c67052bfc4cd07fff7a36c19f0ad7969825731ce6"
 }

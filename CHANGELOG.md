@@ -8,6 +8,12 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A series moved off a deleted source, or whose deleted source was reinstalled, stayed marked as
+  orphaned. Scheduled scans, scan all, refresh all and duplicate detection skipped it, so new
+  chapters were missed. Kani now works this out from the source itself, which also corrects series
+  that were already marked wrongly.
+- The library showed a series' old source status for up to 30 seconds after a source was deleted or
+  reinstalled, or the series was migrated.
 - A chapter could not be downloaded again, with "already downloaded or in progress", after its
   download was cancelled while waiting or paused, or failed because the source was turned off,
   removed or temporarily paused after errors. The same happened to chapters of a "download all" that

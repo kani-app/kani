@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, name, source_id FROM manga WHERE is_orphaned = FALSE AND deleted_at IS NULL AND id != ? AND name LIKE '%' || ? || '%'",
+  "query": "SELECT id, name, source_id FROM manga WHERE id NOT IN (SELECT id FROM orphaned_manga) AND deleted_at IS NULL AND name LIKE '%' || ? || '%'",
   "describe": {
     "columns": [
       {
@@ -20,7 +20,7 @@
       }
     ],
     "parameters": {
-      "Right": 2
+      "Right": 1
     },
     "nullable": [
       false,
@@ -28,5 +28,5 @@
       false
     ]
   },
-  "hash": "c73757f2c59ed0d718aa3112845d7fe620c07afb296ac9ecaa390fc20df6df62"
+  "hash": "5e8374b2b107a034fdfaf3311cd77f43bf48244ac6aa3e590514217c037d9d98"
 }

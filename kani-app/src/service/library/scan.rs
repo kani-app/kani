@@ -262,7 +262,7 @@ impl AppService {
         // Read current scalar fields so we can keep unselected ones unchanged.
         let current = sqlx::query_as!(
             crate::models::Manga,
-            "SELECT * FROM manga WHERE id = ?",
+            r#"SELECT *, id IN (SELECT id FROM orphaned_manga) AS "is_orphaned!: bool" FROM manga WHERE id = ?"#,
             manga_row_id
         )
         .fetch_optional(&self.db_read)
@@ -700,7 +700,7 @@ impl AppService {
         }
 
         let ids: Vec<(MangaId, String)> = sqlx::query!(
-            "SELECT id, name FROM manga WHERE deleted_at IS NULL AND is_orphaned = FALSE ORDER BY id"
+            "SELECT id, name FROM manga WHERE deleted_at IS NULL AND id NOT IN (SELECT id FROM orphaned_manga) ORDER BY id"
         )
         .fetch_all(&self.db_read)
         .await?
@@ -833,7 +833,7 @@ impl AppService {
     /// Returns immediately with the count of manga queued.
     pub async fn scan_all_manga(&self) -> Result<uuid::Uuid> {
         let ids: Vec<MangaId> = sqlx::query!(
-            "SELECT id FROM manga WHERE deleted_at IS NULL AND is_orphaned = FALSE ORDER BY id"
+            "SELECT id FROM manga WHERE deleted_at IS NULL AND id NOT IN (SELECT id FROM orphaned_manga) ORDER BY id"
         )
         .fetch_all(&self.db_read)
         .await?
