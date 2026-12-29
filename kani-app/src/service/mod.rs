@@ -127,6 +127,8 @@ pub struct AppService {
     pub(crate) undo_tokens: Arc<DashMap<uuid::Uuid, (crate::ids::MangaId, std::time::Instant)>>,
     #[cfg(any(test, feature = "test-util"))]
     pub mock_sources: Arc<DashMap<i64, Arc<dyn kani_core::downloader::PageListFetcher>>>,
+    #[cfg(any(test, feature = "test-util"))]
+    pub test_dir: Option<Arc<tempfile::TempDir>>,
 }
 
 /// Load a credential cipher from env vars, or auto-provision one at `data_dir/secret.key`.
@@ -765,6 +767,8 @@ impl AppService {
             undo_tokens: Arc::new(DashMap::new()),
             #[cfg(any(test, feature = "test-util"))]
             mock_sources: Arc::new(DashMap::new()),
+            #[cfg(any(test, feature = "test-util"))]
+            test_dir: None,
         };
 
         *svc_cell.lock().expect("svc_cell lock") = Some(svc.clone());
@@ -795,12 +799,11 @@ impl AppService {
         let test_dir = tempfile::Builder::new()
             .prefix("kani-test-")
             .tempdir()
-            .expect("tempdir")
-            .keep();
+            .expect("tempdir");
         let settings = Settings {
             flaresolverr_url: String::new(),
-            library_path: test_dir.clone(),
-            wasm_storage_path: test_dir,
+            library_path: test_dir.path().to_path_buf(),
+            wasm_storage_path: test_dir.path().to_path_buf(),
             concurrent_page_downloads: 4,
             max_retries: 3,
             initial_retry_delay_ms: 100,
@@ -966,9 +969,13 @@ impl AppService {
             install_locks: Arc::new(DashMap::new()),
             undo_tokens: Arc::new(DashMap::new()),
             mock_sources: Arc::new(DashMap::new()),
+            test_dir: None,
         };
         *svc_cell.lock().expect("svc_cell lock") = Some(svc.clone());
-        svc
+        AppService {
+            test_dir: Some(Arc::new(test_dir)),
+            ..svc
+        }
     }
 
     #[cfg(any(test, feature = "test-util"))]

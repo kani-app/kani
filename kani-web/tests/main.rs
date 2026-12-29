@@ -27,6 +27,7 @@ mod metadata_api_tests;
 mod migration_api_tests;
 mod missing_resource_contract_tests;
 mod observability_api_tests;
+mod one_way_contract_tests;
 mod opds_api_tests;
 mod opds_client_tests;
 mod opds_pse_api_tests;
