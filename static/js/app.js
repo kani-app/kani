@@ -105,10 +105,11 @@ async function _maybeRedirectFirstRun() {
 async function _maybeShowWhatsNew(appEl) {
   try {
     const info = await getSystemInfo();
-    if (!info?.version || info?.first_run) return;
+    if (!info?.version) return;
     const lastSeen = getLocal('kani_last_seen_version');
     if (lastSeen === info.version) return;
     setLocal('kani_last_seen_version', info.version);
+    if (!lastSeen || info.first_run) return;
     const changelog = await getChangelog().catch(() => null);
     if (!changelog?.html?.trim()) return;
     showWhatsNew(changelog.version ?? info.version, changelog.html);

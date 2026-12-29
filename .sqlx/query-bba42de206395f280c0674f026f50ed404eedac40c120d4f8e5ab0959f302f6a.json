@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE sources SET origin_repo = ?, author_key = ? WHERE id = ? AND author_key IS NULL AND origin_repo IS ? AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "bba42de206395f280c0674f026f50ed404eedac40c120d4f8e5ab0959f302f6a"
+}

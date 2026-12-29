@@ -946,6 +946,18 @@ pub struct Source {
     #[serde(default)]
     #[cfg_attr(feature = "ssr", sqlx(default))]
     pub schema_version: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ssr", sqlx(default))]
+    pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ssr", sqlx(default))]
+    pub author_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ssr", sqlx(default))]
+    pub available_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ssr", sqlx(default))]
+    pub available_repo_id: Option<i64>,
 }
 
 #[cfg(feature = "host")]
@@ -1925,6 +1937,10 @@ mod tests {
             description: Some("A manga source".into()),
             languages: Some(r#"["en","ja"]"#.into()),
             schema_version: 1,
+            origin: Some("Kani extensions".into()),
+            author_key: Some("a2V5".into()),
+            available_version: Some("1.1.0".into()),
+            available_repo_id: Some(1),
         });
     }
 

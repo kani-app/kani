@@ -12,7 +12,7 @@ import * as api from '../api.js';
 import { hasPermission } from '../session.js';
 import { iconCube } from '../icons.js';
 import { t } from '../i18n.js';
-import { offerApproval } from '../source-status.js';
+import { confirmingAuthor, offerApproval } from '../source-status.js';
 import { updateState as updateCacheState } from '../cache.js';
 const html = htm.bind(h);
 
@@ -254,9 +254,6 @@ export function mountRepoManager(container) {
     if (d.type === 'repo_refreshed' || d.type === 'update_available' || d.type === 'source_installed') {
       _loadRepos();
       if (_selectedRepoId !== null) _selectRepo(_selectedRepoId);
-      // Covers an install performed elsewhere (another tab, or the server
-      // installing on its own behalf), which never runs handleAction here.
-      if (d.type === 'source_installed') updateCacheState('sourcesInvalidation', n => n + 1);
     }
   }
   window.addEventListener('kani:sse', _onSse);
@@ -385,9 +382,7 @@ function RepoDetail({ status, repo, extensions, sources, repoId, onRefresh, onRe
 }
 
 function ExtensionRow({ ext, repoId, sources, onInstalled }) {
-  const installedSource = sources.find(s =>
-    s.name?.toLowerCase() === ext.name?.toLowerCase() || s.base_url?.includes(ext.id)
-  );
+  const installedSource = sources.find(s => s.name === ext.id);
   const isInstalled = !!installedSource;
   const hasUpdate = isInstalled && _isNewerVersion(ext.version, installedSource.version);
 
@@ -396,9 +391,14 @@ function ExtensionRow({ ext, repoId, sources, onInstalled }) {
     const origText = btn.textContent;
     btn.textContent = action === 'update' ? t('repo.extensions.updating') : t('repo.extensions.installing');
     try {
-      const result = action === 'update'
-        ? await api.updateFromRepo(repoId, ext.id, installedSource.id)
-        : await api.installFromRepo(repoId, ext.id);
+      const result = await confirmingAuthor((author) => action === 'update'
+        ? api.updateFromRepo(repoId, ext.id, installedSource.id, author)
+        : api.installFromRepo(repoId, ext.id, author));
+      if (!result) {
+        btn.disabled = false;
+        btn.textContent = origText;
+        return;
+      }
       showToast(successMsg, { type: 'success' });
       try {
         await offerApproval(result, ext.name);

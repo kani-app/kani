@@ -2690,6 +2690,16 @@ Install, update, reload and enable never change whether the user has the source 
 source that fails to load stays switched on with its reason in `load_error`, and is retried at the
 next start.
 
+**A source belongs to its author.** Each row records the repository it came from (`origin_repo`) and
+the author key that signed it (`author_key`); both are empty after a manual install. Under the
+source's lock, an install that would replace a source signed by a different key, or replace a signed
+one with an unsigned file, is refused with `428` and `code: "author_changed"`. If only the
+repository is known, another repository or a manual file is refused the same way. The response names
+the `current_author` and `offered_author` fingerprints (`"unsigned"` for a manual file), and
+repeating the request with `?confirm_author=<offered_author>` allows it. A source installed before
+this was recorded takes its author from its repository's index at the next refresh; if its
+repository is unknown too, only when the file on disk has the entry's `sha256`.
+
 **Every install path runs this pipeline.** A manual install (`POST /rest/sources/yaml`,
 `/yaml/fetch`, `/wasm`, `/wasm/fetch`) skips only the repository steps (index lookup, hash and
 signature) and finds or creates the source row by the artifact's own id. Replacing a specific
@@ -2709,7 +2719,10 @@ declaring it in `cache:` (§3.2), which the runtime refuses on the first call.
 
 ### 6.4 SSE events
 
-`SourceInstalled`, `RepoRefreshed`, `UpdateAvailable` (emitted by `refresh_repo` when a repo version exceeds the installed version, by semver compare), and `SourceUpdating` (emitted at the start of an update) are broadcast for live frontend indicators.
+`SourceInstalled`, `RepoRefreshed`, `UpdateAvailable` (emitted once per new version, when a refresh finds that the source's own repository has a version above the installed one, by semver compare), and `SourceUpdating` (emitted at the start of an update) are broadcast for live frontend indicators.
+
+The daily update check refreshes every repository, unless `update_check_enabled` is off. It stores
+what it finds as the source's `available_version` and `available_repo_id`, and never installs.
 
 ### 6.5 Environment variables
 

@@ -284,6 +284,11 @@ function _handleEvent(data) {
     return;
   }
 
+  if (type === 'source_installed' || type === 'update_available') {
+    updateState('sourcesInvalidation', (n) => n + 1);
+    return;
+  }
+
   // Emitted since upgrade detection shipped and handled by nobody, so a scan
   // that found replaceable chapters left no trace until the user happened to
   // open the Upgrades page.

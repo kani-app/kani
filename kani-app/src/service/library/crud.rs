@@ -373,9 +373,12 @@ impl AppService {
              s.unrestricted_http, s.browser_enabled, s.download_concurrency, \
              s.icon, s.description, s.languages, s.schema_version, \
              s.load_error, st.status AS \"status!: String\", \
-             scb.state as circuit_state \
+             scb.state as circuit_state, \
+             rt.name AS \"origin?: String\", s.author_key, \
+             s.available_version, s.available_repo_id \
              FROM sources s \
              JOIN source_status st ON st.id = s.id \
+             LEFT JOIN repo_trust rt ON rt.url = s.origin_repo \
              LEFT JOIN source_circuit_breakers scb ON scb.source_id = s.id \
              WHERE s.id = ?",
             manga.source_id

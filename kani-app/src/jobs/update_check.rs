@@ -30,7 +30,7 @@ impl BackgroundJob for UpdateCheckJob {
     }
 
     fn description(&self) -> String {
-        "Check for a newer Kani release".to_string()
+        "Check for Kani and extension updates".to_string()
     }
 
     fn priority(&self) -> JobPriority {

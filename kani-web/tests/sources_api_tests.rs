@@ -445,3 +445,51 @@ async fn an_unrestricted_source_runs_only_after_an_installer_approves_it() {
         .unwrap();
     assert_eq!(nothing_to_approve.status(), StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn replacing_another_authors_source_answers_428_until_confirmed() {
+    let (app, cookie, state) = common::admin_app_with_state().await;
+    let install = async |query: &str, version: &str| {
+        let content = format!(
+            "id: signed\nname: Signed\nversion: \"{version}\"\nbase_url: \"https://example.com\"\n"
+        );
+        app.clone()
+            .oneshot(authed_post(
+                &format!("/rest/sources/yaml{query}"),
+                &cookie,
+                serde_json::json!({ "content": content }),
+            ))
+            .await
+            .unwrap()
+    };
+    assert_eq!(install("", "1.0.0").await.status(), StatusCode::OK);
+    sqlx::query("UPDATE sources SET author_key = ?")
+        .bind("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+        .execute(&state.db)
+        .await
+        .unwrap();
+
+    let refused = install("", "2.0.0").await;
+    assert_eq!(refused.status(), StatusCode::PRECONDITION_REQUIRED);
+    let body = body_json(refused).await;
+    assert_eq!(body["code"], "author_changed");
+    assert_eq!(body["source"], "signed");
+    assert_eq!(body["offered_author"], "unsigned");
+    assert!(
+        body["current_author"]
+            .as_str()
+            .unwrap()
+            .starts_with("SHA256:")
+    );
+
+    let confirmed = install("?confirm_author=unsigned", "2.0.0").await;
+    assert_eq!(confirmed.status(), StatusCode::OK);
+    let sources = body_array(
+        app.clone()
+            .oneshot(authed_get("/rest/sources", &cookie))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(sources[0]["version"], "2.0.0");
+}

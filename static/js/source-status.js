@@ -32,3 +32,30 @@ export async function offerApproval(result, name) {
   });
   if (approved) await api.approveUnrestricted(result.id);
 }
+
+/**
+ * Runs an install, and repeats it once the user confirms a change of author.
+ * @template T
+ * @param {(confirmAuthor?: string) => Promise<T>} install
+ * @returns {Promise<T | null>} null when the user declined
+ */
+export async function confirmingAuthor(install) {
+  try {
+    return await install();
+  } catch (e) {
+    const body = /** @type {any} */ (e)?.body;
+    if (body?.code !== 'author_changed') throw e;
+    const offered = body.offered_author === 'unsigned'
+      ? t('source.author_changed.unsigned')
+      : t('source.author_changed.signed', { key: body.offered_author });
+    const confirmed = await showConfirm(
+      t('source.author_changed.message', { name: body.source, offered }),
+      {
+        title: t('source.author_changed.title'),
+        confirmLabel: t('source.author_changed.action'),
+        danger: true,
+      },
+    );
+    return confirmed ? install(body.offered_author) : null;
+  }
+}

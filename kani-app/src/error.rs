@@ -31,6 +31,16 @@ pub enum ServiceError {
     #[error("Tracker authentication expired: {0}")]
     TrackerAuthExpired(String),
 
+    #[error(
+        "'{source_name}' comes from a different author than the installed source. \
+         Confirm the change to replace it."
+    )]
+    AuthorChanged {
+        source_name: String,
+        current: Option<String>,
+        offered: String,
+    },
+
     #[error("Possible duplicate")]
     PossibleDuplicate(Vec<crate::service::dedup::SimilarMangaHit>),
 

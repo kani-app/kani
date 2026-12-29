@@ -296,6 +296,8 @@ impl SourceHost<'_> {
             "UPDATE sources SET name = ?, version = ?, base_url = ?, unrestricted_http = ?, \
              schema_version = ?, languages = ?, description = ?, icon = ?, mihon_source_id = ?, \
              enabled = CASE WHEN deleted_at IS NULL THEN enabled ELSE 1 END, \
+             available_version = CASE WHEN version = ? THEN available_version END, \
+             available_repo_id = CASE WHEN version = ? THEN available_repo_id END, \
              load_error = ?, deleted_at = NULL WHERE id = ?",
             metadata.id,
             metadata.version,
@@ -306,6 +308,8 @@ impl SourceHost<'_> {
             metadata.description,
             metadata.icon,
             metadata.mihon_source_id,
+            metadata.version,
+            metadata.version,
             load_error,
             existing.id
         )

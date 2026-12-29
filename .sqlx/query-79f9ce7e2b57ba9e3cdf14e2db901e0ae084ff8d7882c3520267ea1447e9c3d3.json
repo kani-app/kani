@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE sources SET name = ?, version = ?, base_url = ?, unrestricted_http = ?, schema_version = ?, languages = ?, description = ?, icon = ?, mihon_source_id = ?, enabled = CASE WHEN deleted_at IS NULL THEN enabled ELSE 1 END, available_version = CASE WHEN version = ? THEN available_version END, available_repo_id = CASE WHEN version = ? THEN available_repo_id END, load_error = ?, deleted_at = NULL WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 13
+    },
+    "nullable": []
+  },
+  "hash": "79f9ce7e2b57ba9e3cdf14e2db901e0ae084ff8d7882c3520267ea1447e9c3d3"
+}

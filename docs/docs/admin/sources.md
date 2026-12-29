@@ -35,6 +35,13 @@ unrestricted access. Kani asks at install, and again when an update first reques
 the source until you answer. If you decline, allow it later under **Status** on the source's
 Settings tab. Approval is kept across updates and restarts, and deleting the source withdraws it.
 
+## Change of author
+
+Kani remembers which repository a source came from and which author signed it. Replacing it with an
+extension signed by someone else, or with an unsigned file, needs your confirmation, because the
+replacement takes over the source's preferences and network access. Continue only if you expected
+the change, for example because a maintainer announced a new key.
+
 ## Configure a source
 
 Open the source details page to enable or disable it, mark it as a favourite, configure declared
@@ -74,7 +81,10 @@ When a source stops working:
 
 ## Updates and compatibility
 
-Repository-backed sources can report an available version and update through their repository.
+Kani checks its repositories once a day. A source with a newer version is marked **Update** in the
+source list, and its Settings tab shows the version and an **Update** button. Nothing is installed
+until you choose it. Turn the check off with **Check for updates** in the Advanced settings.
+
 Kani validates the digest, signature, minimum host version, and required capabilities before
 installation. A failed update must not replace the working database row and artifact.
 
