@@ -66,7 +66,7 @@ condition whose invariant is clear from context.
 After a schema or checked-query change:
 
 ```bash
-cargo sqlx prepare --workspace -- --all-targets
+cargo sqlx prepare --workspace -- --all-targets --tests
 ```
 
 Commit `.sqlx` changes. Build without a live database with `SQLX_OFFLINE=true`.

@@ -43,7 +43,7 @@ features are optional.
 
 - `wasm/` and runtime modules instantiate components and implement host imports.
 - `evaluator/` evaluates blueprints against HTML and JSON.
-- `http/` applies request policy, rate limits, retries, and response budgets.
+- `http.rs` applies request policy, rate limits, retries, and response budgets.
 - `scripting/` owns the Rhai sandbox.
 - downloader, CBZ, ComicInfo, quality, and V8 modules own content processing.
 

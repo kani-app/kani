@@ -14,20 +14,25 @@ Every delivery uses this shape:
 }
 ```
 
-The enum variant is serialized inside `data` using snake-case field names. Receivers should ignore
-unknown extra fields for forward compatibility and route on the top-level event name.
+`data` holds one object, named after the event with an underscore instead of the dot. A receiver for
+`chapter.downloaded` therefore reads `data.chapter_downloaded.chapter_id`. Route on the top-level event
+name, and ignore unknown extra fields for forward compatibility.
 
 ## Event schemas
+
+Each example is the content of `data`.
 
 ### `chapter.new`
 
 ```json
 {
-  "manga_id": 7,
-  "manga_name": "Example Manga",
-  "chapter_count": 2,
-  "chapter_ids": [41, 42],
-  "chapter_names": ["Chapter 1", "Chapter 2"]
+  "chapter_new": {
+    "manga_id": 7,
+    "manga_name": "Example Manga",
+    "chapter_count": 2,
+    "chapter_ids": [41, 42],
+    "chapter_names": ["Chapter 1", "Chapter 2"]
+  }
 }
 ```
 
@@ -35,9 +40,11 @@ unknown extra fields for forward compatibility and route on the top-level event 
 
 ```json
 {
-  "manga_id": 7,
-  "manga_name": "Example Manga",
-  "source_id": 3
+  "manga_added": {
+    "manga_id": 7,
+    "manga_name": "Example Manga",
+    "source_id": 3
+  }
 }
 ```
 
@@ -45,8 +52,10 @@ unknown extra fields for forward compatibility and route on the top-level event 
 
 ```json
 {
-  "manga_id": 7,
-  "manga_name": "Example Manga"
+  "manga_deleted": {
+    "manga_id": 7,
+    "manga_name": "Example Manga"
+  }
 }
 ```
 
@@ -54,10 +63,12 @@ unknown extra fields for forward compatibility and route on the top-level event 
 
 ```json
 {
-  "chapter_id": 42,
-  "manga_id": 7,
-  "manga_name": "Example Manga",
-  "chapter_name": "Chapter 1"
+  "chapter_downloaded": {
+    "chapter_id": 42,
+    "manga_id": 7,
+    "manga_name": "Example Manga",
+    "chapter_name": "Chapter 1"
+  }
 }
 ```
 
@@ -65,8 +76,10 @@ unknown extra fields for forward compatibility and route on the top-level event 
 
 ```json
 {
-  "total_scanned": 12,
-  "failed_count": 1
+  "scan_completed": {
+    "total_scanned": 12,
+    "failed_count": 1
+  }
 }
 ```
 

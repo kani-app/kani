@@ -56,6 +56,8 @@ services:
 
 ## Proxy checklist
 
+- Set `KANI_TRUSTED_PROXIES` to the proxy's address, for example `127.0.0.1`. Without it, Kani sees
+  every request as coming from the proxy, so all users share one rate limit and one login lockout.
 - Preserve the original host and scheme so redirects, cookies, and absolute links use the public
   origin.
 - Disable response buffering for Server-Sent Events; Kani uses SSE for progress and invalidation.

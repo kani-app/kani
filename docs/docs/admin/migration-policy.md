@@ -15,7 +15,7 @@ not a supported configuration and may fail in ways that look unrelated.
 
 ## Before upgrading
 
-1. Take a backup — Settings → Storage, or the scheduled backup if configured.
+1. Take a backup — Settings → Library, or the scheduled backup if configured.
 2. Verify it: `kani-cli backup-verify <backup.zip>` checks the archive against the build you are
    running and refuses one written by a newer Kani. It verifies only; it restores nothing.
 3. Note the running version. The support bundle records it, along with the schema version.

@@ -1,8 +1,7 @@
 # Quickstart
 
-This guide builds and runs Kani from the checked-out repository with Docker Compose. Published
-image coordinates and tags are release-specific; see [Install with Docker](install-docker.md)
-before replacing the build with an image reference.
+This guide runs the published Kani image with Docker Compose. To verify the image's signature, or to
+build it from source instead, see [Install with Docker](install-docker.md).
 
 ## Prerequisites
 
@@ -17,14 +16,13 @@ git clone https://github.com/kani-app/kani.git
 cd kani
 ```
 
-For a long-lived installation, check out a release tag rather than an arbitrary development
-commit. The included Compose file persists application data in `./data` and downloaded files in
-`./library`.
+The included Compose file pulls the latest release. It keeps application data in `./data` and
+downloaded files in `./library`.
 
 ## 2. Start the server
 
 ```bash
-docker compose up --build -d
+docker compose up -d
 docker compose logs -f kani
 ```
 

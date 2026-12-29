@@ -41,7 +41,7 @@ credential.
 
 ## General API tokens
 
-Create a token under **Settings → Clients**. Choose the API kind, a descriptive name, optional
+Create a token under **Settings → Clients & API tokens**. Choose the API kind, a descriptive name, optional
 expiry, and the minimum required permission scopes. The raw value begins with `kani_` and is shown
 only once.
 

@@ -38,7 +38,7 @@ to disclose.
 2. Select **Download support bundle**.
 3. Wait for Kani to prepare and download the timestamped zip file.
 
-Downloading a bundle requires an authenticated account with the **ServerManage** permission. The
+Downloading a bundle requires an authenticated account with the `server:manage` permission. The
 underlying endpoint is `GET /rest/admin/support-bundle`; it returns `401` for an unauthenticated
 request and `403` when the account lacks permission.
 

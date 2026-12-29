@@ -67,7 +67,7 @@ when it is installed again: Kani ignores a file for it found in the extension di
 
 ## Health and recovery
 
-**Settings → Source health** shows load state, recent failures, circuit breakers, browser support,
+**Settings → Sources health** shows load state, recent failures, circuit breakers, browser support,
 and relevant limits. Reload asks Kani to replace the in-memory backend from the on-disk artifact.
 Use it after an operator has deliberately replaced a local development artifact.
 

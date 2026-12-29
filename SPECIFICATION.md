@@ -2192,6 +2192,15 @@ endpoints:
 
 **`route`:** ignored when `via: browser_payload` is set (produces a warning).
 
+**Passing input to a script:** a script receives no arguments, so input has to travel in the page URL.
+Put it in the query string, not the fragment. The solver may load the URL a second time once the script
+is installed, and a second load that differs only by fragment does not reload the page: the script never
+runs, and the capture times out with `solver_capture_empty`.
+
+**Reporting a failure:** a script can only call `passPayload`, so one that fails asynchronously looks
+like a timeout. Catch the failure, pass a recognisable error payload, and `throw` on it in the hook that
+called `ctx.capture_page_payload`.
+
 **Validation rules for `via: browser_payload`:**
 - `page_url` must be present and non-empty.
 - `script` must be present, non-empty, and declared in `browser_scripts`.
@@ -2340,7 +2349,7 @@ The body must return a `HookAction` value:
 | `proceed()` | Continue with the (possibly mutated) request/response as-is. |
 | `retry()` | Re-send the request immediately (counts against `max_hook_requests`). |
 | `retry_after(seconds)` | Re-send after a delay (counts against `max_hook_requests`). |
-| `fail(kind, reason)` | Abort with an `ExtensionError` of the named kind. |
+| `fail(kind, reason)` | Abort the request. `kind` is a free-form label; both strings appear in the error message, but `kind` does not select an `ExtensionError` variant. |
 | `refresh_auth(endpoint_id)` | Re-run the named endpoint's auth flow, then retry (counts against `max_hook_requests`). A refresh that names the endpoint being run, or any endpoint already refreshing in the same operation (`A → B → A`), fails at once with an `Auth` error, "auth refresh cycle", instead of looping. A failed refresh is surfaced as that endpoint's error, and an unknown endpoint name is an `Auth` error. Interpreted YAML sources only (§5). |
 
 #### Cache in hook scripts
@@ -2404,7 +2413,13 @@ credentials after a `401`. Do not retry exhausted `429` or `5xx` responses in ho
 | Max expression depth | 64 / 32 | — |
 | Max call levels | 16 | — |
 
-`eval` and module `import`/`export` are disabled. Closures and `FnPtr` are not available to scripts.
+`eval` and module `import`/`export` are disabled. Anonymous functions are available, including ones
+that use variables from the surrounding script, so `list.sort(|a, b| a - b)` and `list.map(|x| x * k)`
+both work. So do function pointers (`Fn("name")`) and `try`/`catch`.
+
+The string limit applies to `resp.body` as well. The request pipeline accepts responses up to 15 MB, but
+a hook that reads `resp.body` fails with `Length of string too large` when the response is longer than
+`KANI_RHAI_MAX_STRING`. A hook that does not read the body is unaffected.
 
 `RefreshAuth { endpoint_id }` dispatch invokes a named YAML endpoint (one of `popular`, `search`, `manga_details`, `chapter_list`, `pages`) from within a hook via `ValidatedExtension::endpoint_by_name`, then retries the original request. Scripts can also refresh auth imperatively via `ctx.cache_put` and return `retry()` when a dedicated endpoint isn't needed.
 
