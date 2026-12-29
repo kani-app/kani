@@ -240,6 +240,19 @@ fn named_asset(
 
 #[tokio::main]
 async fn main() {
+    let args = std::env::args_os().skip(1);
+    match kani_web::cli::parse(args.map(|arg| arg.to_string_lossy().into_owned())) {
+        Ok(kani_web::cli::Command::Serve) => {}
+        Ok(kani_web::cli::Command::Print(text)) => {
+            println!("{text}");
+            return;
+        }
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    }
+
     use axum::Router;
     use axum::http::{HeaderValue, Method, StatusCode, header};
     use axum::response::IntoResponse;

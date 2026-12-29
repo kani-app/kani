@@ -39,6 +39,15 @@ The single source of truth is `UNSTABLE_PREFIXES` in `kani-web/src/openapi.rs`.
 administrative or internal route is marked stable, or if the tier is absent from the serialised
 document.
 
+### Deprecated
+
+These still work in every 1.x release and are removed in 2.0. The OpenAPI document marks them as
+deprecated.
+
+| Operation | Deprecated | Instead |
+| --- | --- | --- |
+| `PATCH /rest/sources/{id}` | `name` and `version` | Update the extension. Renaming a source here cuts it off from its extension file. |
+
 ## OPDS
 
 `/opds` is **stable**. It implements OPDS 1.2 with the
@@ -87,7 +96,7 @@ open, and its `--help` text is marked `[unstable]`:
 | `keygen`, `publish`, `repo` | Complete and tested, but the extension-repository hosting model is not settled. Promote them as one group once an index is actually served. |
 | `dsl`, `repl` | Print or manipulate internal representations such as the `Expr` AST, which is not a published schema. |
 | `manifest`, `quality`, `probe`, `phash-compare` | Diagnostics. `ChapterManifest` is itself a frozen schema, but the command's presentation of it is not. |
-| `backup-verify` | Reads the archive's `VERSION`, refuses a backup written by a newer build, prints entry counts, and directs the operator to Settings → Storage or `/rest/library/restore`. It restores nothing. Named `rollback` until 1.0; the old name is reserved for a command that actually rolls back, which needs the deferred `kani-cli` async restructure. |
+| `backup-verify` | Reads the archive's `VERSION`, refuses a backup written by a newer build, prints entry counts, and directs the operator to Settings → Library or `/rest/library/restore`. It restores nothing. Named `rollback` until 1.0; the old name is reserved for a command that actually rolls back, which needs the deferred `kani-cli` async restructure. |
 
 The list is `STABLE_COMMANDS` in `kani-cli/src/commands/mod.rs`, checked against the help clap
 renders by `kani-cli/tests/command_stability_tests.rs`.

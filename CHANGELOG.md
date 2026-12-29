@@ -29,8 +29,15 @@ Kani uses [Semantic Versioning](https://semver.org/).
 - Installing or replacing an extension by hand is now recorded in the audit log and shows up at once
   on other open pages, as repository installs already did.
 
+### Deprecated
+
+- Changing a source's `name` or `version` through `PATCH /rest/sources/{id}`. It still works in 1.x and
+  is removed in 2.0.
+
 ### Fixed
 
+- `kani-web --help` and `--version` print and exit. They used to start the server, as did any mistyped
+  argument; unknown arguments are now refused.
 - Favourite sources are kept per user. Marking one changed it for everyone, including which sources
   their searches covered. Everyone starts with the current favourites. Search covers every enabled
   source until you have a favourite.

@@ -297,3 +297,12 @@ fn the_serialised_document_carries_the_tier() {
         "GET /rest/library must reach clients marked stable"
     );
 }
+
+#[test]
+fn renaming_a_source_is_published_as_deprecated() {
+    let doc = serde_json::to_value(kani_web::openapi::ApiDoc::openapi()).unwrap();
+    for field in ["name", "version"] {
+        let schema = &doc["components"]["schemas"]["UpdateSource"]["properties"][field];
+        assert_eq!(schema["deprecated"], true, "{field}: {schema}");
+    }
+}
