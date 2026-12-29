@@ -710,6 +710,7 @@ impl AppService {
             self.sources.insert(sid, backend);
         }
         self.cache.invalidate_source(sid);
+        self.invalidate_library();
         Ok(sid)
     }
 
@@ -830,6 +831,7 @@ impl AppService {
             self.cache.insert_preference_schema(sid, schema);
         }
         self.cache.invalidate_source(sid);
+        self.invalidate_library();
         Ok(sid)
     }
 

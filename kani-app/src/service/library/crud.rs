@@ -24,7 +24,7 @@ fn compute_filter_hash(f: &LibraryFilter) -> u64 {
 
 impl AppService {
     pub async fn get_manga_by_id(&self, id: MangaId) -> Result<crate::models::Manga> {
-        sqlx::query_as!(crate::models::Manga, "SELECT * FROM manga WHERE id = ?", id)
+        sqlx::query_as!(crate::models::Manga, r#"SELECT *, id IN (SELECT id FROM orphaned_manga) AS "is_orphaned!: bool" FROM manga WHERE id = ?"#, id)
             .fetch_optional(&self.db_read)
             .await?
             .ok_or_else(|| ServiceError::NotFound(format!("Manga {id} not found")))
@@ -48,7 +48,10 @@ impl AppService {
         let order_sql = if order == 1 { "id DESC" } else { "id ASC" };
         let offset = (page - 1).max(0) * 20;
         // sqlx macro can't bind ORDER BY; use query_as with a runtime-built SQL.
-        let sql = format!("SELECT * FROM manga ORDER BY {order_sql} LIMIT 20 OFFSET {offset}");
+        let sql = format!(
+            "SELECT *, id IN (SELECT id FROM orphaned_manga) AS is_orphaned \
+             FROM manga ORDER BY {order_sql} LIMIT 20 OFFSET {offset}"
+        );
         sqlx::query_as::<_, crate::models::Manga>(&sql)
             .fetch_all(&self.db_read)
             .await
@@ -134,7 +137,7 @@ impl AppService {
 
         let mut qb = sqlx::QueryBuilder::new(
             "SELECT m.id, m.source_id, COALESCE(m.local_name, m.name) AS name, m.cover_url, m.local_cover_path, m.cover_hash, s.base_url, \
-             m.is_orphaned, \
+             m.id IN (SELECT id FROM orphaned_manga) AS is_orphaned, \
              (SELECT il.status FROM manga_import_links il WHERE il.manga_id = m.id) \
                AS import_link_status, \
              COUNT(*) OVER() AS total_count, \
@@ -359,7 +362,7 @@ impl AppService {
     ) -> Result<crate::models::LocalMangaDetails> {
         use kani_shared::types::NamedItem;
 
-        let manga = sqlx::query_as!(crate::models::Manga, "SELECT * FROM manga WHERE id = ?", id)
+        let manga = sqlx::query_as!(crate::models::Manga, r#"SELECT *, id IN (SELECT id FROM orphaned_manga) AS "is_orphaned!: bool" FROM manga WHERE id = ?"#, id)
             .fetch_optional(&self.db_read)
             .await?
             .ok_or_else(|| ServiceError::NotFound(format!("Manga {id} not found")))?;
@@ -683,7 +686,7 @@ impl AppService {
     pub async fn list_trash(&self) -> Result<Vec<crate::models::Manga>> {
         sqlx::query_as!(
             crate::models::Manga,
-            "SELECT * FROM manga WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC"
+            r#"SELECT *, id IN (SELECT id FROM orphaned_manga) AS "is_orphaned!: bool" FROM manga WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC"#
         )
         .fetch_all(&self.db_read)
         .await

@@ -235,8 +235,8 @@ impl AppService {
         Ok(())
     }
 
-    /// Soft-deletes a source: marks manga as orphaned, sets deleted_at on the source
-    /// row, removes the WASM file, and evicts the source from the runtime. The source
+    /// Soft-deletes a source: sets deleted_at on the source row, which orphans its
+    /// manga, removes the WASM file, and evicts the source from the runtime. The source
     /// row is kept so manga.source_id FKs remain valid.
     pub async fn delete_source(&self, id: i64, user_id: UserId) -> Result<()> {
         let row = sqlx::query!(
@@ -249,13 +249,10 @@ impl AppService {
         if let Some(row) = row {
             let mut tx = self.db.begin().await?;
 
-            let orphaned = sqlx::query_scalar!(
-                "UPDATE manga SET is_orphaned = TRUE WHERE source_id = ? RETURNING id",
-                id
-            )
-            .fetch_all(&mut *tx)
-            .await?
-            .len() as i64;
+            let orphaned =
+                sqlx::query_scalar!("SELECT COUNT(*) FROM manga WHERE source_id = ?", id)
+                    .fetch_one(&mut *tx)
+                    .await?;
 
             sqlx::query!(
                 "UPDATE sources SET deleted_at = datetime('now'), enabled = FALSE WHERE id = ?",
@@ -281,6 +278,7 @@ impl AppService {
             let profile_dir = kani_core::v8_process::profile_dir_for(&row.name);
             let _ = tokio::fs::remove_dir_all(&profile_dir).await;
             self.cache.invalidate_source(id);
+            self.invalidate_library();
             self.audit(
                 Some(user_id),
                 "source.delete",
@@ -1250,12 +1248,6 @@ impl AppService {
                             .await;
                         }
                         if was_deleted {
-                            sqlx::query!(
-                                "UPDATE manga SET is_orphaned = FALSE WHERE source_id = ?",
-                                existing.id
-                            )
-                            .execute(db)
-                            .await?;
                             tracing::info!(
                                 "Re-activated previously deleted source '{}'",
                                 canonical_id

@@ -4,7 +4,7 @@
 //! classification and removal of the backend and installed artifact.
 
 mod common;
-use common::{insert_source, test_service};
+use common::{SourceGoneView, insert_manga, insert_source, test_service};
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -230,4 +230,56 @@ fn details_endpoint() -> ValidatedEndpoint {
         timeout_ms: 10_000,
         auto_scroll: true,
     }
+}
+
+enum Artifact {
+    Yaml(&'static str),
+    Wasm(Vec<u8>),
+}
+
+async fn install(svc: &kani_app::service::AppService, artifact: &Artifact) -> i64 {
+    match artifact {
+        Artifact::Yaml(text) => svc.install_yaml_source(text.as_bytes()).await.unwrap(),
+        Artifact::Wasm(bytes) => svc.install_wasm_source(bytes).await.unwrap(),
+    }
+}
+
+async fn reinstalling_restores_the_manga(artifact: Artifact) {
+    let svc = test_service().await;
+    let user = insert_user(&svc.db, "admin").await;
+    let source_id = install(&svc, &artifact).await;
+    let manga = insert_manga(&svc.db, source_id, "m1", "Held Series").await;
+    assert_eq!(
+        SourceGoneView::of_only_manga(&svc, manga).await,
+        SourceGoneView::LIVE
+    );
+
+    svc.delete_source(source_id, user).await.unwrap();
+    assert_eq!(
+        SourceGoneView::of_only_manga(&svc, manga).await,
+        SourceGoneView::GONE
+    );
+
+    assert_eq!(install(&svc, &artifact).await, source_id);
+    assert_eq!(
+        SourceGoneView::of_only_manga(&svc, manga).await,
+        SourceGoneView::LIVE
+    );
+}
+
+#[tokio::test]
+async fn reinstalling_a_deleted_yaml_source_restores_its_manga() {
+    reinstalling_restores_the_manga(Artifact::Yaml(
+        "id: comes-back\nname: Comes Back\nversion: \"1.0.0\"\nbase_url: \"http://127.0.0.1:1\"\n",
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn reinstalling_a_deleted_wasm_source_restores_its_manga() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../wasm_sources/fixture.wasm");
+    let bytes = std::fs::read(path)
+        .expect("wasm_sources/fixture.wasm: cargo run -p kani-cli -- build kani-fixture-source");
+    reinstalling_restores_the_manga(Artifact::Wasm(bytes)).await;
 }

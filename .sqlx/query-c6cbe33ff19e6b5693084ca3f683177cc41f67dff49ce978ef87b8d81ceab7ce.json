@@ -1,10 +1,10 @@
 {
   "db_name": "SQLite",
-  "query": "UPDATE manga SET is_orphaned = TRUE WHERE source_id = ? RETURNING id",
+  "query": "SELECT COUNT(*) FROM manga WHERE source_id = ?",
   "describe": {
     "columns": [
       {
-        "name": "id",
+        "name": "COUNT(*)",
         "ordinal": 0,
         "type_info": "Integer"
       }
@@ -16,5 +16,5 @@
       false
     ]
   },
-  "hash": "f5b5086028bb2105998a7d9a806bc89ced773db404b2c85ab0406b5a9503b749"
+  "hash": "c6cbe33ff19e6b5693084ca3f683177cc41f67dff49ce978ef87b8d81ceab7ce"
 }
