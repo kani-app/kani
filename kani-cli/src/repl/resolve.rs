@@ -1,11 +1,20 @@
 use crate::error::CliError;
 use crate::yaml::model::{ValidatedEndpoint, ValidatedExtension};
 use kani_shared::types::{ActiveFilter, FilterState};
+use std::collections::HashMap;
+
+#[derive(Debug, Default, Clone)]
+pub struct Inputs {
+    pub args: Vec<String>,
+    pub filters: Vec<String>,
+    pub prefs: Vec<String>,
+}
 
 /// The request an endpoint would actually send, before hooks run.
 pub struct ResolvedRequest {
     pub request: kani_shared::ast::RequestDef,
     pub filters: Vec<ActiveFilter>,
+    pub preferences: HashMap<String, String>,
 }
 
 impl ResolvedRequest {
@@ -97,49 +106,39 @@ pub fn resolve(
     ext: &ValidatedExtension,
     ep: &ValidatedEndpoint,
     endpoint_name: &str,
-    args: &[String],
-    filter_overrides: &[String],
+    inputs: &Inputs,
 ) -> Result<ResolvedRequest, CliError> {
-    let route = substitute_route(&ep.route, args)?;
-    let url = format!("{}{}", ext.base_url.trim_end_matches('/'), route);
-
-    let mut queries: Vec<(String, String)> = ep
-        .queries
-        .iter()
-        .map(|qe| {
-            let value = match &qe.value {
-                crate::yaml::model::QueryValue::Static(v) => v.clone(),
-                crate::yaml::model::QueryValue::Arg(name) => arg_value(args, name),
-                crate::yaml::model::QueryValue::Template(template) => {
-                    let (texts, vars) = kani_shared::request::template_parts(template);
-                    texts
-                        .iter()
-                        .enumerate()
-                        .map(|(i, text)| {
-                            let value = vars.get(i).map(|v| arg_value(args, v));
-                            format!("{text}{}", value.unwrap_or_default())
-                        })
-                        .collect()
-                }
-            };
-            (qe.key.clone(), value)
-        })
-        .collect();
+    let mut args: HashMap<String, String> = [
+        ("page", "1"),
+        ("page_size", "20"),
+        ("query", ""),
+        ("sort", ""),
+    ]
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .into();
+    args.extend(
+        parse_pairs("argument", &inputs.args)?
+            .into_iter()
+            .map(|(name, value)| (kani_shared::request::placeholder_arg(&name), value)),
+    );
+    let preferences = parse_preferences(ext, &inputs.prefs)?;
 
     let mut filters = default_filters(ext);
-    for override_filter in parse_filter_overrides(filter_overrides)? {
+    for override_filter in parse_filter_overrides(&inputs.filters)? {
         filters.retain(|f| f.filter_name != override_filter.filter_name);
         filters.push(override_filter);
     }
 
-    queries.extend(kani_yaml::apply_filters(
-        &ep.filter_mapping,
-        ep.filter_format.as_ref(),
-        &filters,
-    ));
+    let mut request = kani_yaml::template_args(ep, ext, &args, &preferences)
+        .and_then(|values| kani_yaml::build_request(ep, ext, endpoint_name, &values, &filters))
+        .map_err(|e| {
+            CliError::Other(format!(
+                "{e}; arguments are given as name=value, such as manga_id=abc"
+            ))
+        })?;
 
     if let Some(p) = &ep.pagination {
-        let page: usize = arg_value(args, "page").parse().unwrap_or(1);
+        let page: usize = args["page"].parse().unwrap_or(1);
         let offset = match p.offset_type {
             crate::yaml::schema::YamlOffsetType::Page => {
                 Some(page.max(1) + p.page_start as usize - 1)
@@ -150,44 +149,59 @@ pub fn resolve(
             crate::yaml::schema::YamlOffsetType::Cursor => None,
         };
         if let Some(offset) = offset {
-            queries.retain(|(k, _)| k != &p.offset_param);
-            queries.push((p.offset_param.clone(), offset.to_string()));
+            request.queries.retain(|(k, _)| k != &p.offset_param);
+            request
+                .queries
+                .push((p.offset_param.clone(), offset.to_string()));
         }
     }
 
     Ok(ResolvedRequest {
-        request: kani_shared::ast::RequestDef {
-            body: None,
-            url,
-            method: ep.method.clone(),
-            headers: ep.headers.clone().into_iter().collect(),
-            queries,
-            endpoint_id: Some(endpoint_name.to_owned()),
-        },
+        request,
         filters,
+        preferences,
     })
 }
 
-fn arg_value(args: &[String], name: &str) -> String {
-    args.iter()
-        .find(|a| a.starts_with(&format!("{name}=")))
-        .and_then(|a| a.split_once('=').map(|x| x.1.to_owned()))
-        .unwrap_or_default()
+fn parse_pairs(what: &str, pairs: &[String]) -> Result<HashMap<String, String>, CliError> {
+    pairs
+        .iter()
+        .map(|raw| {
+            raw.split_once('=')
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .ok_or_else(|| CliError::Other(format!("{what} {raw:?} is not name=value")))
+        })
+        .collect()
 }
 
-fn substitute_route(route: &str, args: &[String]) -> Result<String, CliError> {
-    let mut result = route.to_owned();
-    for arg in args {
-        if let Some((key, value)) = arg.split_once('=') {
-            result = result.replace(&format!("${key}$"), value);
-        }
-    }
-    if result.contains('$') {
+fn parse_preferences(
+    ext: &ValidatedExtension,
+    given: &[String],
+) -> Result<HashMap<String, String>, CliError> {
+    let given = parse_pairs("preference", given)?;
+    let declared: Vec<&str> = ext.preferences.iter().map(|p| p.key.as_str()).collect();
+    if let Some(unknown) = given.keys().find(|k| !declared.contains(&k.as_str())) {
         return Err(CliError::Other(format!(
-            "route {route:?} has unresolved placeholders; provide them as key=value args"
+            "preference {unknown:?} is not declared by this source (declared: {})",
+            declared.join(", ")
         )));
     }
-    Ok(result)
+    Ok(with_defaults(ext, given))
+}
+
+pub(crate) fn default_preferences(ext: &ValidatedExtension) -> HashMap<String, String> {
+    with_defaults(ext, HashMap::new())
+}
+
+fn with_defaults(
+    ext: &ValidatedExtension,
+    given: HashMap<String, String>,
+) -> HashMap<String, String> {
+    let declared = ext
+        .preferences
+        .iter()
+        .map(|p| (p.key.as_str(), p.default.as_str()));
+    kani_yaml::effective_preferences(declared, given)
 }
 
 /// Run the source's `pre_request` hook over a resolved request, so a dry run can
@@ -205,7 +219,10 @@ pub fn apply_pre_request(
         url: request.url.clone(),
         headers: request.headers.clone(),
         queries: request.queries.clone(),
-        body: None,
+        body: request
+            .body
+            .as_ref()
+            .and_then(|b| String::from_utf8(b.bytes.clone()).ok()),
         endpoint_id: request.endpoint_id.clone(),
     };
 
@@ -225,8 +242,12 @@ pub fn apply_pre_request(
     tokio::task::block_in_place(|| registry.run_pre_request(&mut scriptable, ctx))
         .map_err(CliError::Other)?;
 
+    let content_type = request.body.as_ref().map(|b| b.content_type.clone());
     Ok(kani_shared::ast::RequestDef {
-        body: None,
+        body: scriptable.body.map(|text| kani_shared::ast::RequestBody {
+            content_type: content_type.unwrap_or_default(),
+            bytes: text.into_bytes(),
+        }),
         url: scriptable.url,
         method: scriptable.method,
         headers: scriptable.headers,

@@ -293,3 +293,39 @@ async fn a_broken_copy_under_another_name_does_not_stop_the_real_file() {
     assert_eq!(sources[0].status, "on");
     assert!(svc.sources.contains_key(sources[0].id));
 }
+
+#[tokio::test]
+async fn a_live_source_sees_its_declared_defaults_until_the_user_saves_a_value() {
+    let extra = "preferences:\n\
+                 \x20 - {key: facts, label: Facts, kind: toggle, default: \"true\"}\n\
+                 \x20 - {key: size, label: Size, kind: text, default: large}\n\
+                 \x20 - {key: token, label: Token, kind: text}\n";
+    let dir = tempfile::tempdir().unwrap();
+    let svc = start_in(dir.path()).await;
+    let id = svc
+        .install_yaml_source(yaml("1.0.0", extra).as_bytes(), None)
+        .await
+        .unwrap();
+    let seen = |svc: &AppService| match svc.sources.get_backend(id).unwrap().as_ref() {
+        kani_app::source::SourceBackend::Yaml(y) => {
+            let mut prefs: Vec<_> = y.preferences().into_iter().collect();
+            prefs.sort();
+            prefs
+        }
+        kani_app::source::SourceBackend::Wasm(_) => unreachable!(),
+    };
+    let pairs = |p: &[(&str, &str)]| -> Vec<(String, String)> {
+        p.iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    };
+    assert_eq!(seen(&svc), pairs(&[("facts", "true"), ("size", "large")]));
+
+    svc.set_preference(id, "size", "").await.unwrap();
+    let chosen = pairs(&[("facts", "true"), ("size", "")]);
+    assert_eq!(seen(&svc), chosen, "a saved empty value is a choice");
+    drop(svc);
+
+    let svc = start_in(dir.path()).await;
+    assert_eq!(seen(&svc), chosen, "after a restart");
+}

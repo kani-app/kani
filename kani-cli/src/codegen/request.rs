@@ -49,7 +49,7 @@ pub(crate) fn emit_request_block(
     for entry in queries {
         let val = match &entry.value {
             QueryValue::Static(s) => format!("{s:?}"),
-            QueryValue::Arg(name) => name.replace('.', "_"),
+            QueryValue::Arg(name) => emit_placeholder(name),
             QueryValue::Template(template) => emit_text_format(template),
         };
         lines.push(format!("    .query(\"{}\", {})", entry.key, val));
@@ -80,8 +80,8 @@ fn emit_body(body: &kani_shared::request::BodyTemplate) -> String {
         .map(|v| {
             format!(
                 "({:?}.to_string(), {}.to_string()), ",
-                v.replace('.', "_"),
-                v.replace('.', "_")
+                kani_shared::request::placeholder_arg(v),
+                emit_placeholder(v)
             )
         })
         .collect();
@@ -183,6 +183,13 @@ fn emit_filter_apply(
     )
 }
 
+fn emit_placeholder(var: &str) -> String {
+    match var.strip_prefix(kani_shared::request::PREF_PREFIX) {
+        Some(key) => format!("kani_shared::host_abi::prefs::get_str({key:?})"),
+        None => kani_shared::request::placeholder_arg(var),
+    }
+}
+
 /// Convert a route with `$var$` placeholders into a `format!(...)` call.
 /// A placeholder may contain a single `.` (e.g. `$manga.hid$`) to reference a
 /// composite-id subfield; these are sanitized to `manga_hid` since `.` is not
@@ -197,57 +204,22 @@ fn emit_text_format(template: &str) -> String {
         .join("{}");
     let args: String = vars
         .iter()
-        .map(|v| format!(", {}", v.replace('.', "_")))
+        .map(|v| format!(", {}", emit_placeholder(v)))
         .collect();
     format!("format!({fmt:?}{args})")
 }
 
 pub(crate) fn emit_route_format(route: &str, base_url_expr: &str) -> String {
-    let mut vars: Vec<String> = Vec::new();
-    let mut fmt = String::new();
-    let bytes = route.as_bytes();
-    let mut i = 0;
-
-    while i < bytes.len() {
-        match bytes[i] {
-            b'{' => {
-                fmt.push_str("{{");
-                i += 1;
-            }
-            b'}' => {
-                fmt.push_str("}}");
-                i += 1;
-            }
-            b'$' => {
-                let start = i + 1;
-                let mut end = start;
-                while end < bytes.len()
-                    && (bytes[end].is_ascii_alphanumeric()
-                        || bytes[end] == b'_'
-                        || bytes[end] == b'.')
-                {
-                    end += 1;
-                }
-                if end < bytes.len() && bytes[end] == b'$' && end > start {
-                    vars.push(route[start..end].replace('.', "_"));
-                    fmt.push_str("{}");
-                    i = end + 1;
-                } else {
-                    fmt.push('$');
-                    i += 1;
-                }
-            }
-            b => {
-                fmt.push(b as char);
-                i += 1;
-            }
-        }
-    }
-
+    let (texts, vars) = kani_shared::request::template_parts(route);
+    let fmt = texts
+        .iter()
+        .map(|t| t.replace('{', "{{").replace('}', "}}"))
+        .collect::<Vec<_>>()
+        .join("{}");
     let mut args = vec![base_url_expr.to_string()];
-    args.extend(
-        vars.into_iter()
-            .map(|v| format!("kani_shared::request::encode_path_value(&{v})")),
-    );
-    format!("format!(\"{{}}{fmt}\", {})", args.join(", "))
+    args.extend(vars.into_iter().map(|v| {
+        let value = emit_placeholder(&v);
+        format!("kani_shared::request::encode_path_value(&{value})")
+    }));
+    format!("format!({:?}, {})", format!("{{}}{fmt}"), args.join(", "))
 }

@@ -178,7 +178,8 @@ An endpoint maps filter IDs to query parameters and can configure boolean, array
 formatting. Reusable option sets may be static or fetched and cached.
 
 Preferences support toggle, select, text, and multi-value-list kinds. Text preferences can be
-marked secret. Access them with `pref("key")` in the DSL or `$pref:key$` in request templates.
+marked secret. Access them with `pref("key")` in the DSL or `$pref:key$` in request templates. Until the
+user saves a value, both give the declared `default`.
 
 ## Composite IDs, cache, and factories
 

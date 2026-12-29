@@ -2090,3 +2090,56 @@ fn a_static_total_pages_under_pagination_is_counted_in_native_pages() {
         ValidatedTotalPages::Static(12)
     ));
 }
+
+#[test]
+fn a_request_that_names_an_undeclared_preference_is_refused_wherever_it_appears() {
+    let source = |endpoint: &str| {
+        format!(
+            r#"
+id: prefs
+name: Prefs
+version: "0.1.0"
+base_url: "https://example.com"
+preferences:
+  - key: known
+    label: Known
+    kind: text
+endpoints:
+  popular:
+{endpoint}
+    container: ".item"
+    fields:
+      id: 'self.attr("data-id")'
+      title: 'self.text()'
+"#
+        )
+    };
+    for (part, endpoint) in [
+        ("route", "    route: \"/$pref:KEY$\""),
+        (
+            "query",
+            "    route: \"/x\"\n    queries:\n      a: \"b-$pref:KEY$\"",
+        ),
+        (
+            "header",
+            "    route: \"/x\"\n    headers:\n      A: \"$pref:KEY$\"",
+        ),
+        (
+            "body",
+            "    route: \"/x\"\n    method: POST\n    body:\n      type: json\n      content:\n        a: [\"$pref:KEY$\"]",
+        ),
+    ] {
+        assert_valid(&source(&endpoint.replace("KEY", "known")));
+        let errors: Vec<String> = validate_str(&source(&endpoint.replace("KEY", "unknown")))
+            .err()
+            .unwrap_or_else(|| panic!("{part}: accepted"))
+            .iter()
+            .map(|e| e.to_string())
+            .collect();
+        assert_eq!(errors.len(), 1, "{part}: {errors:?}");
+        assert!(
+            errors[0].contains("endpoints.popular: '$pref:unknown$' names a preference"),
+            "{part}: {errors:?}"
+        );
+    }
+}

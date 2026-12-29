@@ -1,17 +1,25 @@
 use crate::error::CliError;
-use crate::repl::{har, test_cmd};
+use crate::repl::{har, resolve, test_cmd};
 
 pub fn run(
     file: &str,
     endpoint: &str,
-    args: &[String],
-    filters: &[String],
+    inputs: &resolve::Inputs,
     output: &str,
 ) -> Result<(), CliError> {
+    run_with(file, endpoint, inputs, output, test_cmd::http_client()?)
+}
+
+pub fn run_with(
+    file: &str,
+    endpoint: &str,
+    inputs: &resolve::Inputs,
+    output: &str,
+    http: kani_core::http::SmartClient,
+) -> Result<(), CliError> {
     let (ext, ep) = test_cmd::load_endpoint(file, endpoint)?;
-    let resolved = crate::repl::resolve::resolve(&ext, &ep, endpoint, args, filters)?;
+    let resolved = resolve::resolve(&ext, &ep, endpoint, inputs)?;
     let url = resolved.url();
-    let request = resolved.request;
 
     println!("Fetching: {url}");
 
@@ -21,8 +29,8 @@ pub fn run(
         .map_err(|e| CliError::Other(format!("runtime: {e}")))?;
 
     let body = runtime.block_on(async {
-        let mut state = test_cmd::host_state_for(&ext)?;
-        kani_core::evaluator::shared::fetch_body(&mut state, &request)
+        let mut state = test_cmd::host_state_with(&ext, resolved.preferences, http)?;
+        kani_core::evaluator::shared::fetch_body(&mut state, &resolved.request)
             .await
             .map_err(CliError::Other)
     })?;

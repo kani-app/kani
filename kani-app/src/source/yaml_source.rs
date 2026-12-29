@@ -297,6 +297,11 @@ impl YamlSource {
         self
     }
 
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn preferences(&self) -> HashMap<String, String> {
+        self.prefs.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     pub fn update_preferences(&self, prefs: HashMap<String, String>) {
         if let Ok(mut lock) = self.prefs.write() {
             *lock = prefs;
@@ -386,47 +391,13 @@ impl YamlSource {
             .collect()
     }
 
-    fn make_request(
+    fn template_args(
+        &self,
         ep: &kani_yaml::ValidatedEndpoint,
-        ext: &kani_yaml::ValidatedExtension,
         args: &HashMap<String, String>,
-        endpoint_name: &str,
-        filters: &[kani_shared::types::ActiveFilter],
-    ) -> std::result::Result<kani_shared::ast::RequestDef, String> {
-        let mut resolved = args.clone();
-        kani_yaml::resolve_composite_ids(ep, &mut resolved)?;
-        let url = kani_yaml::build_url_with_args(&ext.base_url, &ep.route, &resolved)?;
-        let mut queries = kani_yaml::build_queries(&ep.queries, &resolved);
-        queries.extend(kani_yaml::apply_filters(
-            &ep.filter_mapping,
-            ep.filter_format.as_ref(),
-            filters,
-        ));
-        let body = ep
-            .body
-            .as_ref()
-            .map(|template| kani_shared::request::render_body(template, &resolved))
-            .transpose()?
-            .map(|(content_type, bytes)| kani_shared::ast::RequestBody {
-                content_type,
-                bytes,
-            });
-        Ok(kani_shared::ast::RequestDef {
-            body,
-            url,
-            method: ep.method.clone(),
-            headers: ep
-                .headers
-                .iter()
-                .map(|(k, v)| {
-                    kani_shared::request::interpolate(v, &resolved)
-                        .map(|value| (k.clone(), value))
-                        .ok_or_else(|| format!("header {k}: unresolved placeholder in {v:?}"))
-                })
-                .collect::<std::result::Result<_, _>>()?,
-            queries,
-            endpoint_id: Some(endpoint_name.to_string()),
-        })
+    ) -> std::result::Result<HashMap<String, String>, String> {
+        let prefs = self.prefs.read().unwrap_or_else(|e| e.into_inner());
+        kani_yaml::template_args(ep, &self.config, args, &prefs)
     }
 
     async fn eval_endpoint_once(
@@ -440,7 +411,8 @@ impl YamlSource {
         use kani_core::evaluator::{html_eval, json_eval};
         use kani_yaml::yaml::schema::ResponseType;
 
-        let req = Self::make_request(ep, &self.config, args, endpoint_name, filters)?;
+        let resolved = self.template_args(ep, args)?;
+        let req = kani_yaml::build_request(ep, &self.config, endpoint_name, &resolved, filters)?;
         let bp = kani_yaml::build_blueprint(ep, &self.config, endpoint_name, req);
         let mut state = self.make_host_state(budget)?;
 
@@ -489,10 +461,11 @@ impl YamlSource {
             ));
         }
 
-        let page_url_template = ep
-            .page_url
-            .as_deref()
-            .ok_or_else(|| invalid("browser_payload endpoint missing page_url".to_string()))?;
+        if ep.page_url.is_none() {
+            return Err(invalid(
+                "browser_payload endpoint missing page_url".to_string(),
+            ));
+        }
         let script_name = ep
             .script_name
             .as_deref()
@@ -502,17 +475,11 @@ impl YamlSource {
             .get(script_name)
             .ok_or_else(|| invalid(format!("browser script '{script_name}' not declared")))?;
 
-        let mut resolved = args.clone();
-        kani_yaml::resolve_composite_ids(ep, &mut resolved).map_err(invalid)?;
-        let page_url =
-            kani_yaml::build_url_with_args("", page_url_template, &resolved).map_err(invalid)?;
-
-        let mut params = kani_yaml::build_queries(&ep.queries, &resolved);
-        params.extend(kani_yaml::apply_filters(
-            &ep.filter_mapping,
-            ep.filter_format.as_ref(),
-            filters,
-        ));
+        let resolved = self.template_args(ep, args).map_err(invalid)?;
+        let req = kani_yaml::build_request(ep, &self.config, endpoint_name, &resolved, filters)
+            .map_err(invalid)?;
+        let page_url = req.url.clone();
+        let params = req.queries.clone();
 
         let pagination = ep.pagination.as_ref();
         let logical_page = args
@@ -529,8 +496,6 @@ impl YamlSource {
         });
         let captures = window.map_or(1, |w| w.captures);
 
-        let req =
-            Self::make_request(ep, &self.config, args, endpoint_name, &[]).map_err(invalid)?;
         let bp = kani_yaml::build_blueprint(ep, &self.config, endpoint_name, req);
 
         let mut merged: Option<serde_json::Value> = None;

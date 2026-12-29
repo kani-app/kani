@@ -9,6 +9,8 @@ This page names the one place for each job. Use it, or change it for everyone; d
 | Whether a source works, and why not | The `source_status` view. Never work it out from other columns | The view is the only definition; `source_status` tests cover each status |
 | Whether a series has lost its source | Derived from the source, never stored | No column exists to go stale |
 | Recording a finished or failed download | The download job, in `kani-app/src/jobs/download.rs` | Job and restart tests |
+| Building a source's request | `kani_yaml::build_request`, for the server and `kani-cli repl`. Placeholders are read only by `template_parts` in `kani-shared/src/request.rs` | `yaml_unification_tests` sends the same requests from both backends |
+| The value of a source's preference | `kani_yaml::effective_preferences`: what the user saved, else the declared default | `source_activation_tests` |
 | SQL | `kani-app`. Sessions (`kani-web/src/auth.rs`) and rate limits (`rate_limit.rs`) are the exceptions, because they run before a handler does | `one_way_contract_tests` counts the queries left in `kani-web`, and the count may only fall |
 | Errors | One `thiserror` enum per crate boundary: `kani_core::Error`, `ServiceError`, `AppError`. A smaller enum is for a caller that acts on the variant. `Result<_, String>` is for text shown to an extension author, and not for services or handlers | Review only: a type alone does not show which case applies |
 | Permission checks | `AuthRequirement` on the handler; `hasPermission` hides the control | `permission_guard_contract_tests`, `permission_contract_tests` |
