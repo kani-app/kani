@@ -12,6 +12,7 @@ use crate::jobs::claim::DownloadClaim;
 use crate::jobs::error::{DownloadErrorKind, JobError};
 use crate::jobs::framework::{BackgroundJob, JobContext, JobId, JobPriority};
 use crate::service::chapter_name;
+use crate::service::webhooks::WebhookPayload;
 
 pub(crate) fn classify_download_error(err: DownloadError) -> DownloadErrorKind {
     match err {
@@ -158,9 +159,9 @@ pub(crate) async fn run_chapter_download(
             let (id, name, manga_id, manga_title) = completed;
             svc.downloader.emit_chapter_completed(
                 id,
-                name,
+                name.clone(),
                 manga_id,
-                manga_title,
+                manga_title.clone(),
                 outcome.successful_pages,
             );
 
@@ -169,6 +170,13 @@ pub(crate) async fn run_chapter_download(
             if let Ok(info) = svc.chapter_cbz_path(chapter_id).await {
                 svc.record_chapter_manifest(chapter_id, info.path).await;
             }
+            svc.fire_webhooks(WebhookPayload::ChapterDownloaded {
+                chapter_id,
+                manga_id: MangaId(manga_id),
+                manga_name: manga_title,
+                chapter_name: name,
+            })
+            .await;
             Ok(())
         }
         Err(DownloadError::Cancelled) => {
@@ -199,6 +207,7 @@ async fn record_failure(
     resume_offset: i64,
 ) -> sqlx::Result<()> {
     let kind_json = serde_json::to_string(kind).unwrap_or_default();
+    tracing::error!("Download of chapter {chapter_id} failed: {kind_json}");
     sqlx::query!(
         "UPDATE chapters SET download_status = ?, download_error = ?, resume_offset = ? WHERE id = ?",
         DownloadStatus::Pending,

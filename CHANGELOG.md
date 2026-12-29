@@ -33,6 +33,9 @@ Kani uses [Semantic Versioning](https://semver.org/).
 - The setup wizard suggested `/library` even when another folder was configured, and continued to the
   next step when saving the folder failed.
 - "What's new" opened on a brand new install.
+- When many downloads ran at once, Kani could mark running ones as not downloaded and skip their
+  "chapter downloaded" webhooks. Re-downloading a chapter with a different number of pages could also
+  leave your reading position in the wrong place.
 - An extension's rate limit applied only after a restart, and switching the source off and on removed
   it. It now applies as soon as the source runs, and an update that changes it takes effect at once.
 - Switching on a source did not check its Kani version, required capabilities or hooks, so it could

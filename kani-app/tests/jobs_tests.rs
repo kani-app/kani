@@ -14,6 +14,7 @@ use kani_app::jobs::v8_reap::V8ReapJob;
 use kani_app::jobs::webhook_delivery::WebhookDeliveryJob;
 use kani_app::service::AppService;
 use kani_core::downloader::MockPageListFetcher;
+use kani_shared_test::origin::{Response, TestOrigin};
 use std::time::Duration;
 
 #[tokio::test]
@@ -544,4 +545,67 @@ async fn chapter_completed_is_not_broadcast_before_the_row_is_marked_downloaded(
         "ChapterCompleted was observable while download_status was still {dl_status}; \
          a reader re-fetching on this event gets a 404"
     );
+}
+
+#[tokio::test]
+async fn a_finished_download_records_its_pages_moves_reading_positions_and_fires_the_webhook() {
+    let svc = test_service().await;
+    let port = start_mock_page_server().await;
+    let source_id = insert_source(&svc.db, "src").await;
+    let manga_id = insert_manga(&svc.db, source_id, "manga-001", "TestManga").await;
+    let chapter_id = insert_chapter(&svc.db, manga_id, "ch-001", 1.0).await;
+    let user_id = common::insert_user(&svc.db, "reader").await;
+    sqlx::query("UPDATE chapters SET page_count = 6 WHERE id = ?")
+        .bind(chapter_id)
+        .execute(&svc.db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO user_chapter_tracking (user_id, chapter_id, last_page_read) VALUES (?, ?, 4)",
+    )
+    .bind(user_id)
+    .bind(chapter_id)
+    .execute(&svc.db)
+    .await
+    .unwrap();
+    svc.webhook_service.allow_private_egress_for_test();
+    let receiver = TestOrigin::start().await;
+    receiver.set("/hook", Response::json("{}"));
+    sqlx::query("INSERT INTO webhooks (url, enabled, events) VALUES (?, 1, ?)")
+        .bind(receiver.url("/hook"))
+        .bind(r#"["chapter.downloaded"]"#)
+        .execute(&svc.db)
+        .await
+        .unwrap();
+    svc.register_mock_source(source_id, MockPageListFetcher::succeeding(3, port));
+
+    let job_id = svc.download_chapter(chapter_id).await.unwrap();
+    assert_eq!(await_terminal(&svc, job_id).await, "completed");
+
+    let page_count: i64 = sqlx::query_scalar("SELECT page_count FROM chapters WHERE id = ?")
+        .bind(chapter_id)
+        .fetch_one(&svc.db)
+        .await
+        .unwrap();
+    assert_eq!(page_count, 3);
+    let position: i64 =
+        sqlx::query_scalar("SELECT last_page_read FROM user_chapter_tracking WHERE chapter_id = ?")
+            .bind(chapter_id)
+            .fetch_one(&svc.db)
+            .await
+            .unwrap();
+    assert_eq!(position, 2, "page 4 of 6 is page 2 of 3");
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while receiver.hits("/hook") == 0 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let request = receiver
+        .last_request("/hook")
+        .expect("the webhook was not sent");
+    let body = String::from_utf8(request.body).unwrap();
+    for expected in ["chapter.downloaded", "TestManga"] {
+        assert!(body.contains(expected), "{body}");
+    }
+    assert_eq!(receiver.hits("/hook"), 1);
 }
