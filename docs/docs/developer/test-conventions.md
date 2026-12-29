@@ -11,8 +11,10 @@
 | ABI/runtime | `kani-core/tests` | WIT, WASM host, extraction, and network behavior |
 | Browser contract | repository scripts | Permission-gated and responsive UI workflows |
 
-Standalone test files begin with `#![allow(clippy::unwrap_used)]`. Commit accepted Insta snapshots
-and never commit `.snap.new` files.
+In `kani-app` and `kani-web`, integration tests are modules of one binary: add `mod <file>;` to
+`tests/main.rs`, and import the shared helpers with `use crate::common;`. A test fails if a file is
+not listed. Other test binaries begin with `#![allow(clippy::unwrap_used)]`. Commit accepted Insta
+snapshots and never commit `.snap.new` files.
 
 ## Minimum behavior coverage
 

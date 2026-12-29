@@ -1,6 +1,4 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
+use crate::common;
 use axum::Router;
 use axum::http::StatusCode;
 use common::{authed_delete, authed_get, body_json, insert_chapter, insert_manga, insert_source};

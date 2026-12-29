@@ -1,9 +1,7 @@
-#![allow(clippy::unwrap_used)]
-
 //! Whether a source runs, and what Kani says about it: the user's choice, approval for
 //! unrestricted access, and the result of the last attempt to load it.
 
-mod common;
+use crate::common;
 use common::{fixture_wasm, start_in};
 
 use kani_app::service::AppService;

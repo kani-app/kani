@@ -28,11 +28,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Free disk space
+      - name: Free disk space when it is short
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
-          sudo docker image prune --all --force
-          df -h
+          df -h /
+          if [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -lt 40 ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
+            sudo docker image prune --all --force
+            df -h /
+          fi
 
       # Kept identical to ci.yml's lint and test jobs so all three resolve one cache key.
       - uses: dtolnay/rust-toolchain@stable
@@ -41,7 +44,9 @@ jobs:
           targets: wasm32-unknown-unknown
 
       - name: Install mold linker
-        run: sudo apt-get update && sudo apt-get install -y mold
+        uses: taiki-e/install-action@v2
+        with:
+          tool: mold
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -77,3 +82,20 @@ jobs:
       - name: Build dev/test WASM extensions
         if: steps.wasm-cache.outputs.cache-hit != 'true'
         run: ./target/release/kani-cli build --dev
+
+      # Pull requests can read a cache only from their own branch or from this one.
+      - name: Cache the asset toolchain
+        uses: actions/cache@v6
+        id: tools-cache
+        with:
+          path: |
+            tools
+            static/js/vendor
+            static/fonts
+          key: kani-tools-${{ runner.os }}-${{ hashFiles('kani-cli/src/commands/setup.rs') }}
+
+      - name: Download the asset toolchain
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        run: |
+          [ -x target/release/kani-cli ] || cargo build --release -p kani-cli
+          ./target/release/kani-cli setup --vendors --esbuild --tailwind

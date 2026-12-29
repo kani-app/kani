@@ -243,7 +243,6 @@ impl ChapterDownloadJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for ChapterDownloadJob {
     const JOB_TYPE: &'static str = "chapter_download";
     type Output = ();
@@ -326,7 +325,6 @@ impl MangaDownloadAllJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for MangaDownloadAllJob {
     const JOB_TYPE: &'static str = "manga_download_all";
     type Output = ();
@@ -488,7 +486,6 @@ impl SourceScanJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for SourceScanJob {
     const JOB_TYPE: &'static str = "source_scan";
     type Output = usize;
@@ -537,7 +534,6 @@ impl LibraryScanJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for LibraryScanJob {
     const JOB_TYPE: &'static str = "library_scan";
     type Output = ();

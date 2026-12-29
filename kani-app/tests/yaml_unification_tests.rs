@@ -1,4 +1,3 @@
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::pedantic)]
 
 //! Requires both engines that consume the same YAML to produce equivalent behavior.

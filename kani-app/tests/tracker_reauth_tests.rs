@@ -1,9 +1,7 @@
-#![allow(clippy::unwrap_used)]
-
 //! Tracker credential failures persist `needs_reauth` for both rejected refreshes
 //! and authorization failures received before the token's recorded expiry.
 
-mod common;
+use crate::common;
 use common::{insert_user, test_service};
 
 use kani_app::ids::UserId;

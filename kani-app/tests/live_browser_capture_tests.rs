@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! A live probe for `capture_page_payload_resilient`. Mock challenges cannot
 //! validate browser fingerprint behaviour, so this drives the real path: the
 //! solver clears the challenge and captures the payload in that same browser

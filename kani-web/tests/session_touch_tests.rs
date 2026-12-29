@@ -1,10 +1,8 @@
-#![allow(clippy::unwrap_used)]
-
 //! Session-sidecar upkeep: the `user_sessions` touch is debounced so a page of
 //! images does not queue one write per request behind the single writer
 //! connection, while per-request revocation stays unconditional.
 
-mod common;
+use crate::common;
 use axum::http::StatusCode;
 use common::{authed_get, build_test_app, create_admin, login, test_state};
 use tower::ServiceExt;

@@ -1,6 +1,4 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
+use crate::common;
 use axum::http::StatusCode;
 use common::{build_test_app, create_admin, create_regular_user, test_state};
 use serde_json::json;

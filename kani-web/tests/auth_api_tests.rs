@@ -1,6 +1,4 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
+use crate::common;
 use axum::http::StatusCode;
 use common::{
     authed_get, authed_post, body_json, build_test_app, create_admin, create_regular_user, get_req,

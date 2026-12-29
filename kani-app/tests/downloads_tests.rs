@@ -1,7 +1,6 @@
-#![allow(clippy::unwrap_used)]
 //! Download lifecycle error classification.
 
-mod common;
+use crate::common;
 use common::{insert_chapter, insert_manga, insert_source, test_service};
 use kani_app::ServiceError;
 use kani_app::ids::{ChapterId, MangaId};

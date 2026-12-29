@@ -1,11 +1,9 @@
-#![allow(clippy::unwrap_used)]
-
 //! Webhook delivery. `create_webhook` refuses loopback URLs (SSRF
 //! guard, covered by webhook_ssrf_tests), so delivery is exercised by inserting
 //! the row directly and opting the egress guard into private hosts — the same
 //! pattern jobs_tests uses for the delivery job.
 
-mod common;
+use crate::common;
 use common::test_service;
 
 use hmac::{Hmac, Mac};

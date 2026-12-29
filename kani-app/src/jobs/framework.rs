@@ -29,7 +29,6 @@ impl JobPriority {
     }
 }
 
-#[async_trait::async_trait]
 /// Persistable unit of background work executed by [`super::JobManager`].
 ///
 /// Implementations are serialized before dispatch so interrupted jobs can be reconstructed through
@@ -71,7 +70,10 @@ pub trait BackgroundJob: Send + Sync + 'static {
     }
 
     /// Executes the job. Returning does not bypass manager-side history or retry handling.
-    async fn run(self: Box<Self>, ctx: JobContext) -> Result<Self::Output, JobError>;
+    fn run(
+        self: Box<Self>,
+        ctx: JobContext,
+    ) -> impl Future<Output = Result<Self::Output, JobError>> + Send;
 
     fn download_claim(&self) -> Option<DownloadClaim> {
         None

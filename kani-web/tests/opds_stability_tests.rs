@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! `/opds` is a stable surface that stays out of the OpenAPI document, so `x-stability` cannot
 //! guard it. The route set is pinned here instead: a reader's saved catalogue URL breaks if a
 //! path moves, and no other test would notice a rename.

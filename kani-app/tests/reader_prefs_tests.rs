@@ -1,6 +1,4 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
+use crate::common;
 use common::{insert_manga, insert_source, insert_user, test_service};
 
 #[tokio::test]

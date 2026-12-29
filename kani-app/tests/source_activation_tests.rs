@@ -1,8 +1,6 @@
-#![allow(clippy::unwrap_used)]
-
 //! Every way of making a source live ends in the same state, for both artifact formats.
 
-mod common;
+use crate::common;
 use common::{fixture_wasm, start_in};
 
 use std::path::Path;

@@ -1,11 +1,9 @@
-#![allow(clippy::unwrap_used)]
-
 //! Extension-driven scan workflows. A rescan that finds *new* chapters is
 //! only reachable when the listing grows between scans, which a static fixture
 //! can't express. `TestOrigin.script()` serves response N then N+1, so the second
 //! scan sees a grown listing.
 
-mod common;
+use crate::common;
 use common::{insert_chapter, insert_manga, insert_source, test_service};
 
 use std::collections::HashMap;

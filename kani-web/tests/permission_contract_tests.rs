@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! The frontend hides and shows whole surfaces on `hasPermission('resource:action')`.
 //! Nothing checked that those strings name permissions the server actually
 //! grants, so a typo or a rename hides a feature silently and forever — there is

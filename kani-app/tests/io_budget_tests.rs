@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! Per-call HTTP I/O budgeting against the
 //! interpreted `YamlSource`. Each container row carries a `for_each` sub-fetch,
 //! so a listing wider than the budget forces the extraction over the cap. The

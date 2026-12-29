@@ -37,7 +37,6 @@ impl MigrationJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for MigrationJob {
     const JOB_TYPE: &'static str = "migration";
     type Output = MigrationResult;

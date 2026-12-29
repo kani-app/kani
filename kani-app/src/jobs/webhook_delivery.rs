@@ -22,7 +22,6 @@ impl WebhookDeliveryJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for WebhookDeliveryJob {
     const JOB_TYPE: &'static str = "webhook_delivery";
     type Output = ();

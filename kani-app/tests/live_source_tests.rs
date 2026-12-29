@@ -1,11 +1,10 @@
-#![allow(clippy::unwrap_used)]
 //! Behaviour that only appears against a real, misbehaving HTTP origin.
 //!
 //! The `Content-Range` fallback needs a server that ignores `Range`, while
 //! re-upload detection needs a listing that changes between scans.
 //! `TestOrigin` supplies all three.
 
-mod common;
+use crate::common;
 use common::{SourceGoneView, insert_manga, insert_source, test_service};
 
 use std::collections::HashMap;

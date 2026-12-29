@@ -1,11 +1,9 @@
-#![allow(clippy::unwrap_used)]
-
 //! Login lockout counts per client address, so whoever decides that address decides who gets
 //! locked out. These drive the real router: a direct caller must not be able to name itself with
 //! `X-Forwarded-For`, and a caller behind a configured proxy must still be told apart from its
 //! neighbours.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::extract::ConnectInfo;

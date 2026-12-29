@@ -1,9 +1,7 @@
-#![allow(clippy::unwrap_used)]
-
 //! Database and registry source lifecycle behavior, including disabled-source
 //! classification and removal of the backend and installed artifact.
 
-mod common;
+use crate::common;
 use common::{SourceGoneView, insert_manga, insert_source, test_service};
 
 use std::collections::HashMap;

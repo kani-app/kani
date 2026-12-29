@@ -1,9 +1,7 @@
-#![allow(clippy::unwrap_used)]
-
 //! A WASM source across the paths that load its artifact: install, reload, and a restart of the
 //! service over the same data directory.
 
-mod common;
+use crate::common;
 use common::{fixture_wasm, start_in as start};
 
 use kani_app::service::AppService;

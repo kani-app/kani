@@ -932,7 +932,12 @@ mod tests {
         let cache = Arc::new(InMemoryCache::new());
         let client = kani_core::http::SmartClient::new(None)
             .unwrap()
-            .with_allow_loopback_egress(true);
+            .with_allow_loopback_egress(true)
+            .with_timings(kani_core::http::Timings {
+                retry_base_delay: std::time::Duration::from_millis(1),
+                retry_jitter: std::time::Duration::ZERO,
+                ..Default::default()
+            });
         let def = make_def(None);
         let result =
             resolve_option_set(&*cache, &client, 1, "https://example.invalid", false, &def).await;

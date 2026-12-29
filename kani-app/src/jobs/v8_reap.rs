@@ -20,7 +20,6 @@ impl Default for V8ReapJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for V8ReapJob {
     const JOB_TYPE: &'static str = "v8_process_reap";
     type Output = ();

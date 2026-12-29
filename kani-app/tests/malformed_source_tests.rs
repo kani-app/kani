@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! Malformed and hostile source data against the interpreted
 //! `YamlSource` (yaml-only: exercises the evaluator's container/row handling and
 //! `unpack_*`). Drives a real popular endpoint against a `TestOrigin`.

@@ -1,6 +1,4 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
+use crate::common;
 use common::{build_test_app, get_req, test_state};
 use tower::ServiceExt;
 

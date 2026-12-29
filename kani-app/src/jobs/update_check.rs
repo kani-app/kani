@@ -20,7 +20,6 @@ impl Default for UpdateCheckJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for UpdateCheckJob {
     const JOB_TYPE: &'static str = "update_check";
     type Output = ();

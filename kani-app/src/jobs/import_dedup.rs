@@ -17,7 +17,6 @@ impl ImportDedupJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for ImportDedupJob {
     const JOB_TYPE: &'static str = "import_dedup";
     type Output = ();

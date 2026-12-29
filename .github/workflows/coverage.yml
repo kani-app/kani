@@ -16,18 +16,45 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  changes:
+    name: Coverage changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.code.outputs.hash }}
+      covered: ${{ steps.covered.outputs.cache-hit }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Fingerprint the code
+        id: code
+        run: echo "hash=$(scripts/code-fingerprint.sh)" >> "$GITHUB_OUTPUT"
+
+      - name: Look for an earlier coverage run on this code
+        uses: actions/cache/restore@v6
+        id: covered
+        with:
+          path: .ci-pass
+          key: pass-coverage-${{ steps.code.outputs.hash }}
+          lookup-only: true
+
   coverage:
     name: Coverage
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.covered != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v6
 
-      - name: Free disk space
+      - name: Free disk space when it is short
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
-          sudo docker image prune --all --force
-          df -h
+          df -h /
+          if [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -lt 40 ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
+            sudo docker image prune --all --force
+            df -h /
+          fi
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -35,7 +62,9 @@ jobs:
           components: rustfmt
 
       - name: Install mold linker
-        run: sudo apt-get update && sudo apt-get install -y mold
+        uses: taiki-e/install-action@v2
+        with:
+          tool: mold
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -78,3 +107,11 @@ jobs:
           files: lcov.info
           fail_ci_if_error: true
           token: ${{ secrets.CODECOV_TOKEN }}
+
+      - name: Record this pass
+        run: mkdir -p .ci-pass && echo "$GITHUB_RUN_ID" > .ci-pass/run
+
+      - uses: actions/cache/save@v6
+        with:
+          path: .ci-pass
+          key: pass-coverage-${{ needs.changes.outputs.code }}

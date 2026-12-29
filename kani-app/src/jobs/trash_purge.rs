@@ -16,7 +16,6 @@ impl TrashPurgeJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for TrashPurgeJob {
     const JOB_TYPE: &'static str = "trash_purge";
     type Output = ();

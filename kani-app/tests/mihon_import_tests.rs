@@ -1,6 +1,4 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
+use crate::common;
 
 use kani_app::ids::{MangaId, UserId};
 use kani_app::service::AppService;

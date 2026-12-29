@@ -12,6 +12,30 @@ use kani_app::ids::{ChapterId, MangaId, UserId};
 use kani_app::service::AppService;
 use sqlx::SqlitePool;
 
+/// Fails when a file in `tests/` belongs to no test binary, because its tests would never run.
+pub fn assert_every_test_file_is_compiled(manifest_dir: &str) {
+    let root = std::path::Path::new(manifest_dir);
+    let main = std::fs::read_to_string(root.join("tests/main.rs")).unwrap();
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let missing: Vec<String> = std::fs::read_dir(root.join("tests"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
+        .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
+        .filter(|name| {
+            let module = format!("mod {name};");
+            let target = format!("name = \"{name}\"");
+            name != "main"
+                && !main.lines().any(|line| line == module)
+                && !manifest.lines().any(|line| line == target)
+        })
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "add these to tests/main.rs, or their tests never run: {missing:?}"
+    );
+}
+
 /// In-memory SQLite pool with all migrations applied.
 pub async fn test_db() -> SqlitePool {
     let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();

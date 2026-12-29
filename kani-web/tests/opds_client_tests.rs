@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! OPDS **client** tests — the consumption side.
 //!
 //! Every other OPDS test checks one endpoint in isolation and asserts on the
@@ -11,7 +9,7 @@
 //! These tests behave like that reader: parse each feed as real XML, follow the
 //! hrefs it advertises, and fetch what the PSE template promises.
 
-mod common;
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use common::{

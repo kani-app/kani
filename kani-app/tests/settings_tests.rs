@@ -1,6 +1,4 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
+use crate::common;
 use common::test_service;
 use kani_app::ids::UserId;
 use kani_shared::types::{AdvancedSettings, DownloadSettings, ScanSettings, SettingsUpdate};

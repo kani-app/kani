@@ -1,12 +1,10 @@
-#![allow(clippy::unwrap_used)]
-
 //! Page-set cache coherence. The reader reads a
 //! chapter's pages through the service `pages` cache; the quality/downloader
 //! path (`candidate_page_urls`) deliberately bypasses that cache to see what the
 //! source offers *now*. For an unchanged source the two must agree, and the
 //! cached path must be transparent — same content, one fewer origin hit.
 
-mod common;
+use crate::common;
 use common::{insert_manga, insert_source, test_service};
 
 use std::collections::HashMap;

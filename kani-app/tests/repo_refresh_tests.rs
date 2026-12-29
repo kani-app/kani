@@ -1,10 +1,8 @@
-#![allow(clippy::unwrap_used)]
-
 //! Repository index refresh under a conditional-GET 304. `refresh_repo` uses
 //! `safe_get_conditional`; a 304 must reuse the cached index and must fail when
 //! no cached index exists.
 
-mod common;
+use crate::common;
 use common::test_service;
 use kani_app::service::AppService;
 use kani_shared_test::origin::{Response, TestOrigin};

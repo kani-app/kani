@@ -1,10 +1,8 @@
-#![allow(clippy::unwrap_used)]
-
 //! Linking imported manga to ids their source accepts, driven against a real
 //! `YamlSource` so the id under test is proved the same way production proves
 //! it — by asking the source for the manga.
 
-mod common;
+use crate::common;
 
 use std::collections::HashMap;
 use std::sync::Arc;

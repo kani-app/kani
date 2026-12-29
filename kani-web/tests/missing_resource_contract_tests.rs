@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! Naming a resource that does not exist answers 404.
 //!
 //! Fifteen tests asserted this one endpoint at a time, and two of them were the
@@ -8,7 +6,7 @@
 //! looks like an outage, and one that treats "no rows" as success answers 200
 //! and looks like the resource was deleted.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
