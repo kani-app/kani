@@ -290,12 +290,13 @@ pub(super) async fn clear_manga_cover_handler(
     tag = "manga"
 )]
 pub(super) async fn get_local_manga_details(
-    _: AuthGuard<crate::permissions::guards::LibraryView>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::LibraryView>,
     State(state): State<AppState>,
     Path(id): Path<MangaId>,
 ) -> Result<impl IntoResponse, AppError> {
     use crate::types::{MangaInfo, MangaStatus};
     let d = state.get_local_manga_details(id).await?;
+    let favourites = state.favourite_source_ids(user.id).await?;
     let cover_url = if d.manga.local_cover_path.is_some() {
         Some(local_cover_url(id, "lg", d.manga.cover_hash.as_deref()))
     } else {
@@ -336,7 +337,7 @@ pub(super) async fn get_local_manga_details(
     };
     Ok(Json(json!({
         "info":                        info,
-        "source":                      d.source,
+        "source":                      kani_app::SourceForUser::new(d.source, &favourites),
         "auto_download":               d.manga.auto_download,
         "auto_scan":                   d.auto_scan,
         "scanlator_mode":              d.manga.scanlator_mode,

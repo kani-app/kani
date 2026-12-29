@@ -4,6 +4,7 @@ import { h, render } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import htm from 'htm';
 import * as api from '../api.js';
+import { defaultSearchScope } from '../search-scope.js';
 import { Modal } from './modal.js';
 import { EmptyState } from './empty-state.js';
 import { Callout } from './form/callout.js';
@@ -32,7 +33,7 @@ function MigrationDialogue({
 }) {
   /** @type {[MigrationStep, (s: MigrationStep) => void]} */
   const [step, setStep] = useState(/** @type {MigrationStep} */ ('search'));
-  const [scope, setScope] = useState(/** @type {'FavouritedOnly'|'AllEnabled'} */ ('FavouritedOnly'));
+  const [scope, setScope] = useState(/** @type {'FavouritedOnly'|'AllEnabled'|null} */ (null));
   const [query, setQuery] = useState(currentTitle);
   const [searchResults, setSearchResults] = useState(/** @type {any[]} */ ([]));
   const [searching, setSearching] = useState(false);
@@ -57,6 +58,13 @@ function MigrationDialogue({
   useEffect(() => () => unsubscribeRef.current?.(), []);
 
   useEffect(() => {
+    api.getSources()
+      .then(sources => setScope(defaultSearchScope(Array.isArray(sources) ? sources : [])))
+      .catch(() => setScope('AllEnabled'));
+  }, []);
+
+  useEffect(() => {
+    if (!scope) return;
     if (!query.trim()) { setSearchResults([]); return; }
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => _doSearch(), 400);

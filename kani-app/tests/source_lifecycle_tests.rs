@@ -292,12 +292,12 @@ const DELETED_WITH_SOURCE: &[&str] = &[
     "source_health",
     "source_preferences",
     "source_circuit_breakers",
+    "user_favourite_sources",
 ];
 const KEPT_AFTER_DELETE: &[&str] = &["manga"];
 
 const RESET_COLUMNS: &[&str] = &[
     "enabled",
-    "favourited",
     "download_concurrency",
     "load_error",
     "browser_enabled",
@@ -323,9 +323,10 @@ const KEPT_COLUMNS: &[&str] = &[
 ];
 
 async fn configured_source(db: &sqlx::SqlitePool) -> i64 {
+    insert_user(db, "reader").await;
     let id = insert_source(db, "configured").await;
     sqlx::query(
-        "UPDATE sources SET enabled = 1, favourited = 1, download_concurrency = 7, \
+        "UPDATE sources SET enabled = 1, download_concurrency = 7, \
          load_error = 'broken', browser_enabled = 0, unrestricted_approved = 1, \
          local_hosts = '[\"nas.lan:80\"]', origin_repo = 'https://repo.example', \
          author_key = 'key', available_version = '2.0.0', available_repo_id = 1 WHERE id = ?",
@@ -337,6 +338,7 @@ async fn configured_source(db: &sqlx::SqlitePool) -> i64 {
     for insert in [
         "INSERT INTO source_preferences (source_id, key, value) VALUES (?, 'token', 'secret')",
         "INSERT INTO source_health (source_id, consecutive_error_count) VALUES (?, 3)",
+        "INSERT INTO user_favourite_sources (source_id, user_id) SELECT ?, id FROM users",
         "INSERT INTO source_circuit_breakers (source_id, state, failure_count, next_retry_at) \
          VALUES (?, 'open', 5, unixepoch() + 3600)",
     ] {
@@ -482,4 +484,35 @@ async fn disabling_a_source_keeps_a_rate_limit_another_source_needs() {
 #[tokio::test]
 async fn deleting_a_source_keeps_a_rate_limit_another_source_needs() {
     a_domains_limit_lasts_as_long_as_its_sources(Removal::Delete).await;
+}
+
+#[tokio::test]
+async fn every_user_keeps_the_favourites_that_were_shared() {
+    const PER_USER: i64 = 20261230000001;
+    let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+    let migrations = sqlx::migrate!("../migrations");
+    for old in migrations.iter().filter(|m| m.version < PER_USER) {
+        sqlx::raw_sql(&old.sql).execute(&db).await.unwrap();
+    }
+    sqlx::raw_sql(
+        "INSERT INTO users (id, username, email, password_hash, change_id) \
+             VALUES (11, 'a', 'a@test.local', 'x', x'00'), (12, 'b', 'b@test.local', 'x', x'00'); \
+         INSERT INTO sources (id, name, version, base_url, favourited, deleted_at) \
+             VALUES (1, 'liked', '1', '', 1, NULL), (2, 'plain', '1', '', 0, NULL), \
+                    (3, 'removed', '1', '', 1, '2026-01-01');",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let new = migrations.iter().find(|m| m.version == PER_USER).unwrap();
+    sqlx::raw_sql(&new.sql).execute(&db).await.unwrap();
+
+    let kept: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT user_id, source_id FROM user_favourite_sources WHERE user_id > 10 ORDER BY user_id",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(kept, [(11, 1), (12, 1)]);
 }

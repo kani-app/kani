@@ -292,6 +292,22 @@ impl Default for RefreshOptions {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct SourceForUser {
+    #[serde(flatten)]
+    pub source: Source,
+    pub favourited: bool,
+}
+
+impl SourceForUser {
+    pub fn new(source: Source, favourites: &std::collections::HashSet<i64>) -> Self {
+        Self {
+            favourited: favourites.contains(&source.id),
+            source,
+        }
+    }
+}
+
 /// All data required to render the manga-details page.
 /// URL signing and markdown rendering are left to the HTTP layer.
 pub struct LocalMangaDetails {

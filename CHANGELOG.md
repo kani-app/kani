@@ -31,6 +31,9 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Favourite sources are kept per user. Marking one changed it for everyone, including which sources
+  their searches covered. Everyone starts with the current favourites. Search covers every enabled
+  source until you have a favourite.
 - "Trust new key" now works when an extension repository changes its key. Before, the only way was to
   remove the repository and add it again.
 - Restoring a backup could leave an extension repository unusable until Kani was restarted.

@@ -118,7 +118,13 @@ async fn a_source_that_did_not_answer_is_not_reported_as_one_with_no_matches() {
     }
 
     let results = svc
-        .global_search("cranes", SearchScope::AllEnabled, 1, 24)
+        .global_search(
+            kani_app::ids::UserId(1),
+            "cranes",
+            SearchScope::AllEnabled,
+            1,
+            24,
+        )
         .await
         .unwrap();
 

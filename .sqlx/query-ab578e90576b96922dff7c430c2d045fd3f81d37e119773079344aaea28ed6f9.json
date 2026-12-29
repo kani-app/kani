@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO user_favourite_sources (user_id, source_id) SELECT ?, id FROM sources WHERE id = ? AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "ab578e90576b96922dff7c430c2d045fd3f81d37e119773079344aaea28ed6f9"
+}
