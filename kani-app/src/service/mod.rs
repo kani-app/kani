@@ -297,6 +297,32 @@ async fn apply_pragmas(
     Ok(())
 }
 
+async fn report_load_failure(
+    pool: &SqlitePool,
+    registry: &degradations::DegradationRegistry,
+    source: &Source,
+    reason: String,
+    remedy: &str,
+) {
+    if let Err(e) = sqlx::query!(
+        "UPDATE sources SET load_error = ? WHERE id = ?",
+        reason,
+        source.id
+    )
+    .execute(pool)
+    .await
+    {
+        tracing::warn!("Could not record why '{}' failed to load: {e}", source.name);
+    }
+    registry.register(
+        &degradations::ids::source_load(&source.name),
+        degradations::Severity::Error,
+        format!("Source '{}'", source.name),
+        reason,
+        remedy,
+    );
+}
+
 impl AppService {
     pub async fn new(data_dir: &std::path::Path) -> Result<Self> {
         let db_path = data_dir.join("kani.db");
@@ -619,10 +645,12 @@ impl AppService {
 
         let sources = sqlx::query_as!(
             Source,
-            "SELECT id, name, version, base_url, enabled, favourited, unrestricted_http, \
-             browser_enabled, download_concurrency, icon, description, languages, schema_version, \
-             CAST(NULL AS TEXT) as circuit_state \
-             FROM sources WHERE enabled = 1 AND deleted_at IS NULL"
+            "SELECT s.id, s.name, s.version, s.base_url, s.enabled, s.favourited, \
+             s.unrestricted_http, s.browser_enabled, s.download_concurrency, s.icon, \
+             s.description, s.languages, s.schema_version, s.load_error, \
+             st.status AS \"status!: String\", CAST(NULL AS TEXT) as circuit_state \
+             FROM sources s JOIN source_status st ON st.id = s.id \
+             WHERE st.status IN ('on', 'failed')"
         )
         .fetch_all(&pool)
         .await?;
@@ -630,29 +658,37 @@ impl AppService {
         let mut live_wasm_hashes: HashSet<String> = HashSet::new();
 
         for source in sources {
+            if let Some(reason) = source.load_error.clone() {
+                report_load_failure(
+                    &pool,
+                    &degradation_registry,
+                    &source,
+                    reason,
+                    "Reinstall the extension from its repository, or correct its file and reload it.",
+                )
+                .await;
+                continue;
+            }
             let prefs = Self::load_pref_map_static(&pool, source.id).await?;
             let ns = format!("{}:", source.name);
 
-            let yaml_path = settings
-                .wasm_storage_path
-                .join(format!("{}.yaml", source.name));
-            let wasm_path = settings
-                .wasm_storage_path
-                .join(format!("{}.wasm", source.name));
+            let yaml_file = format!("{}.yaml", source.name);
+            let wasm_file = format!("{}.wasm", source.name);
+            let yaml_path = settings.wasm_storage_path.join(&yaml_file);
+            let wasm_path = settings.wasm_storage_path.join(&wasm_file);
 
             // An unreadable extension degrades that source without aborting startup.
             if !yaml_path.exists() && !wasm_path.exists() {
-                degradation_registry.register(
-                    &degradations::ids::source_load(&source.name),
-                    degradations::Severity::Error,
-                    format!("Source '{}'", source.name),
+                report_load_failure(
+                    &pool,
+                    &degradation_registry,
+                    &source,
                     format!(
-                        "No extension file at {} or {}, so this source cannot be used.",
-                        yaml_path.display(),
-                        wasm_path.display()
+                        "No extension file at {yaml_file} or {wasm_file}, so this source cannot be used."
                     ),
                     "Reinstall the extension, or remove the source if it is no longer wanted.",
-                );
+                )
+                .await;
                 continue;
             }
 
@@ -660,17 +696,18 @@ impl AppService {
                 let text = match tokio::fs::read_to_string(&yaml_path).await {
                     Ok(t) => t,
                     Err(e) => {
-                        degradation_registry.register(
-                            &degradations::ids::source_load(&source.name),
-                            degradations::Severity::Error,
-                            format!("Source '{}'", source.name),
-                            format!("Cannot read {}: {e}", yaml_path.display()),
+                        report_load_failure(
+                            &pool,
+                            &degradation_registry,
+                            &source,
+                            format!("Cannot read {yaml_file}: {e}"),
                             "Check the file's permissions, then restart.",
-                        );
+                        )
+                        .await;
                         continue;
                     }
                 };
-                match kani_yaml::parse_and_validate(&text, &yaml_path) {
+                match kani_yaml::parse_and_validate(&text, std::path::Path::new("extension.yaml")) {
                     Ok(ext) => {
                         if wasm_path.exists() {
                             tracing::info!(
@@ -693,7 +730,14 @@ impl AppService {
                             .map(|e| e.to_string())
                             .collect::<Vec<_>>()
                             .join("; ");
-                        tracing::error!("Failed to load YAML source '{}': {}", source.name, msg);
+                        report_load_failure(
+                            &pool,
+                            &degradation_registry,
+                            &source,
+                            msg,
+                            "Correct the extension's file and reload it, or reinstall it.",
+                        )
+                        .await;
                         continue;
                     }
                 }
@@ -701,13 +745,15 @@ impl AppService {
                 let bytes = match tokio::fs::read(&wasm_path).await {
                     Ok(b) => b,
                     Err(e) => {
-                        degradation_registry.register(
-                            &degradations::ids::source_load(&source.name),
-                            degradations::Severity::Error,
-                            format!("Source '{}'", source.name),
-                            format!("Cannot read {}: {e}", wasm_path.display()),
-                            "Reinstall the extension, or remove the source if it is no longer wanted.",
-                        );
+                        report_load_failure(
+                            &pool,
+                            &degradation_registry,
+                            &source,
+                            format!("Cannot read {wasm_file}: {e}"),
+                            "Reinstall the extension, or remove the source if it is no longer \
+                             wanted.",
+                        )
+                        .await;
                         continue;
                     }
                 };
@@ -723,13 +769,15 @@ impl AppService {
                 let (component, instance_pre) = match compiled {
                     Ok(pair) => pair,
                     Err(e) => {
-                        degradation_registry.register(
-                            &degradations::ids::source_load(&source.name),
-                            degradations::Severity::Error,
-                            format!("Source '{}'", source.name),
-                            format!("{} is not a loadable extension: {e}", wasm_path.display()),
-                            "Reinstall the extension — the file is corrupt or built for another Kani version.",
-                        );
+                        report_load_failure(
+                            &pool,
+                            &degradation_registry,
+                            &source,
+                            format!("{wasm_file} is not a loadable extension: {e}"),
+                            "Reinstall the extension — the file is corrupt or built for another \
+                             Kani version.",
+                        )
+                        .await;
                         continue;
                     }
                 };
@@ -765,13 +813,17 @@ impl AppService {
                             }
                             .await;
                             if let Err(reason) = loadable {
-                                degradation_registry.register(
-                                    &degradations::ids::source_load(&source.name),
-                                    degradations::Severity::Error,
-                                    format!("Source '{}'", source.name),
-                                    format!("{} cannot be loaded: {reason}", wasm_path.display()),
+                                report_load_failure(
+                                    &pool,
+                                    &degradation_registry,
+                                    &source,
+                                    format!("{wasm_file} cannot be loaded: {reason}"),
                                     "Reinstall the extension from its repository, or rebuild it.",
-                                );
+                                )
+                                .await;
+                                continue;
+                            }
+                            if !sources::may_run(&pool, source.id).await? {
                                 continue;
                             }
                             base_url.clone_from(&m.base_url);
@@ -1204,7 +1256,7 @@ impl AppService {
 
         use sqlx::Row as _;
         let rows =
-            sqlx::query("SELECT id, name FROM sources WHERE enabled = 1 AND deleted_at IS NULL")
+            sqlx::query("SELECT s.id, s.name FROM sources s JOIN source_status st ON st.id = s.id WHERE st.status = 'on'")
                 .fetch_all(&self.db_read)
                 .await?;
         let sources: Vec<(i64, String)> = rows
@@ -1257,7 +1309,7 @@ impl AppService {
     ) -> crate::error::Result<()> {
         use sqlx::Row as _;
         let rows =
-            sqlx::query("SELECT id, name FROM sources WHERE enabled = 1 AND deleted_at IS NULL")
+            sqlx::query("SELECT s.id, s.name FROM sources s JOIN source_status st ON st.id = s.id WHERE st.status = 'on'")
                 .fetch_all(&self.db_read)
                 .await?;
 

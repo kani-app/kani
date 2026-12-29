@@ -1406,6 +1406,8 @@ mod tests {
             browser_enabled: true,
             download_concurrency: None,
             circuit_state: None,
+            status: "on".into(),
+            load_error: None,
             icon: None,
             description: None,
             languages: None,

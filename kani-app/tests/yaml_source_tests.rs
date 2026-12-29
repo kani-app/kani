@@ -783,7 +783,7 @@ endpoints:
 }
 
 #[tokio::test]
-async fn scan_yaml_with_bad_capability_sets_load_error_and_disables() {
+async fn scan_yaml_with_bad_capability_records_why_and_does_not_run() {
     let dir = tempfile::tempdir().unwrap();
     let yaml_content = r#"id: bad-cap-source
 name: bad-cap-source
@@ -808,7 +808,7 @@ endpoints: {}
         .unwrap();
     let enabled: i64 = row.try_get("enabled").unwrap();
     let load_error: Option<String> = row.try_get("load_error").unwrap();
-    assert_eq!(enabled, 0, "source with bad capability should be disabled");
+    assert_eq!(enabled, 1, "a failure is not the user switching it off");
     assert!(
         load_error.is_some(),
         "load_error should be set on capability mismatch"
@@ -939,6 +939,7 @@ endpoints:
         )
         .await;
 
+    svc.toggle_source_enabled(source_id, true).await.unwrap();
     svc.reload_source(source_id).await.unwrap();
 
     assert!(
@@ -1960,7 +1961,7 @@ async fn installing_yaml_whose_hooks_do_not_compile_is_refused() {
 }
 
 #[tokio::test]
-async fn the_startup_scan_disables_yaml_whose_hooks_do_not_compile() {
+async fn the_startup_scan_does_not_run_yaml_whose_hooks_do_not_compile() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("dup-scan.yaml"),
@@ -1972,14 +1973,14 @@ async fn the_startup_scan_disables_yaml_whose_hooks_do_not_compile() {
         .await
         .unwrap();
 
-    let (enabled, load_error): (bool, Option<String>) =
-        sqlx::query_as("SELECT enabled, load_error FROM sources WHERE name = 'dup-scan'")
+    let (id, load_error): (i64, Option<String>) =
+        sqlx::query_as("SELECT id, load_error FROM sources WHERE name = 'dup-scan'")
             .fetch_one(&svc.db)
             .await
             .unwrap();
     assert!(
-        !enabled,
-        "a source whose hooks cannot run must not be enabled"
+        !svc.sources.contains_key(id),
+        "a source whose hooks cannot run must not be loaded"
     );
     assert!(
         load_error.is_some_and(|e| e.contains("hooks do not compile")),

@@ -108,6 +108,37 @@ fn merge_capture(merged: &mut Option<serde_json::Value>, value: serde_json::Valu
 }
 
 /// A YAML extension's scripts, as the hook runtime compiles them.
+pub(crate) fn preference_specs(
+    entries: &[kani_yaml::yaml::schema::PreferenceEntry],
+) -> Vec<PreferenceSpec> {
+    use kani_yaml::yaml::schema::PreferenceKind;
+
+    entries
+        .iter()
+        .map(|entry| {
+            let kind = match entry.kind {
+                PreferenceKind::Toggle => PrefKind::Toggle,
+                PreferenceKind::Select => PrefKind::Select,
+                PreferenceKind::Text => PrefKind::Text,
+                PreferenceKind::MultiValueList => PrefKind::MultiValueList,
+            };
+            PreferenceSpec {
+                key: entry.key.clone(),
+                label: entry.label.clone(),
+                kind,
+                options: entry
+                    .options
+                    .iter()
+                    .map(|o| (o.name.clone(), o.value.clone()))
+                    .collect(),
+                default: entry.default.clone(),
+                description: entry.description.clone(),
+                secret: entry.secret,
+            }
+        })
+        .collect()
+}
+
 pub(crate) fn yaml_hook_scripts(
     config: &kani_yaml::ValidatedExtension,
 ) -> kani_core::scripting::HookScripts {
@@ -932,36 +963,7 @@ impl YamlSource {
     }
 
     pub async fn get_preferences(&self) -> Result<Vec<PreferenceSpec>> {
-        use kani_yaml::yaml::schema::PreferenceKind;
-
-        let specs = self
-            .config
-            .preferences
-            .iter()
-            .map(|entry| {
-                let kind = match entry.kind {
-                    PreferenceKind::Toggle => PrefKind::Toggle,
-                    PreferenceKind::Select => PrefKind::Select,
-                    PreferenceKind::Text => PrefKind::Text,
-                    PreferenceKind::MultiValueList => PrefKind::MultiValueList,
-                };
-                PreferenceSpec {
-                    key: entry.key.clone(),
-                    label: entry.label.clone(),
-                    kind,
-                    options: entry
-                        .options
-                        .iter()
-                        .map(|o| (o.name.clone(), o.value.clone()))
-                        .collect(),
-                    default: entry.default.clone(),
-                    description: entry.description.clone(),
-                    secret: entry.secret,
-                }
-            })
-            .collect();
-
-        Ok(specs)
+        Ok(preference_specs(&self.config.preferences))
     }
 
     pub async fn fetch_page_list(

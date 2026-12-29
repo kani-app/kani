@@ -15,6 +15,8 @@ import { t } from '../i18n.js';
 import { StatusDot } from './status-dot.js';
 import { Tabs } from './tabs.js';
 import { sourceIconSrc } from '../source-icon.js';
+import { offerApproval, sourceStatusBadge } from '../source-status.js';
+import { showApiError } from './toast.js';
 const html = htm.bind(h);
 
 /** True if a filename / URL path points at an interpreted-YAML extension. */
@@ -75,19 +77,20 @@ export function AddSourceModal({ open, onClose, onCreated }) {
       || (mode === 'url' && _isYamlName(new URL(url).pathname))
       || (mode === 'file' && _isYamlName(/** @type {File} */ (wasmFile).name));
 
+    let installed;
     try {
       if (isYaml) {
         if (mode === 'yaml') {
-          await api.installYaml(yamlText);
+          installed = await api.installYaml(yamlText);
         } else if (mode === 'url') {
-          await api.fetchYaml(url);
+          installed = await api.fetchYaml(url);
         } else {
           const text = await /** @type {File} */ (wasmFile).text();
-          await api.installYaml(text);
+          installed = await api.installYaml(text);
         }
       } else {
-        if (mode === 'url') await api.fetchWasm(url);
-        else await api.uploadWasm(/** @type {File} */ (wasmFile));
+        if (mode === 'url') installed = await api.fetchWasm(url);
+        else installed = await api.uploadWasm(/** @type {File} */ (wasmFile));
       }
     } catch (e) {
       setError(/** @type {any} */ (e)?.message ?? t('source.add.error.install_failed'));
@@ -97,6 +100,11 @@ export function AddSourceModal({ open, onClose, onCreated }) {
 
     setLoading(false);
     onClose();
+    try {
+      await offerApproval(installed, t('source.approve.this_extension'));
+    } catch (e) {
+      showApiError(e);
+    }
     onCreated();
   }
 
@@ -247,7 +255,7 @@ export function SourcesSidebar({ sources, activeSourceId, onCreated }) {
             return html`
               <div
                 key=${src.id}
-                class=${['li-row group cursor-pointer', isActive ? 'active' : '', !src.enabled ? 'opacity-60' : ''].filter(Boolean).join(' ')}
+                class=${['li-row group cursor-pointer', isActive ? 'active' : '', src.status === 'off' ? 'opacity-60' : ''].filter(Boolean).join(' ')}
                 style="padding: 9px 12px; gap: 10px;"
                 role="link"
                 tabIndex=${0}
@@ -274,7 +282,7 @@ export function SourcesSidebar({ sources, activeSourceId, onCreated }) {
                         <span class="li-sub flex items-center gap-1.5">
                             <span>v${(src.version ?? '').replace('+debug', '')}${src.language ? ` · ${src.language}` : ''}</span>
                             ${src.version?.includes('+debug') && html`<span class="text-2xs px-1 py-0.5 rounded bg-warn/20 text-warn font-medium leading-none">DEBUG</span>`}
-                            ${!src.enabled && html`<span class="text-2xs px-1 py-0.5 rounded bg-warn/20 text-warn font-medium leading-none">${t('source.status.off')}</span>`}
+                            ${src.status !== 'on' && html`<span class=${'text-2xs px-1 py-0.5 rounded font-medium leading-none ' + sourceStatusBadge(src.status).tone}>${sourceStatusBadge(src.status).label}</span>`}
                             ${src.circuit_state === 'open' && html`<${StatusDot} state="open" label=${t('source.circuit.open')} />`}
                             ${src.circuit_state === 'half_open' && html`<${StatusDot} state="half_open" label=${t('source.circuit.half_open')} />`}
                         </span>

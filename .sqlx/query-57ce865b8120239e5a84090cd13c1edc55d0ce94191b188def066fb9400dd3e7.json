@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE sources SET load_error = NULL WHERE load_error IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "57ce865b8120239e5a84090cd13c1edc55d0ce94191b188def066fb9400dd3e7"
+}

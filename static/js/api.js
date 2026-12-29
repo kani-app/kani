@@ -362,6 +362,11 @@ export async function deleteUiTheme(id) {
   return _req('DELETE', `/ui/themes/${id}`);
 }
 
+/** @param {number} id @returns {Promise<{ id: number, status: string }>} */
+export async function approveUnrestricted(id) {
+  return _req('POST', `/sources/${id}/approve_unrestricted`);
+}
+
 export async function reloadSource(id) {
   return _req('POST', `/sources/${id}/reload`);
 }
@@ -529,11 +534,6 @@ export async function setSourceLocalHosts(sid, hosts) {
 /** @param {number} sid @param {boolean} enabled */
 export async function setSourceBrowserEnabled(sid, enabled) {
   return _req('PUT', `/sources/${sid}/browser-enabled`, { body: { enabled } });
-}
-
-/** @returns {Promise<number[]>} */
-export async function getActiveSourceIds() {
-  return _req('GET', '/sources/active_ids');
 }
 
 

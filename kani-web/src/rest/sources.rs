@@ -21,6 +21,10 @@ pub fn router() -> Router<AppState> {
         .route("/sources/yaml/fetch", post(fetch_yaml))
         .route("/sources/{id}/reload", post(reload_source_handler))
         .route(
+            "/sources/{id}/approve_unrestricted",
+            post(approve_unrestricted),
+        )
+        .route(
             "/sources/{id}/download-concurrency",
             put(set_download_concurrency),
         )
@@ -397,7 +401,7 @@ pub(super) async fn upload_wasm(
     state.get_source(id).await?;
     let bytes = read_wasm_field(&mut multipart).await?;
     state.update_wasm_source(id, bytes.as_ref()).await?;
-    Ok(StatusCode::OK)
+    source_state(&state, id).await
 }
 
 async fn read_wasm_field(multipart: &mut Multipart) -> Result<bytes::Bytes, AppError> {
@@ -444,7 +448,7 @@ pub(super) async fn install_wasm(
     }
     let bytes = read_wasm_field(&mut multipart).await?;
     let id = state.install_wasm_source(bytes.as_ref()).await?;
-    Ok(Json(json!({ "id": id })))
+    source_state(&state, id).await
 }
 
 #[utoipa::path(
@@ -472,7 +476,7 @@ pub(super) async fn install_wasm_from_url(
     let response = state.proxy_client.safe_get(&payload.url, None).await?;
     let bytes = response.bytes_limited(MAX_WASM_BYTES).await?;
     let id = state.install_wasm_source(&bytes).await?;
-    Ok(Json(json!({ "id": id })))
+    source_state(&state, id).await
 }
 
 #[utoipa::path(
@@ -506,7 +510,7 @@ pub(super) async fn fetch_wasm(
 
     state.update_wasm_source(id, &bytes).await?;
 
-    Ok(StatusCode::OK)
+    source_state(&state, id).await
 }
 
 #[utoipa::path(
@@ -531,10 +535,10 @@ pub(super) async fn install_yaml(
             "Source installation is disabled by the administrator".into(),
         ));
     }
-    state
+    let id = state
         .install_yaml_source(payload.content.as_bytes())
         .await?;
-    Ok(StatusCode::OK)
+    source_state(&state, id).await
 }
 
 #[utoipa::path(
@@ -561,8 +565,8 @@ pub(super) async fn fetch_yaml(
     }
     let response = state.proxy_client.safe_get(&payload.url, None).await?;
     let bytes = response.bytes_limited(MAX_WASM_BYTES).await?;
-    state.install_yaml_source(&bytes).await?;
-    Ok(StatusCode::OK)
+    let id = state.install_yaml_source(&bytes).await?;
+    source_state(&state, id).await
 }
 
 #[utoipa::path(
@@ -582,7 +586,37 @@ pub(super) async fn reload_source_handler(
     Path(id): Path<i64>,
 ) -> Result<impl IntoResponse, AppError> {
     state.reload_source(id).await?;
-    Ok(StatusCode::OK)
+    source_state(&state, id).await
+}
+
+async fn source_state(state: &AppState, id: i64) -> Result<Json<serde_json::Value>, AppError> {
+    let source = state.service.get_source(id).await?;
+    Ok(Json(json!({ "id": id, "status": source.status })))
+}
+
+#[utoipa::path(
+    post, path = "/rest/sources/{id}/approve_unrestricted",
+    params(("id" = i64, Path, description = "Source ID")),
+    responses(
+        (status = 200, description = "Unrestricted access approved; returns the source's status"),
+        (status = 400, description = "The source does not ask for unrestricted access"),
+        (status = 401, description = "Not authenticated"),
+        (status = 403, description = "Insufficient permissions"),
+        (status = 404, description = "Source not found"),
+    ),
+    security(("session" = [])),
+    tag = "sources"
+)]
+pub(super) async fn approve_unrestricted(
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceInstall>,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<impl IntoResponse, AppError> {
+    state
+        .service
+        .approve_unrestricted_access(id, user.id)
+        .await?;
+    source_state(&state, id).await
 }
 
 #[utoipa::path(
@@ -858,7 +892,8 @@ pub(super) async fn toggle_source_enabled(
     Json(body): Json<ToggleEnabledRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     svc.toggle_source_enabled(source_id, body.enabled).await?;
-    Ok(Json(json!({})))
+    let source = svc.get_source(source_id).await?;
+    Ok(Json(json!({ "id": source_id, "status": source.status })))
 }
 
 #[utoipa::path(
@@ -1318,7 +1353,7 @@ pub(super) async fn install_from_repo_handler(
     let id = state
         .install_source_from_repo(payload.repo_id, &payload.extension_id, Some(user.id))
         .await?;
-    Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+    Ok((StatusCode::CREATED, source_state(&state, id).await?))
 }
 
 #[utoipa::path(
@@ -1353,7 +1388,10 @@ pub(super) async fn update_from_repo_handler(
             Some(user.id),
         )
         .await?;
-    Ok(Json(json!({ "ok": true })))
+    let source = state.service.get_source(source_id).await?;
+    Ok(Json(
+        json!({ "ok": true, "id": source_id, "status": source.status }),
+    ))
 }
 
 #[cfg(test)]
@@ -1383,6 +1421,8 @@ mod tests {
                 browser_enabled: true,
                 download_concurrency: None,
                 circuit_state: None,
+                status: "on".into(),
+                load_error: None,
                 icon: None,
                 description: None,
                 languages: None,

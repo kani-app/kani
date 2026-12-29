@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, name FROM sources WHERE enabled = 1 AND deleted_at IS NULL AND (favourited = 1 OR ? = 0)",
+  "query": "SELECT s.id, s.name FROM sources s JOIN source_status st ON st.id = s.id WHERE st.status IN ('on', 'failed') AND (s.favourited = 1 OR ? = 0)",
   "describe": {
     "columns": [
       {
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "b3494a38af63a3316835e1f7e1df13af5afc62f7036752e7c5c6edd953dd99e9"
+  "hash": "f6b98fad67e9858d30165e8595f56166cb8ec712775c904dc685a78ddcd66f57"
 }

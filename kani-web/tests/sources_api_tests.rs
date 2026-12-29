@@ -375,3 +375,73 @@ async fn a_host_that_cannot_be_granted_is_refused_and_nothing_is_stored() {
         .unwrap();
     assert_eq!(body_json(res).await["hosts"], serde_json::json!([]));
 }
+
+#[tokio::test]
+async fn an_unrestricted_source_runs_only_after_an_installer_approves_it() {
+    let (app, cookie, state) = common::admin_app_with_state().await;
+    let installed = body_json(
+        app.clone()
+            .oneshot(wasm_upload(Some(&cookie), &fixture_wasm()))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(installed["status"], "needs_approval");
+    let id = installed["id"].as_i64().unwrap();
+    let toggled = body_json(
+        app.clone()
+            .oneshot(common::authed_patch(
+                &format!("/rest/sources/{id}/toggle_enabled"),
+                &cookie,
+                serde_json::json!({ "enabled": true }),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(toggled["status"], "needs_approval");
+    let path = format!("/rest/sources/{id}/approve_unrestricted");
+
+    let anonymous = app
+        .clone()
+        .oneshot(common::post_json(&path, serde_json::json!({})))
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    let (name, password) = common::create_regular_user(&state, "reader").await;
+    let reader = common::login(&app, name, password).await;
+    let refused = app
+        .clone()
+        .oneshot(authed_post(&path, &reader, serde_json::json!({})))
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    assert!(!state.service.sources.contains_key(id));
+
+    let approved = app
+        .clone()
+        .oneshot(authed_post(&path, &cookie, serde_json::json!({})))
+        .await
+        .unwrap();
+    assert_eq!(approved.status(), StatusCode::OK);
+    assert_eq!(body_json(approved).await["status"], "on");
+    assert!(state.service.sources.contains_key(id));
+    let approver: Option<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM audit_log WHERE action = 'source.approve_unrestricted'",
+    )
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    assert!(approver.is_some(), "the audit log names who approved it");
+
+    let plain = kani_shared_test::insert_source(&state.db, "plain").await;
+    let nothing_to_approve = app
+        .oneshot(authed_post(
+            &format!("/rest/sources/{plain}/approve_unrestricted"),
+            &cookie,
+            serde_json::json!({}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(nothing_to_approve.status(), StatusCode::BAD_REQUEST);
+}

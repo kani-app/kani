@@ -84,7 +84,8 @@ place makes previously encrypted values unreadable. Never improvise a rotation b
 
 WASM prevents direct host filesystem access, but extensions intentionally receive networking,
 parsing, cache, preference, extraction, and optional scripting capabilities. An extension with
-`unrestricted_http` is not restricted to its declared base host. Browser-based sources send
+`unrestricted_http` is not restricted to its declared base host, so the server does not run it until
+someone with the `source:install` permission approves it. Browser-based sources send
 extension-authored JavaScript to the solver, which executes it in a browser holding a per-source
 profile — so the solver must stay private, and `KANI_SOLVER_SECRET` should be set whenever anything
 else can route to it. Use the `ghcr.io/kani-app/flaresolverr` image: its browser refuses private,

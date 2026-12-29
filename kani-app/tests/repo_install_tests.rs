@@ -836,6 +836,25 @@ async fn added_repo(ext_id: &str) -> (kani_app::service::AppService, i64) {
 }
 
 #[tokio::test]
+async fn updating_a_disabled_source_from_its_repository_leaves_it_off() {
+    let ext_id = unique_ext_id();
+    let (svc, repo) = added_repo(&ext_id).await;
+    let id = svc
+        .install_source_from_repo(repo, &ext_id, None)
+        .await
+        .unwrap();
+    assert!(svc.sources.contains_key(id));
+    svc.toggle_source_enabled(id, false).await.unwrap();
+
+    svc.update_source_from_repo(repo, &ext_id, id, None)
+        .await
+        .unwrap();
+
+    assert_eq!(svc.get_source(id).await.unwrap().status, "off");
+    assert!(!svc.sources.contains_key(id));
+}
+
+#[tokio::test]
 async fn a_cached_index_that_no_longer_verifies_is_never_used() {
     let ext_id = unique_ext_id();
 

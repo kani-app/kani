@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT s.id, s.name, s.version, s.base_url, s.enabled, s.favourited, s.unrestricted_http, s.browser_enabled, s.download_concurrency, s.icon, s.description, s.languages, s.schema_version, scb.state as circuit_state FROM sources s LEFT JOIN source_circuit_breakers scb ON scb.source_id = s.id WHERE s.id = ?",
+  "query": "SELECT s.id, s.name, s.version, s.base_url, s.enabled, s.favourited, s.unrestricted_http, s.browser_enabled, s.download_concurrency, s.icon, s.description, s.languages, s.schema_version, s.load_error, st.status AS \"status!: String\", scb.state as circuit_state FROM sources s JOIN source_status st ON st.id = s.id LEFT JOIN source_circuit_breakers scb ON scb.source_id = s.id WHERE s.deleted_at IS NULL LIMIT 1000",
   "describe": {
     "columns": [
       {
@@ -69,13 +69,23 @@
         "type_info": "Integer"
       },
       {
-        "name": "circuit_state",
+        "name": "load_error",
         "ordinal": 13,
+        "type_info": "Text"
+      },
+      {
+        "name": "status!: String",
+        "ordinal": 14,
+        "type_info": "Text"
+      },
+      {
+        "name": "circuit_state",
+        "ordinal": 15,
         "type_info": "Text"
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 0
     },
     "nullable": [
       false,
@@ -91,8 +101,10 @@
       true,
       true,
       false,
+      true,
+      false,
       true
     ]
   },
-  "hash": "01012e076bfbe3ea91ef8891f733460b882c89abc003f494053bcf93e55a3832"
+  "hash": "304ba3c43b6bc6fed78d75546f9f97f3b8c9e86c56cbfdd1102ca4c1094d51a9"
 }

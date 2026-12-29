@@ -299,6 +299,7 @@ const RESET_COLUMNS: &[&str] = &[
     "load_error",
     "browser_enabled",
     "local_hosts",
+    "unrestricted_approved",
 ];
 const KEPT_COLUMNS: &[&str] = &[
     "id",
@@ -318,7 +319,8 @@ async fn configured_source(db: &sqlx::SqlitePool) -> i64 {
     let id = insert_source(db, "configured").await;
     sqlx::query(
         "UPDATE sources SET enabled = 1, favourited = 1, download_concurrency = 7, \
-         load_error = 'broken', browser_enabled = 0, local_hosts = '[\"nas.lan:80\"]' WHERE id = ?",
+         load_error = 'broken', browser_enabled = 0, unrestricted_approved = 1, \
+         local_hosts = '[\"nas.lan:80\"]' WHERE id = ?",
     )
     .bind(id)
     .execute(db)

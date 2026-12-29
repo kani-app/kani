@@ -3,39 +3,17 @@
 //! A WASM source across the paths that load its artifact: install, reload, and a restart of the
 //! service over the same data directory.
 
+mod common;
+use common::{fixture_wasm, start_in as start};
+
 use kani_app::service::AppService;
 use std::path::Path;
 
-fn fixture_wasm() -> Vec<u8> {
-    std::fs::read(
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .join("wasm_sources")
-            .join("fixture.wasm"),
-    )
-    .expect("wasm_sources/fixture.wasm: cargo run -p kani-cli -- build kani-fixture-source")
-}
-
-async fn start(data_dir: &Path) -> AppService {
-    let svc = AppService::new(data_dir).await.unwrap();
-    let wasm = data_dir.join("wasm");
-    let library = data_dir.join("library");
-    std::fs::create_dir_all(&wasm).unwrap();
-    std::fs::create_dir_all(&library).unwrap();
-    let (wasm, library) = (wasm.to_string_lossy(), library.to_string_lossy());
-    let unchanged = svc.settings.read().await.wasm_storage_path == Path::new(wasm.as_ref());
-    sqlx::query("UPDATE settings SET wasm_storage_path = ?, library_path = ?")
-        .bind(wasm.as_ref())
-        .bind(library.as_ref())
-        .execute(&svc.db)
-        .await
-        .unwrap();
-    if unchanged {
-        return svc;
-    }
-    drop(svc);
-    AppService::new(data_dir).await.unwrap()
+async fn install_approved(svc: &AppService) -> i64 {
+    let user = common::insert_user(&svc.db, "installer").await;
+    let id = svc.install_wasm_source(&fixture_wasm()).await.unwrap();
+    svc.approve_unrestricted_access(id, user).await.unwrap();
+    id
 }
 
 async fn load_problems(svc: &AppService) -> Vec<String> {
@@ -54,7 +32,7 @@ async fn an_installed_wasm_source_survives_reload_and_restart() {
     let dir = tempfile::tempdir().unwrap();
     let svc = start(dir.path()).await;
 
-    let id = svc.install_wasm_source(&fixture_wasm()).await.unwrap();
+    let id = install_approved(&svc).await;
     svc.reload_source(id).await.unwrap();
     drop(svc);
 
@@ -92,7 +70,7 @@ async fn cache_something(svc: &AppService, extension_id: &str) {
 async fn a_row_left_stale_by_an_interrupted_install_is_reconciled_at_startup() {
     let dir = tempfile::tempdir().unwrap();
     let svc = start(dir.path()).await;
-    let id = svc.install_wasm_source(&fixture_wasm()).await.unwrap();
+    let id = install_approved(&svc).await;
     let installed = svc.get_source(id).await.unwrap();
     leave_row_stale(&svc, id).await;
     cache_something(&svc, &installed.name).await;
@@ -124,7 +102,7 @@ async fn a_row_left_stale_by_an_interrupted_install_is_reconciled_at_startup() {
 async fn a_reload_reconciles_a_stale_row_and_clears_its_cache() {
     let svc_dir = tempfile::tempdir().unwrap();
     let svc = start(svc_dir.path()).await;
-    let id = svc.install_wasm_source(&fixture_wasm()).await.unwrap();
+    let id = install_approved(&svc).await;
     let installed = svc.get_source(id).await.unwrap();
     leave_row_stale(&svc, id).await;
     cache_something(&svc, &installed.name).await;
@@ -153,7 +131,7 @@ async fn a_reload_reconciles_a_stale_row_and_clears_its_cache() {
 async fn a_file_declaring_another_sources_id_is_not_loaded_under_its_row() {
     let dir = tempfile::tempdir().unwrap();
     let svc = start(dir.path()).await;
-    let id = svc.install_wasm_source(&fixture_wasm()).await.unwrap();
+    let id = install_approved(&svc).await;
     let installed = svc.get_source(id).await.unwrap();
     let wasm = dir.path().join("wasm");
     std::fs::copy(
@@ -378,7 +356,7 @@ async fn stays_deleted(ext: &str) {
     };
     let dir = tempfile::tempdir().unwrap();
     let svc = start(dir.path()).await;
-    let user = kani_shared_test::insert_user(&svc.db, "admin").await;
+    let user = common::insert_user(&svc.db, "admin").await;
     let id = match ext {
         "yaml" => svc.install_yaml_source(&bytes).await.unwrap(),
         _ => svc.install_wasm_source(&bytes).await.unwrap(),
@@ -417,7 +395,7 @@ async fn interrupted_reinstall(format: kani_core::file_storage::ArtifactFormat, 
     let yaml = fixture_yaml("0.0.1");
     let dir = tempfile::tempdir().unwrap();
     let svc = start(dir.path()).await;
-    let user = kani_shared_test::insert_user(&svc.db, "admin").await;
+    let user = common::insert_user(&svc.db, "admin").await;
     let id = svc.install_yaml_source(yaml.as_bytes()).await.unwrap();
     svc.delete_source(id, user).await.unwrap();
     let wasm = fixture_wasm();
@@ -432,7 +410,16 @@ async fn interrupted_reinstall(format: kani_core::file_storage::ArtifactFormat, 
     let svc = start(dir.path()).await;
     let completes = !matches!(crash, Crash::CorruptStaged);
     assert_eq!(deleted_at(&svc).await.is_none(), completes, "{crash:?}");
-    assert_eq!(svc.sources.contains_key(id), completes, "{crash:?}");
+    if completes {
+        let expected = match format {
+            ArtifactFormat::Yaml => "on",
+            ArtifactFormat::Wasm => "needs_approval",
+        };
+        assert_eq!(svc.get_source(id).await.unwrap().status, expected);
+        assert_eq!(svc.sources.contains_key(id), expected == "on", "{crash:?}");
+    } else {
+        assert!(!svc.sources.contains_key(id), "{crash:?}");
+    }
 }
 
 #[tokio::test]
