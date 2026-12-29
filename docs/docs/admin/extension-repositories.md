@@ -32,9 +32,9 @@ Ed25519 key. This is deployment trust, not an assertion that any arbitrary URL i
 
 ## Browse, install, and update
 
-Kani refreshes every repository once a day; refresh one yourself to fetch its index at once. Browse its extensions and review version,
-description, language, content rating, network access, minimum Kani version, and required
-capabilities before installing.
+Kani refreshes every repository once a day; refresh one yourself to fetch its index at once. Browse
+its extensions and review version, description, language, content rating, network access, minimum
+Kani version, and required capabilities before installing.
 
 Kani verifies the index signature, artifact URL policy, digest, author signature, compatibility,
 and capabilities before replacing files or database state. An update failure leaves the existing
