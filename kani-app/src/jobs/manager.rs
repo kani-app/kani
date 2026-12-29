@@ -5,11 +5,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dashmap::DashMap;
-use tokio::sync::{Mutex, Notify, Semaphore};
+use tokio::sync::{Mutex, Notify, OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{Result, ServiceError};
 use crate::events::AppEvent;
+use crate::ids::ChapterId;
 use crate::jobs::claim::{self, DownloadClaim};
 use crate::jobs::error::{DownloadErrorKind, JobError};
 use crate::jobs::framework::{
@@ -132,6 +133,19 @@ impl Ord for QueuedJob {
 impl PartialOrd for QueuedJob {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
+    }
+}
+
+/// The slots one running job occupies. Releasing them wakes the dispatcher, which can then use them.
+struct JobSlots {
+    permits: Vec<OwnedSemaphorePermit>,
+    notify: Arc<Notify>,
+}
+
+impl Drop for JobSlots {
+    fn drop(&mut self) {
+        self.permits.clear();
+        self.notify.notify_one();
     }
 }
 
@@ -490,6 +504,81 @@ impl JobManager {
         });
     }
 
+    /// Takes the first queued job whose global, type, and source slots are all free.
+    ///
+    /// Jobs that must wait are passed over and keep their place in the queue.
+    async fn take_runnable(
+        pool: &sqlx::sqlite::SqlitePool,
+        queue: &Mutex<BinaryHeap<QueuedJob>>,
+        global_semaphore: &Arc<Semaphore>,
+        type_configs: &HashMap<&'static str, JobTypeConfig>,
+        notify: &Arc<Notify>,
+        concurrency: &ConcurrencyConfig,
+        per_source_semaphores: &DashMap<i64, Arc<Semaphore>>,
+    ) -> Option<(QueuedJob, JobSlots)> {
+        let global = Arc::clone(global_semaphore).try_acquire_owned().ok()?;
+        let mut queue = queue.lock().await;
+        let mut waiting = Vec::new();
+        let mut runnable = None;
+        while let Some(queued) = queue.pop() {
+            let mut gates = Vec::with_capacity(2);
+            if let Some(config) = type_configs.get(queued.job.job_type()) {
+                gates.push(Arc::clone(&config.semaphore));
+            }
+            if let Some(sid) = queued.source_id {
+                gates.push(
+                    Self::source_semaphore(pool, sid, concurrency, per_source_semaphores).await,
+                );
+            }
+            let permits: std::result::Result<Vec<_>, _> = gates
+                .into_iter()
+                .map(Semaphore::try_acquire_owned)
+                .collect();
+            match permits {
+                Ok(permits) => {
+                    runnable = Some((queued, permits));
+                    break;
+                }
+                Err(_) => waiting.push(queued),
+            }
+        }
+        queue.extend(waiting);
+        drop(queue);
+
+        let (queued, mut permits) = runnable?;
+        permits.push(global);
+        let slots = JobSlots {
+            permits,
+            notify: Arc::clone(notify),
+        };
+        Some((queued, slots))
+    }
+
+    async fn source_semaphore(
+        pool: &sqlx::sqlite::SqlitePool,
+        source_id: i64,
+        concurrency: &ConcurrencyConfig,
+        per_source_semaphores: &DashMap<i64, Arc<Semaphore>>,
+    ) -> Arc<Semaphore> {
+        if let Some(existing) = per_source_semaphores.get(&source_id) {
+            return Arc::clone(&existing);
+        }
+        let limit = sqlx::query_scalar!(
+            "SELECT download_concurrency FROM sources WHERE id = ?",
+            source_id
+        )
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .flatten()
+        .map(|v| v as usize)
+        .unwrap_or(concurrency.per_source_download_concurrency);
+        let created = Arc::new(Semaphore::new(limit));
+        per_source_semaphores.insert(source_id, Arc::clone(&created));
+        created
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn dispatch_ready_jobs(
         pool: &sqlx::sqlite::SqlitePool,
@@ -507,49 +596,24 @@ impl JobManager {
         per_source_semaphores: &Arc<DashMap<i64, Arc<Semaphore>>>,
         circuit_breakers: &Arc<DashMap<i64, crate::jobs::circuit_breaker::CircuitBreaker>>,
     ) {
-        loop {
-            let permit = match global_semaphore.clone().try_acquire_owned() {
-                Ok(p) => p,
-                Err(_) => break,
-            };
-
-            let queued = {
-                let mut q = queue.lock().await;
-                match q.pop() {
-                    Some(j) => j,
-                    None => {
-                        drop(permit);
-                        break;
-                    }
-                }
-            };
-
+        while let Some((queued, slots)) = Self::take_runnable(
+            pool,
+            queue,
+            global_semaphore,
+            type_configs,
+            notify,
+            concurrency,
+            per_source_semaphores,
+        )
+        .await
+        {
             let job_id = queued.job.id();
             let job_type = queued.job.job_type();
             let description = queued.job.description();
-            let priority = queued.job.priority();
             let source_id = queued.source_id;
             let retry_params_opt = queued.job.retry_params();
             let attempt = queued.job.attempt_count();
             let download_claim = queued.job.download_claim();
-
-            let type_permit = if let Some(cfg) = type_configs.get(job_type) {
-                match cfg.semaphore.clone().try_acquire_owned() {
-                    Ok(p) => Some(p),
-                    Err(_) => {
-                        queue.lock().await.push(QueuedJob {
-                            priority,
-                            created_at: Instant::now(),
-                            source_id,
-                            job: queued.job,
-                        });
-                        drop(permit);
-                        break;
-                    }
-                }
-            } else {
-                None
-            };
 
             if let Some(sid) = source_id {
                 let now = unix_now();
@@ -584,51 +648,9 @@ impl JobManager {
                         message: msg,
                         retryable: false,
                     });
-                    drop(type_permit);
-                    drop(permit);
-                    notify.notify_one();
                     continue;
                 }
             }
-
-            let src_permit = if let Some(sid) = source_id {
-                let sem = {
-                    if let Some(s) = per_source_semaphores.get(&sid) {
-                        Arc::clone(&*s)
-                    } else {
-                        let n = sqlx::query_scalar!(
-                            "SELECT download_concurrency FROM sources WHERE id = ?",
-                            sid
-                        )
-                        .fetch_optional(pool)
-                        .await
-                        .ok()
-                        .flatten()
-                        .flatten()
-                        .map(|v| v as usize)
-                        .unwrap_or(concurrency.per_source_download_concurrency);
-                        let new_sem = Arc::new(Semaphore::new(n));
-                        per_source_semaphores.insert(sid, Arc::clone(&new_sem));
-                        new_sem
-                    }
-                };
-                match sem.clone().try_acquire_owned() {
-                    Ok(p) => Some(p),
-                    Err(_) => {
-                        queue.lock().await.push(QueuedJob {
-                            priority,
-                            created_at: Instant::now(),
-                            source_id,
-                            job: queued.job,
-                        });
-                        drop(type_permit);
-                        drop(permit);
-                        break;
-                    }
-                }
-            } else {
-                None
-            };
 
             let job_cancel = CancellationToken::new();
             let progress = JobProgressReporter::new(job_id, job_type, sse_tx.clone());
@@ -682,10 +704,6 @@ impl JobManager {
             let cb_t = Arc::clone(circuit_breakers);
 
             tokio::spawn(async move {
-                let _permit = permit;
-                let _type_permit = type_permit;
-                let _src_permit = src_permit;
-
                 let result = queued.job.run_erased(ctx).await;
                 let now = unix_now();
 
@@ -864,7 +882,7 @@ impl JobManager {
                 active_t.remove(&job_id);
                 metrics::gauge!("kani_jobs_running").set(active_t.len() as f64);
                 let _ = completion_t.send(job_id);
-                notify_t.notify_one();
+                drop(slots);
 
                 let _ = Self::prune_history(&pool_t, max_history).await;
             });
@@ -1027,6 +1045,35 @@ impl JobManager {
             job,
         });
         self.new_job_notify.notify_one();
+        Ok(())
+    }
+
+    /// Moves a chapter's waiting download to the front of the queue, because someone is waiting for it.
+    pub async fn expedite_chapter(&self, chapter_id: ChapterId) -> Result<()> {
+        let mut q = self.queue.lock().await;
+        let mut moved = None;
+        *q = std::mem::take(&mut *q)
+            .into_iter()
+            .map(|mut item| {
+                if item.job.download_claim() == Some(DownloadClaim::Chapter(chapter_id.0)) {
+                    item.priority = JobPriority::Urgent;
+                    moved = Some(item.job.id());
+                }
+                item
+            })
+            .collect();
+        drop(q);
+
+        if let Some(id) = moved {
+            let id = id.to_string();
+            sqlx::query!(
+                "UPDATE jobs SET priority = ? WHERE id = ?",
+                JobPriority::Urgent as i64,
+                id
+            )
+            .execute(&self.pool)
+            .await?;
+        }
         Ok(())
     }
 

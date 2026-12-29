@@ -36,6 +36,11 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Queued downloads start as soon as the previous one ends. Each used to wait up to 10 seconds, and one
+  busy source held up the downloads and scans of every other source.
+- Opening a chapter that is queued for download waits for it, and moves it to the front of the queue.
+  It used to say "No pages found". A chapter that cannot be loaded now says so and offers a retry.
+- The Read button on a series says "Start Reading" or "Continue Reading" again.
 - `kani-web --help` and `--version` print and exit. They used to start the server, as did any mistyped
   argument; unknown arguments are now refused.
 - Favourite sources are kept per user. Marking one changed it for everyone, including which sources

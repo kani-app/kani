@@ -113,6 +113,52 @@ pub mod test_jobs {
         }
     }
 
+    /// A job that occupies one of a source's slots for a while.
+    #[derive(serde::Serialize, serde::Deserialize)]
+    pub struct SourceTestJob {
+        id: JobId,
+        source_id: i64,
+        name: String,
+        sleep_ms: u64,
+    }
+
+    impl SourceTestJob {
+        pub fn new(source_id: i64, name: impl Into<String>, duration: Duration) -> Self {
+            Self {
+                id: JobId::new_v4(),
+                source_id,
+                name: name.into(),
+                sleep_ms: duration.as_millis() as u64,
+            }
+        }
+    }
+
+    impl BackgroundJob for SourceTestJob {
+        const JOB_TYPE: &'static str = "test_source_job";
+        type Output = ();
+
+        fn id(&self) -> JobId {
+            self.id
+        }
+
+        fn description(&self) -> String {
+            self.name.clone()
+        }
+
+        fn priority(&self) -> JobPriority {
+            JobPriority::High
+        }
+
+        fn source_id(&self) -> Option<i64> {
+            Some(self.source_id)
+        }
+
+        async fn run(self: Box<Self>, _ctx: JobContext) -> Result<(), JobError> {
+            tokio::time::sleep(Duration::from_millis(self.sleep_ms)).await;
+            Ok(())
+        }
+    }
+
     /// A download job that always fails, exercising the source circuit breaker.
     #[derive(serde::Serialize, serde::Deserialize, Clone)]
     pub struct FailingDownloadJob {

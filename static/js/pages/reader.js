@@ -11,6 +11,7 @@ import { registerShortcuts, getShortcuts, setF1Override } from '../shortcuts.js'
 import { createEmptyState } from '../components/empty-state.js';
 import { loadReaderPrefs, setReaderPref, cancelReaderPrefsSync } from '../reader-prefs.js';
 import { createReaderEngine } from './reader/engine.js';
+import { awaitChapterDownload } from './reader/chapter-download.js';
 import { createSlideshow } from './reader/slideshow.js';
 import { createChromeVisibility } from './reader/chrome-visibility.js';
 import { createIndicatorBar } from '../components/reader/indicator-bar.js';
@@ -235,6 +236,7 @@ export async function init(container, { id }) {
     hasServerAnalysis: false,
     serverDoublePages: new Set(),
     chapterInfo:  {},
+    loadFailed:   false,
     scrollObs:    null,
     loaded:       new Set(),
     failed:       new Set(),
@@ -319,86 +321,43 @@ export async function init(container, { id }) {
   }
 
   /**
+   * Downloads a chapter behind an overlay that offers a retry if it fails.
+   *
+   * @param {number} chId
+   * @param {() => void} onLeave runs when the reader gives up on the chapter
+   * @returns {Promise<boolean>} whether the chapter can now be opened
+   */
+  async function _ensureDownloaded(chId, onLeave) {
+    const leaving = new AbortController();
+    _cleanup.push(() => leaving.abort());
+    const leave = () => { leaving.abort(); onLeave(); };
+
+    clearChapterProgress(chId);
+    const outcome = await awaitChapterDownload({
+      requestDownload: () => api.downloadChapter(chId),
+      isDownloaded: () => api.getChapterPages(chId).then(() => true, () => false),
+      getProgress: () => /** @type {any} */ (getState('chaptersProgress').get(chId)),
+      onProgressChange: (fn) => subscribe('chaptersProgress', fn),
+      show: (progress) => _dlOverlay.showLoading({ progress, onCancel: leave }),
+      signal: leaving.signal,
+    });
+    if (outcome === 'completed') return true;
+    if (leaving.signal.aborted) return false;
+    return new Promise((resolve) => {
+      leaving.signal.addEventListener('abort', () => resolve(false), { once: true });
+      _dlOverlay.showError({
+        status: outcome,
+        onRetry: () => resolve(_ensureDownloaded(chId, onLeave)),
+        onBack: leave,
+      });
+    });
+  }
+
+  /**
    * Navigate to a different chapter, optionally landing on a specific page.
    * @param {number} chId
    * @param {number} [targetPage] — 0-based page index to jump to on arrival
    */
-  /** Silence from a download this long means asking the server outright. */
-  const DOWNLOAD_STALL_MS = 20000;
-
-  /**
-   * Shows the download overlay for `chId` and settles once the download does.
-   *
-   * Shared by both ways into an undownloaded chapter — opening the reader on
-   * one, and paging into one — so they behave identically. `onCancel` runs when
-   * the reader is dismissed from the overlay.
-   *
-   * @param {number} chId
-   * @param {{ onCancel: () => void, started?: Promise<boolean> }} handlers
-   * @returns {Promise<'completed'|'failed'|'cancelled'|'aborted'|'unmounted'>}
-   */
-  function _awaitChapterDownload(chId, { onCancel, started }) {
-    return new Promise((resolve) => {
-      let done = false;
-      let stall = /** @type {any} */ (null);
-      /** @param {'completed'|'failed'|'cancelled'|'aborted'|'unmounted'} outcome */
-      const finish = (outcome) => {
-        if (done) return;
-        done = true;
-        clearTimeout(stall);
-        unsub();
-        resolve(outcome);
-      };
-
-      // A download the server declines to retry emits no terminal event, so a
-      // silent stretch is resolved by asking for the pages directly rather than
-      // waiting on an event that is not coming.
-      const armStall = () => {
-        clearTimeout(stall);
-        stall = setTimeout(async () => {
-          if (done) return;
-          try {
-            await api.getChapterPages(chId);
-            finish('completed');
-          } catch {
-            finish('failed');
-          }
-        }, DOWNLOAD_STALL_MS);
-      };
-      const showDl = (/** @type {any} */ p) => _dlOverlay.showLoading({
-        progress: p,
-        onCancel: () => { finish('aborted'); onCancel(); },
-      });
-
-      const apply = (/** @type {Map<number,any>} */ map) => {
-        if (done) { unsub(); return; }
-        if (!pagesEl.isConnected) { finish('unmounted'); return; }
-        const p = map.get(chId);
-        if (!p) return;
-        if (p.status === 'completed' || p.status === 'failed' || p.status === 'cancelled') {
-          finish(p.status);
-          return;
-        }
-        armStall();
-        showDl(p);
-      };
-
-      showDl(/** @type {any} */ (getState('chaptersProgress').get(chId)) ?? null);
-      armStall();
-      const unsub = subscribe('chaptersProgress', apply);
-
-      // A fast download can settle between the request that started it and this
-      // subscription, and `subscribe` reports only later changes.
-      apply(getState('chaptersProgress'));
-
-      // A refused request emits no progress event, so waiting on one alone
-      // would hold the overlay open indefinitely.
-      started?.then((ok) => { if (!ok) finish('failed'); });
-
-      _cleanup.push(() => { done = true; unsub(); });
-    });
-  }
-
   async function _navigateChapter(chId, targetPage) {
     _pendingBarsVisible = _chrome.isBarsVisible() && !_isFinePointer();
     const suffix = targetPage != null && targetPage > 0 ? `?page=${targetPage}` : '';
@@ -414,40 +373,9 @@ export async function init(container, { id }) {
       }
     }
 
-    clearChapterProgress(chId);
-    const started = api.downloadChapter(chId).then(() => true, () => false);
-
     const _dismiss = () => { _dlOverlay.hide(); _engine.render(); };
-    const outcome = await _awaitChapterDownload(chId, { onCancel: _dismiss, started });
-
-    if (outcome === 'completed') {
-      navigate(`/reader/${chId}${suffix}`);
-      return;
-    }
-    if (outcome === 'failed' || outcome === 'cancelled') {
-      _dlOverlay.showError({
-        status: outcome,
-        onRetry: () => _navigateChapter(chId),
-        onBack: _dismiss,
-      });
-    }
+    if (await _ensureDownloaded(chId, _dismiss)) navigate(`/reader/${chId}${suffix}`);
   }
-
-  /**
-   * Download the current chapter with a progress overlay, resolving with the
-   * page manifest once complete. Used when the reader is opened directly on a
-   * chapter that has not been downloaded yet.
-   * @returns {Promise<any>}
-   */
-  async function _downloadCurrentChapter() {
-    clearChapterProgress(chapterId);
-    const started = api.downloadChapter(chapterId).then(() => true, () => false);
-    const outcome = await _awaitChapterDownload(chapterId, { onCancel: _navigateToManga, started });
-    _dlOverlay.hide();
-    if (outcome === 'completed') return api.getChapterPages(chapterId);
-    throw new Error(outcome);
-  }
-
 
   /** Callbacks invoked each time the side panel opens — avoids MutationObserver hacks. */
   const _panelOpenCallbacks = /** @type {Array<() => void>} */ ([]);
@@ -746,6 +674,16 @@ export async function init(container, { id }) {
     _cleanup.push(() => { try { screen.orientation.unlock(); } catch { } });
   }
 
+  _destroyFn = () => {
+    if (_prefs) cancelReaderPrefsSync(_prefs);
+    _chrome.destroy();
+    if (state.pages.length > 0 && state.currentPage !== _lastReportedPage) {
+      api.setChapterProgress(chapterId, state.currentPage).catch(() => {});
+    }
+    document.body.classList.remove('overflow-hidden');
+    for (const fn of _cleanup) fn();
+    container.innerHTML = '';
+  };
 
   try {
     let data;
@@ -753,7 +691,9 @@ export async function init(container, { id }) {
       data = await api.getChapterPages(chapterId);
     } catch (err) {
       if (/** @type {any} */ (err)?.status !== 404) throw err;
-      data = await _downloadCurrentChapter();
+      if (!(await _ensureDownloaded(chapterId, _navigateToManga))) return;
+      _dlOverlay.hide();
+      data = await api.getChapterPages(chapterId);
     }
 
     state.pages = Array.isArray(data?.pages)
@@ -1016,7 +956,7 @@ export async function init(container, { id }) {
       hasNext: !!data?.next_chapter_id,
     });
   } catch {
-    pagesEl.innerHTML = `<div class="flex items-center justify-center min-h-full"><p class="text-danger text-sm">${t('reader.error.chapter')}</p></div>`;
+    state.loadFailed = true;
   }
 
   _applyDoublePageVisibility();
@@ -1044,17 +984,6 @@ export async function init(container, { id }) {
     }, 1000);
     _cleanup.push(() => clearTimeout(_downloadAheadTimer));
   }
-
-  _destroyFn = () => {
-    if (_prefs) cancelReaderPrefsSync(_prefs);
-    _chrome.destroy();
-    if (state.currentPage !== _lastReportedPage) {
-      api.setChapterProgress(chapterId, state.currentPage).catch(() => {});
-    }
-    document.body.classList.remove('overflow-hidden');
-    for (const fn of _cleanup) fn();
-    container.innerHTML = '';
-  };
 }
 
 /** @param {HTMLElement} _container */

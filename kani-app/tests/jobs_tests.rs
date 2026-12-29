@@ -1,12 +1,13 @@
 use crate::common;
 use common::{insert_chapter, insert_manga, insert_source, start_mock_page_server, test_service};
+use kani_app::events::AppEvent;
 use kani_app::jobs::BackgroundJob;
 use kani_app::jobs::JobId;
 use kani_app::jobs::audit_prune::AuditPruneJob;
 use kani_app::jobs::download::MangaDownloadAllJob;
 use kani_app::jobs::import_dedup::ImportDedupJob;
 use kani_app::jobs::pending_delete_retry::PendingDeleteRetryJob;
-use kani_app::jobs::test_jobs::{FailingDownloadJob, SlowTestJob, TestJob};
+use kani_app::jobs::test_jobs::{FailingDownloadJob, SlowTestJob, SourceTestJob, TestJob};
 use kani_app::jobs::trash_purge::TrashPurgeJob;
 use kani_app::jobs::v8_reap::V8ReapJob;
 use kani_app::jobs::webhook_delivery::WebhookDeliveryJob;
@@ -606,4 +607,97 @@ async fn a_finished_download_records_its_pages_moves_reading_positions_and_fires
         assert!(body.contains(expected), "{body}");
     }
     assert_eq!(receiver.hits("/hook"), 1);
+}
+
+/// Well under the dispatcher's 10-second poll, so only a prompt wake-up can meet it.
+const PROMPT: Duration = Duration::from_secs(5);
+
+async fn names_started(
+    events: &mut tokio::sync::broadcast::Receiver<AppEvent>,
+    count: usize,
+) -> Vec<String> {
+    let mut names = Vec::new();
+    while names.len() < count {
+        let event = tokio::time::timeout(PROMPT, events.recv())
+            .await
+            .unwrap_or_else(|_| panic!("only {names:?} started in time"))
+            .unwrap();
+        if let AppEvent::JobStarted { description, .. } = event {
+            names.push(description);
+        }
+    }
+    names
+}
+
+#[tokio::test]
+async fn jobs_on_one_source_run_in_order_without_a_pause() {
+    let svc = test_service().await;
+    let source = insert_source(&svc.db, "busy").await;
+    let mut events = svc.refresh_tx.subscribe();
+    for name in ["first", "second", "third"] {
+        let job = SourceTestJob::new(source, name, Duration::from_millis(20));
+        svc.job_manager.submit(job).await.unwrap();
+    }
+
+    assert_eq!(
+        names_started(&mut events, 3).await,
+        ["first", "second", "third"]
+    );
+}
+
+#[tokio::test]
+async fn a_busy_source_does_not_hold_up_another_source() {
+    let svc = test_service().await;
+    let busy = insert_source(&svc.db, "busy").await;
+    let idle = insert_source(&svc.db, "idle").await;
+    let mut events = svc.refresh_tx.subscribe();
+    let long = Duration::from_secs(60);
+    for name in ["running", "waiting"] {
+        let job = SourceTestJob::new(busy, name, long);
+        svc.job_manager.submit(job).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let job = SourceTestJob::new(idle, "elsewhere", long);
+    svc.job_manager.submit(job).await.unwrap();
+
+    assert_eq!(
+        names_started(&mut events, 2).await,
+        ["running", "elsewhere"]
+    );
+}
+
+#[tokio::test]
+async fn asking_for_a_queued_chapter_again_moves_it_to_the_front() {
+    let svc = test_service().await;
+    let source = insert_source(&svc.db, "busy").await;
+    let manga = insert_manga(&svc.db, source, "m", "Series").await;
+    let blocker = SourceTestJob::new(source, "running", Duration::from_millis(400));
+    let mut events = svc.refresh_tx.subscribe();
+    svc.job_manager.submit(blocker).await.unwrap();
+    assert_eq!(names_started(&mut events, 1).await, ["running"]);
+    let mut chapters = Vec::new();
+    for number in 1..=3 {
+        let id = insert_chapter(&svc.db, manga, &format!("c{number}"), f64::from(number)).await;
+        svc.download_chapter(id).await.unwrap();
+        chapters.push(id);
+    }
+    let wanted = chapters[2];
+
+    let refusal = svc.download_chapter(wanted).await.unwrap_err();
+
+    assert!(
+        refusal.to_string().contains("in progress"),
+        "got {refusal:?}"
+    );
+    assert_eq!(
+        names_started(&mut events, 1).await,
+        [format!("Download chapter {wanted} (Series)")]
+    );
+    let queued: Vec<i64> = sqlx::query_scalar(
+        "SELECT priority FROM jobs WHERE job_type = 'chapter_download' ORDER BY priority DESC",
+    )
+    .fetch_all(&svc.db)
+    .await
+    .unwrap();
+    assert_eq!(queued[..3], [200, 100, 100]);
 }

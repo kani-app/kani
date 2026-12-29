@@ -717,7 +717,9 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
       pagesEl.className = 'flex-1 overflow-y-auto overflow-x-hidden flex flex-col items-center';
       const emptyWrap = document.createElement('div');
       emptyWrap.className = 'flex items-center justify-center min-h-full';
-      emptyWrap.appendChild(createEmptyState({ title: t('reader.empty.title'), subtitle: t('reader.empty.subtitle') }));
+      emptyWrap.appendChild(createEmptyState(state.loadFailed
+        ? { title: t('reader.error.chapter') }
+        : { title: t('reader.empty.title'), subtitle: t('reader.empty.subtitle') }));
       pagesEl.appendChild(emptyWrap);
       state.loadVersion++;
       return;
