@@ -282,8 +282,9 @@ export async function getBootId() {
 }
 
 
-export async function getSources() {
-  return _req('GET', '/sources');
+/** @param {{ includeRemoved?: boolean }} [opts] */
+export async function getSources({ includeRemoved = false } = {}) {
+  return _req('GET', '/sources', { params: { include_removed: includeRemoved || undefined } });
 }
 
 export async function getSourcesHealth() {

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT COUNT(*) FROM chapters c WHERE c.discovered_at IS NOT NULL",
+  "query": "SELECT COUNT(*) FROM chapters c JOIN manga m ON m.id = c.manga_id WHERE c.discovered_at IS NOT NULL AND m.deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -16,5 +16,5 @@
       false
     ]
   },
-  "hash": "51edf1c300ba669f216a4ce42ec757990b5aa8d80b08308b7506e0f9b89d8385"
+  "hash": "b520f94ea9eeb360592abc294f636978e707bb416739614a86a5dd0c6a90a2bd"
 }

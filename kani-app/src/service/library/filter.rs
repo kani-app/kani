@@ -20,6 +20,8 @@ pub struct LibraryFilter {
     pub hide_completed_status: bool,
     pub source_id: Option<i64>,
     #[serde(default)]
+    pub orphaned: bool,
+    #[serde(default)]
     pub sort_by: MangaSortOrder,
     #[serde(default)]
     pub include_trashed: bool,
@@ -50,6 +52,7 @@ impl Default for LibraryFilter {
             hide_no_unread: false,
             hide_completed_status: false,
             source_id: None,
+            orphaned: false,
             sort_by: MangaSortOrder::default(),
             include_trashed: false,
             manga_id_filter: None,

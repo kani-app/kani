@@ -8,6 +8,8 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The library's Source filter lists removed sources that still have series, and can show the series of
+  every removed source at once.
 - Every source shows its status: on, off, needs approval, or failed with the reason.
 - `POST /rest/sources/{id}/approve_unrestricted`. Sources in the API now include `status` and
   `load_error`, and installing, updating, enabling and reloading a source return its `status`.
@@ -29,6 +31,9 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The Updates page and the list of orphaned series included series in the trash.
+- Removing a series from the orphaned list said it was permanent. It moves to the trash, as it does
+  elsewhere, and can now be undone.
 - The repository page did not recognise an installed source whose name differed from its id.
 - The setup wizard suggested `/library` even when another folder was configured, and continued to the
   next step when saving the folder failed.

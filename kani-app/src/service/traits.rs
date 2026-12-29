@@ -26,6 +26,7 @@ use kani_shared::types::{
 /// Source installation, configuration, discovery, and provider-call boundary.
 pub trait SourceDomain: Send + Sync {
     async fn list_sources(&self) -> Result<Vec<Source>>;
+    async fn list_sources_including_removed(&self) -> Result<Vec<Source>>;
     async fn get_source(&self, id: i64) -> Result<Source>;
     async fn update_source(
         &self,
@@ -77,6 +78,10 @@ pub trait SourceDomain: Send + Sync {
 impl SourceDomain for AppService {
     async fn list_sources(&self) -> Result<Vec<Source>> {
         self.list_sources().await
+    }
+
+    async fn list_sources_including_removed(&self) -> Result<Vec<Source>> {
+        self.list_sources_including_removed().await
     }
 
     async fn get_source(&self, id: i64) -> Result<Source> {
@@ -1295,6 +1300,9 @@ mod tests {
     impl SourceDomain for FixedSources {
         async fn list_sources(&self) -> Result<Vec<Source>> {
             Ok(self.list.clone())
+        }
+        async fn list_sources_including_removed(&self) -> Result<Vec<Source>> {
+            unimplemented!()
         }
         async fn get_source(&self, _id: i64) -> Result<Source> {
             unimplemented!()

@@ -129,6 +129,10 @@ pub(crate) struct LibraryQuery {
     pub hide_completed_status: bool,
     #[garde(skip)]
     pub source_id: Option<i64>,
+    /// `true` = only series whose source was removed
+    #[garde(skip)]
+    #[serde(default)]
+    pub orphaned: bool,
     #[garde(skip)]
     pub collection_id: Option<i64>,
     #[garde(skip)]
