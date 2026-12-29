@@ -541,3 +541,84 @@ async fn a_slow_release_check_does_not_delay_extension_updates() {
     let source = svc.get_source(id).await.unwrap();
     assert_eq!(source.available_version.as_deref(), Some("1.1.0"));
 }
+
+#[tokio::test]
+async fn a_new_maintainer_key_replaces_the_old_one_only_once_confirmed() {
+    let svc = test_service().await;
+    let mut repo = Repo::start("Rotating", "1.0.0").await;
+    let id = repo.add_to(&svc).await;
+    let url = repo.origin.base();
+    let old = repo.maintainer.clone();
+    repo.maintainer = key();
+    repo.publish(Some("2.0.0"));
+    let new = fingerprint(&repo.maintainer);
+
+    for wrong in [None, Some("not-the-key"), Some(fingerprint(&old).as_str())] {
+        match svc.add_repo(&url, wrong, None).await.unwrap() {
+            RepoAddResult::KeyChanged {
+                old_fingerprint,
+                new_fingerprint,
+                ..
+            } => {
+                assert_eq!(old_fingerprint, fingerprint(&old), "{wrong:?}");
+                assert_eq!(new_fingerprint, new, "{wrong:?}");
+            }
+            other => panic!("{wrong:?} was accepted: {other:?}"),
+        }
+        let stored = svc.get_repo(id).await.unwrap().maintainer_key;
+        assert_eq!(stored, pubkey_b64(&old), "{wrong:?}");
+    }
+
+    assert_eq!(repo.add_to(&svc).await, id);
+
+    let stored = svc.get_repo(id).await.unwrap().maintainer_key;
+    assert_eq!(stored, pubkey_b64(&repo.maintainer));
+    let offered = svc.list_repo_extensions(id).await.unwrap();
+    assert_eq!(offered[0].version, "2.0.0");
+    svc.refresh_repo(id, None).await.unwrap();
+    let logged: String =
+        sqlx::query_scalar("SELECT details FROM audit_log WHERE action = 'repo.key_change'")
+            .fetch_one(&svc.db)
+            .await
+            .unwrap();
+    assert!(logged.contains(&fingerprint(&old)), "{logged}");
+    assert!(logged.contains(&new), "{logged}");
+}
+
+#[tokio::test]
+async fn restoring_a_backup_leaves_a_repository_usable() {
+    let svc = test_service().await;
+    let repo = Repo::start("Restored", "1.0.0").await;
+    let id = repo.add_to(&svc).await;
+    let restore = async |zip: &[u8]| {
+        let options = kani_app::RestoreOptions {
+            import_repos: true,
+            ..Default::default()
+        };
+        svc.restore_backup(kani_app::ids::UserId(1), zip, options, None)
+            .await
+            .unwrap();
+    };
+    let backup = svc
+        .export_backup(kani_app::ids::UserId(1), false, None)
+        .await
+        .unwrap();
+    repo.publish(Some("2.0.0"));
+    svc.refresh_repo(id, None).await.unwrap();
+
+    restore(&backup).await;
+
+    let offered = svc.list_repo_extensions(id).await.unwrap();
+    assert_eq!(offered[0].version, "2.0.0");
+
+    sqlx::query("UPDATE repo_trust SET maintainer_key = ? WHERE id = ?")
+        .bind(pubkey_b64(&key()))
+        .bind(id)
+        .execute(&svc.db)
+        .await
+        .unwrap();
+    restore(&backup).await;
+
+    let offered = svc.list_repo_extensions(id).await.unwrap();
+    assert_eq!(offered[0].version, "2.0.0");
+}

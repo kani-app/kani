@@ -129,9 +129,10 @@ impl AppService {
         .await?;
 
         if let Some(row) = existing {
-            if row.maintainer_key != new_key {
-                let old_fp =
-                    fingerprint_from_b64(&row.maintainer_key).map_err(ServiceError::Validation)?;
+            let key_changed = row.maintainer_key != new_key;
+            let old_fp =
+                fingerprint_from_b64(&row.maintainer_key).map_err(ServiceError::Validation)?;
+            if key_changed && confirm_fingerprint != Some(new_fp.as_str()) {
                 return Ok(RepoAddResult::KeyChanged {
                     old_fingerprint: old_fp,
                     new_fingerprint: new_fp,
@@ -140,16 +141,24 @@ impl AppService {
             }
             let name = index.name.clone();
             sqlx::query!(
-                "UPDATE repo_trust SET name = ?, last_refreshed_at = datetime('now'), \
-                 index_cache = ?, index_sig = ? WHERE id = ?",
+                "UPDATE repo_trust SET name = ?, maintainer_key = ?, \
+                 last_refreshed_at = datetime('now'), index_cache = ?, index_sig = ? WHERE id = ?",
                 name,
+                new_key,
                 index_text,
                 index_sig,
                 row.id
             )
             .execute(&self.db)
             .await?;
-            self.audit(user_id, "repo.refresh", Some(url), None).await;
+            if key_changed {
+                let details =
+                    serde_json::json!({ "old_fingerprint": old_fp, "new_fingerprint": new_fp });
+                self.audit(user_id, "repo.key_change", Some(url), Some(details))
+                    .await;
+            } else {
+                self.audit(user_id, "repo.refresh", Some(url), None).await;
+            }
             self.relate_installed(row.id, url, &index).await?;
             return Ok(RepoAddResult::Added { id: row.id, name });
         }
@@ -197,7 +206,7 @@ impl AppService {
         let base = repo.url.trim_end_matches('/');
         let index_url = format!("{base}/index.json");
 
-        let index_resp = if repo.index_sig.is_some() {
+        let index_resp = if verified_index(&repo).is_ok() {
             self.proxy_client
                 .safe_get_conditional(&index_url, None)
                 .await

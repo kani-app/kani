@@ -456,6 +456,29 @@ async fn refresh_repo_304_preserves_index_cache_updates_timestamp() {
 }
 
 #[tokio::test]
+async fn refreshing_repairs_a_stored_index_that_does_not_verify() {
+    let repo = TestRepo::new(&unique_ext_id());
+    let port = start_mock_server_etag(repo.build_routes("Cached Repo")).await;
+    let url = format!("http://127.0.0.1:{port}");
+    let fp = fingerprint(&repo.maintainer_key);
+    let svc = test_service().await;
+    let RepoAddResult::Added { id, .. } = svc.add_repo(&url, Some(&fp), None).await.unwrap() else {
+        panic!("expected Added");
+    };
+    svc.refresh_repo(id, None).await.unwrap();
+    sqlx::query("UPDATE repo_trust SET index_cache = '{}' WHERE id = ?")
+        .bind(id)
+        .execute(&svc.db)
+        .await
+        .unwrap();
+
+    svc.refresh_repo(id, None).await.unwrap();
+
+    let offered = svc.list_repo_extensions(id).await.unwrap();
+    assert_eq!(offered[0].id, repo.ext_id);
+}
+
+#[tokio::test]
 async fn install_yaml_extension_from_repo_succeeds() {
     let ext_id = unique_ext_id();
     let repo = TestRepo::new(&ext_id);

@@ -107,6 +107,7 @@ export function mountRepoManager(container) {
         try {
           await api.addRepo(repoUrl, newFp);
           await _loadRepos();
+          showToast(t('repo.key_changed.trusted'), { type: 'success' });
         } catch (err) {
           showApiError(err);
         }
