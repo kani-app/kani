@@ -29,6 +29,10 @@ The manga-management section can scan for likely duplicates, merge an accepted p
 false positive, and list titles whose source is no longer installed. Matching is advisory: inspect
 the titles, sources, and chapters before merging.
 
+A merge moves one of the two titles to the trash. The one that stays takes over each person's progress, notes,
+bookmarks, status and score, and your edits, where it has none of its own. Restore the other from the trash if the
+merge was wrong.
+
 An orphaned title remains locally readable when its downloaded files are intact. Install its
 source again or migrate it to restore remote refresh and download capabilities.
 

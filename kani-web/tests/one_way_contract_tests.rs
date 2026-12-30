@@ -65,3 +65,10 @@ fn only_activation_makes_a_source_live() {
     let files: Vec<&str> = found.keys().map(String::as_str).collect();
     assert_eq!(files, ["service/activation.rs"]);
 }
+
+#[test]
+fn only_removal_takes_a_series_out_of_the_library() {
+    let found = lines_containing("kani-app", &["DELETE FROM manga ", "DELETE FROM manga\""]);
+    let files: Vec<&str> = found.keys().map(String::as_str).collect();
+    assert_eq!(files, ["service/backup.rs", "service/library/removal.rs"]);
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO manga_external_ids (manga_id, provider, external_id) SELECT ?, provider, external_id FROM manga_external_ids WHERE manga_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "bb55e19786c0d65854ecacfd161d950083eaaef9316fd00f5a1e6c6fd6bff2a6"
+}

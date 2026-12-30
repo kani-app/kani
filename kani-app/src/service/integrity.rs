@@ -358,9 +358,11 @@ impl AppService {
     /// `content_hash`, which only matches a byte-identical archive.
     async fn exact_duplicate_groups(&self) -> Result<Vec<Vec<i64>>> {
         let rows = sqlx::query!(
-            "SELECT content_hash, manifest_json, id FROM chapters \
-             WHERE content_hash IS NOT NULL AND download_status = 2 \
-             ORDER BY content_hash, id"
+            "SELECT c.content_hash, c.manifest_json, c.id \
+             FROM chapters c JOIN manga m ON m.id = c.manga_id \
+             WHERE c.content_hash IS NOT NULL AND c.download_status = 2 \
+               AND m.deleted_at IS NULL \
+             ORDER BY c.content_hash, c.id"
         )
         .fetch_all(&self.db_read)
         .await?;

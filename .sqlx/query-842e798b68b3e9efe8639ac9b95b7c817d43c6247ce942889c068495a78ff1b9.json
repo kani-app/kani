@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO scanlator_preferences (manga_id, scanlator, priority, blocked) SELECT ?1, scanlator, priority, blocked FROM scanlator_preferences WHERE manga_id = ?2 AND NOT EXISTS (SELECT 1 FROM scanlator_preferences WHERE manga_id = ?1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "842e798b68b3e9efe8639ac9b95b7c817d43c6247ce942889c068495a78ff1b9"
+}

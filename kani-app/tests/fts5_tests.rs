@@ -117,6 +117,7 @@ async fn fts_delete_manga_removes_from_search() {
     let before = search(&svc, "fairy").await;
     assert_eq!(before.len(), 1);
 
+    svc.trash_manga(manga_id, UserId(1)).await.unwrap();
     svc.delete_manga(manga_id, UserId(1)).await.unwrap();
 
     let after = search(&svc, "fairy").await;

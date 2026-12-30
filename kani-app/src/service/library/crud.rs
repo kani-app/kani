@@ -51,61 +51,12 @@ impl AppService {
         // sqlx macro can't bind ORDER BY; use query_as with a runtime-built SQL.
         let sql = format!(
             "SELECT *, id IN (SELECT id FROM orphaned_manga) AS is_orphaned \
-             FROM manga ORDER BY {order_sql} LIMIT 20 OFFSET {offset}"
+             FROM manga WHERE deleted_at IS NULL ORDER BY {order_sql} LIMIT 20 OFFSET {offset}"
         );
         sqlx::query_as::<_, crate::models::Manga>(&sql)
             .fetch_all(&self.db_read)
             .await
             .map_err(Into::into)
-    }
-
-    /// Deletes a manga entry together with its directory on disk (best-effort) and
-    /// its cover file. Succeeds even if the files are already absent.
-    pub async fn delete_manga(&self, id: MangaId, user_id: UserId) -> Result<()> {
-        let row = sqlx::query!("SELECT name, local_cover_path FROM manga WHERE id = ?", id)
-            .fetch_optional(&self.db_read)
-            .await?
-            .ok_or_else(|| ServiceError::NotFound(format!("Manga {id} not found")))?;
-
-        let library_path = self.settings.read().await.library_path.clone();
-
-        let safe_name = format!(
-            "{} - {}",
-            kani_core::utilities::sanitize_filename(&row.name),
-            id
-        );
-        let dir_path = library_path.join(&safe_name);
-        match tokio::fs::remove_dir_all(&dir_path).await {
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(ServiceError::Io(e)),
-        }
-
-        if let Some(cover_rel) = row.local_cover_path {
-            let cover_path = library_path.join(&cover_rel);
-            match kani_core::utilities::assert_within_root(&library_path, &cover_path) {
-                Ok(safe_path) => match tokio::fs::remove_file(&safe_path).await {
-                    Ok(_) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => tracing::warn!("Failed to remove cover {:?}: {e}", safe_path),
-                },
-                Err(e) => tracing::warn!("Cover path traversal blocked: {e}"),
-            }
-        }
-
-        sqlx::query!("DELETE FROM manga WHERE id = ?", id)
-            .execute(&self.db)
-            .await?;
-
-        self.invalidate_library();
-        self.audit(Some(user_id), "manga.delete", Some(&row.name), None)
-            .await;
-        self.fire_webhooks(crate::service::webhooks::WebhookPayload::MangaDeleted {
-            manga_id: id,
-            manga_name: row.name.clone(),
-        })
-        .await;
-        Ok(())
     }
 
     /// Filtered/paginated library query. Returns (rows, has_next_page, total_pages).
@@ -507,7 +458,7 @@ impl AppService {
     /// Returns the library DB id of a manga from a given source, if it is in the library.
     pub async fn check_in_library(&self, source_id: i64, manga_id: &str) -> Result<Option<i64>> {
         sqlx::query_scalar!(
-            "SELECT id FROM manga WHERE source_manga_id = ? AND source_id = ?",
+            "SELECT id FROM manga WHERE source_manga_id = ? AND source_id = ? AND deleted_at IS NULL",
             manga_id,
             source_id
         )
@@ -675,152 +626,5 @@ impl AppService {
         .execute(&self.db)
         .await?;
         Ok(())
-    }
-
-    pub async fn trash_manga(&self, id: MangaId, user_id: UserId) -> Result<()> {
-        let exists = sqlx::query_scalar!(
-            "SELECT COUNT(*) FROM manga WHERE id = ? AND deleted_at IS NULL",
-            id
-        )
-        .fetch_one(&self.db_read)
-        .await?;
-        if exists == 0 {
-            return Err(ServiceError::NotFound(format!("Manga {id} not found")));
-        }
-        let now = time::OffsetDateTime::now_utc();
-        sqlx::query!("UPDATE manga SET deleted_at = ? WHERE id = ?", now, id)
-            .execute(&self.db)
-            .await?;
-        self.invalidate_library();
-        self.audit(Some(user_id), "manga.trash", None, None).await;
-        Ok(())
-    }
-
-    pub async fn untrash_manga(&self, id: MangaId, user_id: UserId) -> Result<()> {
-        let exists = sqlx::query_scalar!(
-            "SELECT COUNT(*) FROM manga WHERE id = ? AND deleted_at IS NOT NULL",
-            id
-        )
-        .fetch_one(&self.db_read)
-        .await?;
-        if exists == 0 {
-            return Err(ServiceError::NotFound(format!(
-                "Manga {id} not found in trash"
-            )));
-        }
-        sqlx::query!("UPDATE manga SET deleted_at = NULL WHERE id = ?", id)
-            .execute(&self.db)
-            .await?;
-        self.invalidate_library();
-        self.audit(Some(user_id), "manga.untrash", None, None).await;
-        Ok(())
-    }
-
-    pub async fn list_trash(&self) -> Result<Vec<crate::models::Manga>> {
-        sqlx::query_as!(
-            crate::models::Manga,
-            r#"SELECT *, id IN (SELECT id FROM orphaned_manga) AS "is_orphaned!: bool" FROM manga WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC"#
-        )
-        .fetch_all(&self.db_read)
-        .await
-        .map_err(Into::into)
-    }
-
-    pub async fn purge_all_trash(&self) -> Result<u64> {
-        let rows = sqlx::query!(
-            "SELECT id, name, local_cover_path FROM manga WHERE deleted_at IS NOT NULL"
-        )
-        .fetch_all(&self.db_read)
-        .await?;
-
-        let count = rows.len() as u64;
-        let library_path = self.settings.read().await.library_path.clone();
-
-        for row in rows {
-            let safe_name = format!(
-                "{} - {}",
-                kani_core::utilities::sanitize_filename(&row.name),
-                row.id
-            );
-            let dir = library_path.join(&safe_name);
-            match tokio::fs::remove_dir_all(&dir).await {
-                Ok(_) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => tracing::warn!("purge_all_trash: remove_dir_all {:?}: {e}", dir),
-            }
-            if let Some(cover_rel) = row.local_cover_path {
-                let cover_path = library_path.join(&cover_rel);
-                match tokio::fs::remove_file(&cover_path).await {
-                    Ok(_) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => tracing::warn!("purge_all_trash: remove cover {:?}: {e}", cover_path),
-                }
-            }
-        }
-
-        sqlx::query!("DELETE FROM manga WHERE deleted_at IS NOT NULL")
-            .execute(&self.db)
-            .await?;
-
-        self.invalidate_library();
-        Ok(count)
-    }
-
-    pub(crate) async fn purge_expired_trash(&self, days: u32) -> crate::error::Result<u64> {
-        let days_i64 = days as i64;
-        let cutoff = time::OffsetDateTime::now_utc() - time::Duration::days(days_i64);
-        let count = sqlx::query_scalar!(
-            "SELECT COUNT(*) FROM manga WHERE deleted_at IS NOT NULL AND deleted_at < ?",
-            cutoff
-        )
-        .fetch_one(&self.db_read)
-        .await?;
-
-        let expired = sqlx::query!(
-            "SELECT id, name, local_cover_path FROM manga \
-             WHERE deleted_at IS NOT NULL AND deleted_at < ?",
-            cutoff
-        )
-        .fetch_all(&self.db_read)
-        .await?;
-
-        let library_path = self.settings.read().await.library_path.clone();
-
-        for row in expired {
-            let id = row.id;
-            let name = row.name;
-            let cover_path = row.local_cover_path;
-            let safe_name = format!(
-                "{} - {}",
-                kani_core::utilities::sanitize_filename(&name),
-                id
-            );
-            let dir = library_path.join(&safe_name);
-            match tokio::fs::remove_dir_all(&dir).await {
-                Ok(_) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => tracing::warn!("purge_expired_trash: remove_dir_all {:?}: {e}", dir),
-            }
-            if let Some(cover_rel) = cover_path {
-                let cover_path = library_path.join(&cover_rel);
-                match tokio::fs::remove_file(&cover_path).await {
-                    Ok(_) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => {
-                        tracing::warn!("purge_expired_trash: remove cover {:?}: {e}", cover_path)
-                    }
-                }
-            }
-        }
-
-        sqlx::query!(
-            "DELETE FROM manga WHERE deleted_at IS NOT NULL AND deleted_at < ?",
-            cutoff
-        )
-        .execute(&self.db)
-        .await?;
-
-        self.invalidate_library();
-        Ok(count as u64)
     }
 }

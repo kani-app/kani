@@ -280,6 +280,7 @@ impl RequestCache {
     }
 
     pub fn invalidate_library(&self) {
+        self.stats.invalidate_all();
         if let Some(cache) = &self.library_listing {
             cache.invalidate_all();
         }

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO tracker_manga_mappings (user_id, tracker_id, manga_id, tracker_manga_id) SELECT user_id, tracker_id, ?, tracker_manga_id FROM tracker_manga_mappings WHERE manga_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "e3bce7edf54cbc4b9ed5317651142117a34041dc83daab9a886903a595026dcc"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO download_rules (manga_id, rule_type, value, priority) SELECT ?1, rule_type, value, priority FROM download_rules WHERE manga_id = ?2 AND NOT EXISTS (SELECT 1 FROM download_rules WHERE manga_id = ?1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "8aac288da8e2f8026ec43f04b9ae9ef7e670f42a6605b2cf80dd88e166338ade"
+}

@@ -9,6 +9,8 @@ import { navigate } from '../../router.js';
 import { getLocal, setLocal, escapeHtml, formatRelativeTime } from '../../utils.js';
 import { createCoverImage } from '../cover-image.js';
 import { showToast, showApiError } from '../toast.js';
+import { showConfirm } from '../modal.js';
+import { restoreSeries } from '../trash-series.js';
 import { subscribeJob } from '../../sse.js';
 
 /** Tears down an open description panel when the hero is rebuilt. */
@@ -603,6 +605,19 @@ function _renderBtnGroup(btnGroupEl, info, source, ctx) {
       addBtn.type = 'button';
       addBtn.className = 'btn-primary w-full';
       addBtn.textContent = t('manga.header.add_to_library');
+      const offerRestore = async (/** @type {{ manga_id: number, title: string }} */ trashed) => {
+        const wanted = await showConfirm(t('trash.confirm.restore', { title: trashed.title }), {
+          title: t('trash.action.restore'),
+          confirmLabel: t('trash.action.restore'),
+        });
+        if (!wanted) return;
+        await restoreSeries([{ id: trashed.manga_id, title: trashed.title }], {
+          onRestored: () => {
+            onAddedToLibrary(trashed.manga_id);
+            _renderBtnGroup(btnGroupEl, info, source, ctx);
+          },
+        });
+      };
       addBtn.addEventListener('click', async () => {
         addBtn.disabled = true;
         try {
@@ -617,6 +632,8 @@ function _renderBtnGroup(btnGroupEl, info, source, ctx) {
             _showDuplicateModal(err.suggestions, sid, mangaId, onAddedToLibrary, btnGroupEl, info, source, ctx);
           } else {
             addBtn.disabled = false;
+            if (err?.code === 'in_trash') await offerRestore(err.body);
+            else showApiError(err);
           }
         }
       });
@@ -668,7 +685,7 @@ function _showDuplicateModal(suggestions, sid, mangaId, onAddedToLibrary, btnGro
       const newDbId = res?.db_id ?? res?.id ?? null;
       overlay.remove();
       if (newDbId) { onAddedToLibrary(newDbId); _renderBtnGroup(btnGroupEl, info, source, ctx); }
-    } catch { forceBtn.disabled = false; }
+    } catch (e) { forceBtn.disabled = false; showApiError(e); }
   });
 
   const cancelBtn = document.createElement('button');

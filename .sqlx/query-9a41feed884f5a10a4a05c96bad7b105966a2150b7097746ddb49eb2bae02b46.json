@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE manga SET scanlator_mode = (SELECT scanlator_mode FROM manga WHERE id = ?2) WHERE id = ?1 AND EXISTS (SELECT 1 FROM scanlator_preferences WHERE manga_id = ?2) AND NOT EXISTS (SELECT 1 FROM scanlator_preferences WHERE manga_id = ?1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "9a41feed884f5a10a4a05c96bad7b105966a2150b7097746ddb49eb2bae02b46"
+}

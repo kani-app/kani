@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO user_chapter_tracking (user_id, chapter_id, is_read, last_page_read, last_read_at) SELECT t.user_id, p.value ->> 1, MAX(t.is_read), MAX(t.last_page_read), MAX(t.last_read_at) FROM json_each(?) p JOIN user_chapter_tracking t ON t.chapter_id = p.value ->> 0 WHERE TRUE GROUP BY t.user_id, p.value ->> 1 ON CONFLICT(user_id, chapter_id) DO UPDATE SET is_read = MAX(is_read, excluded.is_read), last_page_read = MAX(last_page_read, excluded.last_page_read), last_read_at = COALESCE(MAX(last_read_at, excluded.last_read_at), last_read_at, excluded.last_read_at)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "dad7ccda4d4dae624f19b7e0105b879c9be803ba45024c4e79243a35805fe4c3"
+}

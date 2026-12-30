@@ -136,7 +136,8 @@ impl AppService {
     /// Sync all mapped manga for a user across all linked trackers.
     pub async fn sync_all_trackers(&self, user_id: UserId) -> Result<()> {
         let manga_ids: Vec<i64> = sqlx::query_scalar!(
-            "SELECT DISTINCT manga_id FROM tracker_manga_mappings WHERE user_id = ?",
+            "SELECT DISTINCT manga_id FROM tracker_manga_mappings \
+             WHERE user_id = ? AND manga_id IN (SELECT id FROM manga WHERE deleted_at IS NULL)",
             user_id,
         )
         .fetch_all(&self.db_read)
@@ -169,7 +170,8 @@ impl AppService {
 
         let rows = sqlx::query!(
             "SELECT DISTINCT user_id, manga_id FROM tracker_manga_mappings \
-             WHERE last_synced_at IS NULL OR last_synced_at < ? \
+             WHERE (last_synced_at IS NULL OR last_synced_at < ?) \
+               AND manga_id IN (SELECT id FROM manga WHERE deleted_at IS NULL) \
              ORDER BY manga_id LIMIT ?",
             cutoff,
             cap_i64,

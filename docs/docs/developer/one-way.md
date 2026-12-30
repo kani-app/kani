@@ -8,6 +8,8 @@ This page names the one place for each job. Use it, or change it for everyone; d
 | Making a source live | `kani-app/src/service/activation.rs`: `prepare`, then `go_live`. Install, update, enable, approve, reload, and startup all use it | `one_way_contract_tests` |
 | Whether a source works, and why not | The `source_status` view. Never work it out from other columns | The view is the only definition; `source_status` tests cover each status |
 | Whether a series has lost its source | Derived from the source, never stored | No column exists to go stale |
+| Removing a series | `kani-app/src/service/library/removal.rs`: `move_to_trash`, then `purge_series`. A merge and the trash use it too. On screen, `trashSeries` in `components/trash-series.js` asks and offers Undo | `one_way_contract_tests`, `removal_tests` |
+| Listing series | Leave out the trash with `deleted_at IS NULL`, unless the list is the trash | `a_series_in_the_trash_is_on_no_read_route` calls every read route |
 | Recording a finished or failed download | The download job, in `kani-app/src/jobs/download.rs` | Job and restart tests |
 | Building a source's request | `kani_yaml::build_request`, for the server and `kani-cli repl`. Placeholders are read only by `template_parts` in `kani-shared/src/request.rs` | `yaml_unification_tests` sends the same requests from both backends |
 | The value of a source's preference | `kani_yaml::effective_preferences`: what the user saved, else the declared default | `source_activation_tests` |

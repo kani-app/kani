@@ -19,6 +19,12 @@ Kani uses [Semantic Versioning](https://semver.org/).
   although the page called them private. Existing notes go to the first administrator.
 - A series has no reading status until you choose one or start a chapter. When you update, "Reading" is removed once
   from series where you have started no chapter and given no score, because opening a series used to set it.
+- Removing a series works the same everywhere: it moves to the trash, for everyone, and the message offers Undo. The
+  old text said downloads would be deleted. They stay until the series is deleted from the trash.
+- Merging duplicates moves the other series to the trash instead of deleting it. The one you keep takes over what it
+  lacks: reading progress, notes, bookmarks, status, score, tracker links, edits, cover, categories and rules.
+- Adding a series that is in the trash offers to restore it, and its page says that it is in the trash.
+  `POST /rest/sources/{id}/save/{manga_id}` answers 409 with the code `in_trash`.
 
 ### Fixed
 
@@ -31,6 +37,11 @@ Kani uses [Semantic Versioning](https://semver.org/).
   ones and changes only those you tick or untick.
 - Opening a series marked it "Reading", and a tracker sync could then replace the status held on AniList or
   MyAnimeList. The status can also be set back to "Untracked", and a score can be cleared.
+- A merge could turn a read chapter unread.
+- Removing several series hid the ones that failed.
+- A series in the trash still counted in statistics, filters, download history, tracker syncs, and backups, which
+  brought it back to life on another server.
+- Deleting from the trash left the files of renamed series behind, and emptying it left nothing in the audit log.
 - Pressing Escape right after typing could close the details editor without asking.
 - Notes typed just before leaving a page could be lost or saved to another series.
 - In the library, holding a card could select it and at once deselect it, and a selected series could look

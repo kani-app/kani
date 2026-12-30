@@ -282,6 +282,12 @@ export const COMPONENTS = [
     ]
   },
   {
+    "module": "components/manga-details/trashed-banner.js",
+    "exports": [
+      "mountTrashedBanner"
+    ]
+  },
+  {
     "module": "components/manga-details/volumes-panel.js",
     "exports": [
       "mountVolumesPanel"
@@ -565,6 +571,13 @@ export const COMPONENTS = [
     "module": "components/totp-wizard.js",
     "exports": [
       "TotpWizard"
+    ]
+  },
+  {
+    "module": "components/trash-series.js",
+    "exports": [
+      "restoreSeries",
+      "trashSeries"
     ]
   },
   {

@@ -35,6 +35,8 @@ import { mountDownloadRulesPanel } from '../components/manga-details/download-ru
 import { mountScanlatorPrefsPanel } from '../components/manga-details/scanlator-prefs-panel.js';
 import { mountSuppressedBanner } from '../components/manga-details/suppressed-banner.js';
 import { mountImportLinkBanner } from '../components/manga-details/import-link-banner.js';
+import { mountTrashedBanner } from '../components/manga-details/trashed-banner.js';
+import { trashSeries } from '../components/trash-series.js';
 import { mkSectionHeader, mkCard, mkTitledCard, mkRow, mkItem } from '../components/manga-details/_shared.js';
 import { jobFinished, subscribeJob } from '../sse.js';
 import { t } from '../i18n.js';
@@ -89,6 +91,7 @@ let _scanlatorMode = 'priority';
 let _downloadAllPreferredOnly = true;
 let _upgradeAutoReplace = false;
 let _suppressedCount = 0;
+let _trashed = false;
 let _importLinkStatus = /** @type {string|null} */ (null);
 let _filterDownloaded = false;
 let _filterUnread = false;
@@ -210,6 +213,7 @@ function _takeDetails(res) {
   _downloadAllPreferredOnly = res.download_all_preferred_only ?? true;
   _upgradeAutoReplace = res.upgrade_auto_replace ?? false;
   _suppressedCount = res.suppressed_chapter_count ?? 0;
+  _trashed = Boolean(res.deleted_at);
   _importLinkStatus = res.import_link_status ?? null;
   return { ...rest, ...info };
 }
@@ -388,6 +392,14 @@ export async function init(container, params) {
   const rightCol = document.createElement('div');
   rightCol.className = 'w-full min-w-0 flex flex-col gap-4 lg:flex-1 page-col';
   layout.appendChild(rightCol);
+
+  if (_isLocal && _dbId && _trashed) {
+    const id = _dbId;
+    mountTrashedBanner(rightCol, {
+      series: { id, title: _mangaData.title },
+      onRestored: () => navigate(`/manga/${id}`, { replace: true }),
+    });
+  }
 
   // The notice is about chapters, so it heads the chapter column rather than
   // spanning the page under the title: it keeps the hero band's overlap intact
@@ -832,43 +844,17 @@ async function _renderManageTab(contentEl) {
       card.appendChild(mkItem(mkRow(t('manga.details.migrate.row'), t('manga.details.migrate.row.desc'), migrateBtn)));
     }
 
-    if (hasPermission('library:delete')) {
+    if (hasPermission('library:delete') && !_trashed) {
       const removeBtn = document.createElement('button');
       removeBtn.type = 'button';
       removeBtn.className = 'btn-danger btn-sm';
-      removeBtn.textContent = t('manga.details.remove');
-      removeBtn.addEventListener('click', async () => {
-        const confirmed = await showConfirm(t('manga.details.remove.confirm.body'), {
-          title: t('manga.details.remove.confirm.title'),
-          confirmLabel: t('manga.details.remove'),
-          danger: true,
-        });
-        if (!confirmed) return;
-        removeBtn.disabled = true;
-        try {
-          const dbId = _dbId;
-          const result = await api.deleteManga(dbId);
-          navigate('/');
-          const token = result?.undo_token;
-          if (token) {
-            showToast(t('manga.removed'), {
-              duration: 10000,
-              action: {
-                label: t('common.undo'),
-                onClick: async () => {
-                  try {
-                    await api.untrashMangaByToken(token);
-                    navigate(`/manga/${dbId}`);
-                    showToast(t('manga.restored'), { type: 'success' });
-                  } catch (e) { showApiError(e); }
-                },
-              },
-            });
-          }
-        }
-        catch { removeBtn.disabled = false; }
-      });
-      card.appendChild(mkItem(mkRow(t('manga.details.remove.row'), t('manga.details.remove.row.desc'), removeBtn)));
+      removeBtn.textContent = t('trash.action.move');
+      const series = { id: _dbId, title: _mangaData.title };
+      removeBtn.addEventListener('click', () => trashSeries([series], {
+        onTrashed: () => navigate('/'),
+        onRestored: () => navigate(`/manga/${series.id}`),
+      }));
+      card.appendChild(mkItem(mkRow(t('manga.details.remove.row'), '', removeBtn)));
     }
 
     section.appendChild(card);

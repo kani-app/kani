@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT manga_id FROM tracker_manga_mappings WHERE user_id = ? AND manga_id IN (SELECT id FROM manga WHERE deleted_at IS NULL)",
+  "describe": {
+    "columns": [
+      {
+        "name": "manga_id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "46e6af059934c41f44085ff4493d1bbb1b91f6de601de619e809a9c40b06907e"
+}

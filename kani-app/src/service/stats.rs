@@ -74,7 +74,7 @@ impl AppService {
                 FROM user_chapter_tracking uct
                 JOIN chapters c ON c.id = uct.chapter_id
                 JOIN manga m ON m.id = c.manga_id
-                WHERE uct.is_read = TRUE AND uct.user_id = ?
+                WHERE uct.is_read = TRUE AND uct.user_id = ? AND m.deleted_at IS NULL
                 GROUP BY m.id
                 ORDER BY 3 DESC
                 LIMIT 10
@@ -179,9 +179,12 @@ impl AppService {
                 .fetch_one(&self.db_read)
                 .await?;
 
-        let total_chapters: i64 = sqlx::query_scalar!("SELECT COUNT(*) FROM chapters")
-            .fetch_one(&self.db_read)
-            .await?;
+        let total_chapters: i64 = sqlx::query_scalar!(
+            "SELECT COUNT(*) FROM chapters c JOIN manga m ON m.id = c.manga_id \
+             WHERE m.deleted_at IS NULL"
+        )
+        .fetch_one(&self.db_read)
+        .await?;
 
         let library_used_i64 = library_used as i64;
         let cover_used_i64 = cover_used as i64;
@@ -242,14 +245,19 @@ impl AppService {
                 .fetch_one(&self.db_read)
                 .await?;
 
-        let total_chapters: i64 = sqlx::query_scalar!("SELECT COUNT(*) FROM chapters")
-            .fetch_one(&self.db_read)
-            .await?;
+        let total_chapters: i64 = sqlx::query_scalar!(
+            "SELECT COUNT(*) FROM chapters c JOIN manga m ON m.id = c.manga_id \
+             WHERE m.deleted_at IS NULL"
+        )
+        .fetch_one(&self.db_read)
+        .await?;
 
-        let total_downloads: i64 =
-            sqlx::query_scalar!("SELECT COUNT(*) FROM chapters WHERE download_status = 2")
-                .fetch_one(&self.db_read)
-                .await?;
+        let total_downloads: i64 = sqlx::query_scalar!(
+            "SELECT COUNT(*) FROM chapters c JOIN manga m ON m.id = c.manga_id \
+                 WHERE c.download_status = 2 AND m.deleted_at IS NULL"
+        )
+        .fetch_one(&self.db_read)
+        .await?;
 
         Ok(StorageStats {
             library_used_bytes: library_used,
