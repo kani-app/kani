@@ -349,10 +349,22 @@ impl AppService {
                 )
                 .execute(&mut *tx)
                 .await?;
+                sqlx::query!(
+                    "UPDATE manga SET authors_overridden = 0, artists_overridden = 0 WHERE id = ?",
+                    manga_row_id
+                )
+                .execute(&mut *tx)
+                .await?;
             }
             if opts.fields.tags {
                 sqlx::query!(
                     "DELETE FROM manga_local_tags WHERE manga_id = ?",
+                    manga_row_id
+                )
+                .execute(&mut *tx)
+                .await?;
+                sqlx::query!(
+                    "UPDATE manga SET tags_overridden = 0 WHERE id = ?",
                     manga_row_id
                 )
                 .execute(&mut *tx)

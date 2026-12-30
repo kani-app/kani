@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE manga SET authors_overridden = 0, artists_overridden = 0 WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "756e54cdc5491f230884996b4e767d0f1dfa66e28f4b450b8e38d0a57636088b"
+}

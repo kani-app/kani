@@ -81,6 +81,8 @@ let _addedDbId = /** @type {number|null} */ (null);
 let _existingDbId = /** @type {number|null} */ (null);
 let _autoScan = false;
 let _mangaData = /** @type {any} */ (null);
+/** @type {(() => void)|null} */ let _paintDetails = null;
+/** @type {((tab: string) => any)|null} */ let _switchTab = null;
 let _scanlatorMode = 'priority';
 let _downloadAllPreferredOnly = true;
 let _upgradeAutoReplace = false;
@@ -198,6 +200,26 @@ let _selectMode = false;
 let _scanlatorPrefs = [];
 
 
+/** @param {any} res */
+function _takeDetails(res) {
+  const { info, source, auto_download, ...rest } = res;
+  _autoScan = res.auto_scan ?? false;
+  _scanlatorMode = res.scanlator_mode ?? 'priority';
+  _downloadAllPreferredOnly = res.download_all_preferred_only ?? true;
+  _upgradeAutoReplace = res.upgrade_auto_replace ?? false;
+  _suppressedCount = res.suppressed_chapter_count ?? 0;
+  _importLinkStatus = res.import_link_status ?? null;
+  return { ...rest, ...info };
+}
+
+async function _reloadDetails() {
+  const dbId = _dbId;
+  const res = await api.getMangaDetails(dbId);
+  if (!_isLocal || _dbId !== dbId) return;
+  _mangaData = _takeDetails(res);
+  _paintDetails?.();
+}
+
 /**
  * @param {HTMLElement} container
  * @param {{ id?: string, manga_id?: string, db_id?: string }} params
@@ -263,35 +285,9 @@ export async function init(container, params) {
   try {
     if (_isLocal) {
       const res = await api.getMangaDetails(_dbId, _abort.signal);
-      info = res.info ?? res;
+      info = _takeDetails(res);
       source = res.source ?? null;
       autoDownload = res.auto_download ?? false;
-      _autoScan = res.auto_scan ?? false;
-      _scanlatorMode = res.scanlator_mode ?? 'priority';
-      _downloadAllPreferredOnly = res.download_all_preferred_only ?? true;
-      _upgradeAutoReplace = res.upgrade_auto_replace ?? false;
-      _suppressedCount = res.suppressed_chapter_count ?? 0;
-      _importLinkStatus = res.import_link_status ?? null;
-      if (info) {
-        if (res.notes !== undefined) info.notes = res.notes;
-        info.cover_overridden   = res.cover_overridden ?? false;
-        info.local_name         = res.local_name ?? null;
-        info.local_description  = res.local_description ?? null;
-        info.local_status       = res.local_status ?? null;
-        info.local_authors      = res.local_authors ?? [];
-        info.local_artists      = res.local_artists ?? [];
-        info.local_tags         = res.local_tags ?? [];
-        info.chapter_count      = res.chapter_count ?? null;
-        info.added_at           = res.added_at ?? null;
-        info.has_local_people   = res.has_local_people ?? false;
-        info.has_local_tags     = res.has_local_tags ?? false;
-        info.source_name        = res.source_name ?? info.title;
-        info.source_description = res.source_description ?? null;
-        info.source_status      = res.source_status ?? null;
-        info.source_authors     = res.source_authors ?? [];
-        info.source_artists     = res.source_artists ?? [];
-        info.source_tags        = res.source_tags ?? [];
-      }
       _sid = source?.id ?? 0;
       _mangaId = info?.id ?? '';
       const [prefs, scanlators] = await Promise.all([
@@ -326,7 +322,6 @@ export async function init(container, params) {
   }
 
   _mangaData = info;
-  document.title = (info?.title ?? 'Manga') + ' - Kani';
   if (_isLocal && _dbId) api.markMangaSeen(_dbId).catch(() => {});
 
   container.innerHTML = '';
@@ -341,19 +336,15 @@ export async function init(container, params) {
   _fromSourceId = new URLSearchParams(location.search).get('from_source');
   // Breadcrumbs are mutually exclusive: either we came from the library
   // or from a source — never both at once.
-  const _mangaTitle = info?.title ?? 'Manga';
-  let crumbs;
-  if (!_fromSourceId && _isLocal) {
-    crumbs = [{ label: t('library.crumb'), href: '/' }, { label: _mangaTitle }];
-  } else if (source) {
-    crumbs = [
+  const _crumbs = (/** @type {string} */ label) => {
+    if (!_fromSourceId && _isLocal) return [{ label: t('library.crumb'), href: '/' }, { label }];
+    if (!source) return [{ label }];
+    return [
       { label: t('sources.crumb'), href: '/sources' },
       { label: source.name, href: `/source/${source.id}` },
-      { label: _mangaTitle },
+      { label },
     ];
-  } else {
-    crumbs = [{ label: _mangaTitle }];
-  }
+  };
   const _headerActions = (() => {
     if (!_sourceUrl) return undefined;
     const a = document.createElement('a');
@@ -364,28 +355,19 @@ export async function init(container, params) {
     a.textContent = t('manga.details.view_on_source');
     return a;
   })();
-  setPageHeader({ crumbs, actions: _headerActions });
 
   // The page had no heading at all — the title only appeared in the breadcrumb.
   // The backdrop sits behind the top of the content so the cover (first child of
   // leftCol) floats on it.
-  const heroCoverUrl = info?.cover_url
-    ?? info?.cover_image_url
-    ?? (_isLocal ? api.getMangaCoverUrl(_dbId, 'lg') : null);
-
   const hero = document.createElement('div');
   hero.className = 'manga-hero';
-  if (heroCoverUrl) {
-    const backdrop = document.createElement('div');
-    backdrop.className = 'manga-hero__backdrop';
-    backdrop.style.backgroundImage = `url("${heroCoverUrl.replace(/"/g, '%22')}")`;
-    hero.appendChild(backdrop);
-  }
+  const backdrop = document.createElement('div');
+  backdrop.className = 'manga-hero__backdrop';
+  hero.appendChild(backdrop);
   const heroInner = document.createElement('div');
   heroInner.className = 'manga-hero__inner';
   const heroTitle = document.createElement('h1');
   heroTitle.className = 'manga-hero__title';
-  heroTitle.textContent = _mangaTitle;
   heroInner.appendChild(heroTitle);
   hero.appendChild(heroInner);
   // The hero sits OUTSIDE the max-w-page wrapper: the band must bleed across the whole pane (on
@@ -420,7 +402,7 @@ export async function init(container, params) {
     });
   }
 
-  const { destroy: destroyHeader } = mountMangaHeader(leftCol, info, source, {
+  const headerCtx = {
     isLocal: _isLocal,
     dbId: _dbId,
     sid: _sid,
@@ -448,7 +430,7 @@ export async function init(container, params) {
       showToast(t('manga.download_all.cancelled'));
       _page = 1;
       if (_activeTab !== 'chapters') {
-        /** @type {HTMLElement|null} */ (document.querySelector('[data-tab="chapters"]'))?.click();
+        _switchTab?.('chapters');
       } else if (_contentSection) {
         _fetchChapters(_contentSection);
       }
@@ -476,13 +458,27 @@ export async function init(container, params) {
         _fetchChapters(_contentSection);
       }
     },
-  });
-  _destroyHeader = destroyHeader;
+  };
+  const tags = document.createElement('div');
+  tags.className = 'flex flex-wrap gap-2 empty:hidden';
+  rightCol.appendChild(tags);
 
-  if (info?.tags?.length) {
-    const tags = document.createElement('div');
-    tags.className = 'flex flex-wrap gap-2';
-    for (const tag of info.tags) {
+  _paintDetails = () => {
+    const title = _mangaData?.title ?? 'Manga';
+    const coverUrl = _mangaData?.cover_url
+      ?? _mangaData?.cover_image_url
+      ?? (_isLocal ? api.getMangaCoverUrl(_dbId, 'lg') : null);
+    document.title = title + ' - Kani';
+    setPageHeader({ crumbs: _crumbs(title), actions: _headerActions });
+    heroTitle.textContent = title;
+    backdrop.style.backgroundImage = coverUrl ? `url("${coverUrl.replace(/"/g, '%22')}")` : '';
+
+    _destroyHeader?.();
+    leftCol.replaceChildren();
+    _destroyHeader = mountMangaHeader(leftCol, _mangaData, source, headerCtx).destroy;
+
+    tags.replaceChildren();
+    for (const tag of _mangaData?.tags ?? []) {
       const a = document.createElement('a');
       if (_isLocal) {
         a.href = `/?tag_id=${tag.id}`;
@@ -500,8 +496,8 @@ export async function init(container, params) {
       a.textContent = tag.name;
       tags.appendChild(a);
     }
-    rightCol.appendChild(tags);
-  }
+  };
+  _paintDetails();
 
   if (!_isLocal && _sid) {
     const sorts = await api.getRemoteChapterSorts(_sid, _mangaId).catch(() => []);
@@ -540,6 +536,7 @@ export async function init(container, params) {
       data.type === 'manga_refreshed' &&
       (data.manga_id === _dbId || data.db_id === _dbId)
     ) {
+      _reloadDetails().catch(() => {});
       if (_activeTab === 'chapters' && _contentSection) _fetchChapters(_contentSection);
     }
     if (data.type === 'chapter_completed' && _isLocal) {
@@ -621,6 +618,7 @@ function _renderTabs(wrap) {
     }
   }
 
+  _switchTab = switchTab;
   return switchTab(_activeTab);
 }
 
@@ -672,7 +670,7 @@ async function _renderManageTab(contentEl) {
     const metaSection = document.createElement('div');
     metaSection.className = 'flex flex-col gap-3';
     metaSection.appendChild(mkSectionHeader(t('manga.details.metadata.section'), t('manga.details.metadata.section.desc')));
-    mountMetadataPanel(metaSection, { dbId: _dbId, mangaData: _mangaData });
+    mountMetadataPanel(metaSection, { dbId: _dbId, details: () => _mangaData, onChanged: _reloadDetails });
     manageGroups.metadata.appendChild(metaSection);
   }
 
@@ -792,13 +790,18 @@ async function _renderManageTab(contentEl) {
       api.getMangaCategories(_dbId),
       api.getDownloadRules(_dbId),
       api.getScanlatorPrefs(_dbId),
-    ]).then(r => r.map(s => s.status === 'fulfilled' ? s.value : []));
-    _scanlatorPrefs = Array.isArray(scanlatorPrefs) ? scanlatorPrefs : [];
+    ]).then(r => r.map(s => s.status === 'fulfilled' ? s.value : null));
+    if (scanlatorPrefs) _scanlatorPrefs = scanlatorPrefs;
+    /** @param {HTMLElement} card @param {any[]} needed @param {() => void} mount */
+    const mountOrFail = (card, needed, mount) => {
+      if (needed.every(Boolean)) mount();
+      else card.appendChild(createErrorState({ onRetry: () => _switchTab?.('manage') }));
+    };
 
     const catsSection = document.createElement('div');
     catsSection.className = 'flex flex-col gap-3';
-    const catsCard = mkTitledCard(t('manga.details.categories.title'), t('manga.details.categories.desc'));
-    mountCategoryPicker(catsCard, cats, mangaCats, _dbId);
+    const catsCard = mkTitledCard(t('manga.details.categories.title'));
+    mountOrFail(catsCard, [cats, mangaCats], () => mountCategoryPicker(catsCard, cats, mangaCats, _dbId));
     catsSection.appendChild(catsCard);
     manageGroups.library.appendChild(catsSection);
 
@@ -806,15 +809,15 @@ async function _renderManageTab(contentEl) {
     dlSection.className = 'flex flex-col gap-3';
 
     const rulesCard = mkTitledCard(t('manga.details.download_filters.title'), t('manga.details.download_filters.desc'));
-    mountDownloadRulesPanel(rulesCard, rules, _dbId);
+    mountOrFail(rulesCard, [rules], () => mountDownloadRulesPanel(rulesCard, rules, _dbId));
     dlSection.appendChild(rulesCard);
 
     const prefsCard = mkTitledCard(t('manga.details.scanlator_prefs.title'), t('manga.details.scanlator_prefs.desc'));
-    mountScanlatorPrefsPanel(prefsCard, _scanlatorPrefs, _scanlatorMode, _dbId, (updated) => {
+    mountOrFail(prefsCard, [scanlatorPrefs], () => mountScanlatorPrefsPanel(prefsCard, _scanlatorPrefs, _scanlatorMode, _dbId, (updated) => {
       _scanlatorPrefs = updated;
     }, _upgradeAutoReplace, (on) => {
       _upgradeAutoReplace = on;
-    });
+    }));
     dlSection.appendChild(prefsCard);
 
     manageGroups.downloads.appendChild(dlSection);
@@ -1038,6 +1041,7 @@ function _openEnrichMetadataModal() {
       setSubmitting(true);
       try {
         const result = await api.enrichMangaMetadata(_dbId, selected);
+        await _reloadDetails();
         onClose();
         if (result.fields_updated.length > 0) {
           showToast(t('manga.details.enrich.updated', { fields: result.fields_updated.join(', ') }));
@@ -1142,7 +1146,7 @@ function _openChapterNotesModal() {
 function _refreshChapters() {
   _page = 1;
   if (_activeTab !== 'chapters') {
-    /** @type {HTMLElement|null} */ (document.querySelector('[data-tab="chapters"]'))?.click();
+    _switchTab?.('chapters');
   } else if (_contentSection) {
     _fetchChapters(_contentSection);
   }
@@ -1655,6 +1659,8 @@ export function destroy(container) {
   _destroyPagination = null;
   _destroyHeader?.();
   _destroyHeader = null;
+  _paintDetails = null;
+  _switchTab = null;
   if (_chapterResizeListener) { window.removeEventListener('resize', _chapterResizeListener); _chapterResizeListener = null; }
   if (_manageResizeListener) { window.removeEventListener('resize', _manageResizeListener); _manageResizeListener = null; }
   if (_listContainerEl) { render(null, _listContainerEl); _listContainerEl = null; }

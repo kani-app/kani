@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM manga_local_authors WHERE manga_id = ? AND role = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "e48573e48a3b5a5a87d42264b60af6c3d4769d5b513f087f0b61b2c27c30de84"
+}

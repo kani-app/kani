@@ -7,6 +7,7 @@ import * as api from '../../api.js';
 import { Modal, mountIntoModalRoot } from '../modal.js';
 import { Checkbox } from '../form/checkbox.js';
 import { EmptyState } from '../empty-state.js';
+import { ErrorState } from '../error-state.js';
 import { showToast, showApiError } from '../toast.js';
 import { t } from '../../i18n.js';
 
@@ -14,41 +15,48 @@ const html = htm.bind(h);
 
 /**
  * @param {{
- *   mangaIds: number[],
- *   onApplied: (appliedCount: number) => void,
+ *   mangaIds: Array<number|string>,
+ *   onApplied: () => void,
  *   onClose: () => void,
  * }} props
  */
 function CategoryAssignModal({ mangaIds, onApplied, onClose }) {
   const [cats, setCats] = useState(/** @type {Array<{id:number,name:string}>|null} */ (null));
-  const [selected, setSelected] = useState(/** @type {Set<number>} */ (new Set()));
+  const [counts, setCounts] = useState(/** @type {Map<number, number>} */ (new Map()));
+  const [changes, setChanges] = useState(/** @type {Map<number, boolean>} */ (new Map()));
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState(false);
 
-  useEffect(() => {
-    api.getCategories()
-      .then(list => setCats(Array.isArray(list) ? list : []))
-      .catch(() => { setLoadError(true); setCats([]); });
-  }, []);
+  async function load() {
+    setLoadError(false);
+    try {
+      const [list, members] = await Promise.all([api.getCategories(), api.countCategoryMembers(mangaIds)]);
+      setCounts(new Map(members.counts.map(c => [c.category_id, c.count])));
+      setCats(list);
+    } catch {
+      setLoadError(true);
+    }
+  }
+  useEffect(() => { load(); }, []);
 
-  function _toggle(/** @type {number} */ id, /** @type {boolean} */ on) {
-    setSelected(prev => {
-      const next = new Set(prev);
-      if (on) next.add(id); else next.delete(id);
+  const inAll = (/** @type {number} */ id) => counts.get(id) === mangaIds.length;
+  const inSome = (/** @type {number} */ id) => (counts.get(id) ?? 0) > 0 && !inAll(id);
+
+  function toggle(/** @type {number} */ id, /** @type {boolean} */ on) {
+    setChanges(prev => {
+      const next = new Map(prev);
+      if (on === inAll(id) && !inSome(id)) next.delete(id); else next.set(id, on);
       return next;
     });
   }
 
-  async function _apply() {
+  async function apply() {
     setBusy(true);
-    const catIds = [...selected];
-    let done = 0;
+    const ids = (/** @type {boolean} */ on) => [...changes].filter(([, v]) => v === on).map(([id]) => id);
     try {
-      for (const id of mangaIds) {
-        try { await api.setMangaCategories(id, catIds); done++; } catch { }
-      }
-      showToast(t('library.categories.toast', { count: done }));
-      onApplied(done);
+      await api.changeMangaCategories(mangaIds, { add: ids(true), remove: ids(false) });
+      showToast(t('library.categories.toast', { count: mangaIds.length }));
+      onApplied();
       onClose();
     } catch (e) {
       showApiError(e);
@@ -57,35 +65,31 @@ function CategoryAssignModal({ mangaIds, onApplied, onClose }) {
     }
   }
 
-  const hasCats = (cats?.length ?? 0) > 0;
-
   return html`
     <${Modal}
       open=${true}
       title=${t('library.categories.title')}
       onClose=${onClose}
-      footer=${hasCats && html`
+      footer=${cats && cats.length > 0 && html`
         <button type="button" class="btn-ghost btn-sm" disabled=${busy} onClick=${onClose}>${t('common.cancel')}</button>
-        <button type="button" class="btn-primary btn-sm" disabled=${busy} onClick=${_apply}>
+        <button type="button" class="btn-primary btn-sm" disabled=${busy || changes.size === 0} onClick=${apply}>
           ${busy ? t('library.categories.applying') : t('library.categories.apply')}
         </button>
       `}
     >
-      ${cats === null && html`<p class="text-sm text-text-muted">${t('common.loading')}</p>`}
-      ${cats !== null && !hasCats && html`
-        <${EmptyState} compact=${true}
-          title=${loadError ? t('library.categories.load_failed') : t('library.categories.empty')} />
-      `}
-      ${hasCats && html`
+      ${loadError && html`<${ErrorState} message=${t('library.categories.load_failed')} onRetry=${load} />`}
+      ${!loadError && cats === null && html`<p class="text-sm text-text-muted">${t('common.loading')}</p>`}
+      ${cats?.length === 0 && html`<${EmptyState} compact=${true} title=${t('library.categories.empty')} />`}
+      ${cats && cats.length > 0 && html`
         <div class="flex flex-col gap-1">
-          <p class="text-xs text-text-muted mb-2">${t('library.categories.applies_to', { count: mangaIds.length })}</p>
-          ${/** @type {Array<{id:number,name:string}>} */ (cats).map(c => html`
+          ${cats.map(c => html`
             <${Checkbox}
               key=${c.id}
               label=${c.name}
-              checked=${selected.has(c.id)}
+              checked=${changes.get(c.id) ?? inAll(c.id)}
+              mixed=${!changes.has(c.id) && inSome(c.id)}
               disabled=${busy}
-              onChange=${(/** @type {boolean} */ on) => _toggle(c.id, on)}
+              onChange=${(/** @type {boolean} */ on) => toggle(c.id, on)}
               class="py-1"
             />
           `)}
@@ -96,8 +100,8 @@ function CategoryAssignModal({ mangaIds, onApplied, onClose }) {
 }
 
 /**
- * @param {number[]} mangaIds
- * @param {{ onApplied: (appliedCount: number) => void }} opts
+ * @param {Array<number|string>} mangaIds
+ * @param {{ onApplied: () => void }} opts
  */
 export function showCategoryAssignModal(mangaIds, { onApplied }) {
   let cleanup = () => {};

@@ -6,8 +6,27 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `PATCH /rest/categories/members` adds series to some categories and takes them out of others, and
+  `POST /rest/categories/members/count` says how many of a set of series each category holds.
+
+### Changed
+
+- Editing a series' details is one form with Save and Cancel. It starts from the values Kani shows now, asks before
+  dropping unsaved changes, and "Use the source's" on a field undoes your edit to it.
+
 ### Fixed
 
+- Editing one detail of a series erased your other edits to it. Undoing an edit to its tags or people did nothing.
+  In `PATCH /rest/manga/{id}/local_metadata`, a field left out is now unchanged, `null` clears the edit, and an empty
+  list means none.
+- The publication status chosen for a series was stored as a different one.
+- A description typed just before closing the editor was lost, and an edit did not show on the page until a reload.
+- "Set categories" from the library showed nothing ticked and replaced a series' categories. It now shows the current
+  ones and changes only those you tick or untick.
+- If a series' categories, download filters or group preferences could not be loaded, the page showed none, and the
+  next click could replace them. It now says so and offers to try again.
 - On a computer, the scrollbar sat inside the page beside its content. It is now at the edge of the window, and
   lists line up with the controls above them.
 - The library, Updates and a source's page could show old information until they were reloaded or opened twice:

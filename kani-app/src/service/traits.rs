@@ -1230,6 +1230,13 @@ pub trait CategoryDomain: Send + Sync {
     async fn delete_category(&self, id: i64) -> Result<()>;
     async fn get_manga_categories(&self, manga_id: MangaId) -> Result<Vec<Category>>;
     async fn set_manga_categories(&self, manga_id: MangaId, category_ids: Vec<i64>) -> Result<()>;
+    async fn category_membership(&self, manga_ids: &[MangaId]) -> Result<Vec<(i64, i64)>>;
+    async fn change_manga_categories(
+        &self,
+        manga_ids: &[MangaId],
+        add: &[i64],
+        remove: &[i64],
+    ) -> Result<()>;
 }
 
 #[async_trait::async_trait]
@@ -1254,6 +1261,17 @@ impl CategoryDomain for AppService {
     }
     async fn set_manga_categories(&self, manga_id: MangaId, category_ids: Vec<i64>) -> Result<()> {
         self.set_manga_categories(manga_id, category_ids).await
+    }
+    async fn category_membership(&self, manga_ids: &[MangaId]) -> Result<Vec<(i64, i64)>> {
+        self.category_membership(manga_ids).await
+    }
+    async fn change_manga_categories(
+        &self,
+        manga_ids: &[MangaId],
+        add: &[i64],
+        remove: &[i64],
+    ) -> Result<()> {
+        self.change_manga_categories(manga_ids, add, remove).await
     }
 }
 
@@ -2111,6 +2129,17 @@ mod tests {
             &self,
             _manga_id: MangaId,
             _category_ids: Vec<i64>,
+        ) -> Result<()> {
+            unimplemented!()
+        }
+        async fn category_membership(&self, _manga_ids: &[MangaId]) -> Result<Vec<(i64, i64)>> {
+            unimplemented!()
+        }
+        async fn change_manga_categories(
+            &self,
+            _manga_ids: &[MangaId],
+            _add: &[i64],
+            _remove: &[i64],
         ) -> Result<()> {
             unimplemented!()
         }

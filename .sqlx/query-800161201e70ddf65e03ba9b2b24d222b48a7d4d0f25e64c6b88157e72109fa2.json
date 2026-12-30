@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM manga_categories\n             WHERE manga_id IN (SELECT value FROM json_each(?))\n               AND category_id IN (SELECT value FROM json_each(?))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "800161201e70ddf65e03ba9b2b24d222b48a7d4d0f25e64c6b88157e72109fa2"
+}

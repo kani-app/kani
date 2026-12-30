@@ -807,6 +807,7 @@ export async function uploadMangaCover(id, file) {
   body.append('file', file);
   const res = await fetch(`/rest/manga/${id}/cover`, { method: 'POST', credentials: 'include', headers: { 'X-CSRF-Token': _csrfToken() }, body });
   await _throwIfFailed(res);
+  clearCachedLists('library:');
   return res.status === 204 ? null : res.json().catch(() => null);
 }
 
@@ -1045,9 +1046,16 @@ export async function getMangaCategories(mangaId) {
   return _req('GET', `/manga/${mangaId}/categories`);
 }
 
-/** @param {number} mangaId @param {number[]} categoryIds */
-export async function setMangaCategories(mangaId, categoryIds) {
-  return _req('PUT', `/manga/${mangaId}/categories`, { body: { category_ids: categoryIds } });
+/**
+ * @param {Array<number|string>} mangaIds @param {{ add?: number[], remove?: number[] }} change
+ */
+export async function changeMangaCategories(mangaIds, { add = [], remove = [] }) {
+  return _req('PATCH', '/categories/members', { body: { manga_ids: mangaIds.map(Number), add, remove } });
+}
+
+/** @param {Array<number|string>} mangaIds @returns {Promise<{ counts: Array<{ category_id: number, count: number }> }>} */
+export async function countCategoryMembers(mangaIds) {
+  return _req('POST', '/categories/members/count', { body: { manga_ids: mangaIds.map(Number) } });
 }
 
 
