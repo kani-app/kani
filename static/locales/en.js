@@ -252,11 +252,7 @@ export default {
   'upgrade.replace.started': 'Replacement queued — the new version is downloading.',
   'upgrade.replace.done': 'The chapter was replaced.',
   'upgrade.replace.failed': 'The new version could not be downloaded. Your copy is unchanged.',
-  'upgrade.replace.note':
-    'Your copy stays until the new one has arrived. After that, “Put back the earlier copy” in the chapter’s menu restores it until the trash is purged.',
   'upgrade.dismiss': 'Not interested',
-  'upgrade.downgrade.note':
-    'Nothing to do — this is here so you know the change was noticed, not so you act on it.',
   'upgrade.badge': 'Upgrade',
   'upgrade.badge.downgrade': 'Yours is better',
   'upgrade.resolution': 'Resolution',
@@ -267,9 +263,6 @@ export default {
   'upgrade.colour.colour_accent': 'Colour pages',
   'upgrade.colour.full_colour': 'Full colour',
   'upgrade.colour.unknown': 'Unknown',
-  'upgrade.unprobed':
-    'The available version was not measured — comparison is limited to what the listing reports.',
-  'upgrade.measured_note': 'Measured from a sample of pages, without downloading the chapter.',
   'storage.archive.open': 'Export archive…',
   'storage.archive.title': 'Export archive',
   'storage.archive.desc':
