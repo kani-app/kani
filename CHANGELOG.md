@@ -6,6 +6,23 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-30
+
+### Security
+
+- **Two-factor authentication is now asked for when signing in.** Accounts that have it on need a code from
+  their authenticator app, or a backup code, as well as their password. OPDS readers on those accounts must
+  use an OPDS token instead of the password.
+- Restoring a backup merges by default in the web interface and includes reading progress. Restoring
+  settings or extension repositories, and replacing the library, need an administrator.
+- Only an administrator can delete series from the trash for good. Everyone can still restore them.
+- An extension that asks to contact any website no longer runs until someone who may install sources
+  allows it. This is enforced by the server, and also applies when an update first asks for it.
+  Sources that were already on stay approved.
+- Replacing a source with one from a different author, or with an unsigned file, now needs
+  confirmation. The API answers `428` with the code `author_changed` until the request is repeated
+  with `confirm_author`.
+
 ### Added
 
 - An administrator can reset a user's two-factor authentication under Accounts, and `kani-web
@@ -33,18 +50,6 @@ Kani uses [Semantic Versioning](https://semver.org/).
 - The comparison shown before replacing a chapter no longer has explanatory notes under it.
 - Downloads from a source that refuses access now wait and are tried again after two minutes. Before,
   every queued download from that source failed at once.
-- **Two-factor authentication is now asked for when signing in.** Accounts that have it on need a code from
-  their authenticator app, or a backup code, as well as their password. OPDS readers on those accounts must
-  use an OPDS token instead of the password.
-- Restoring a backup merges by default in the web interface and includes reading progress. Restoring
-  settings or extension repositories, and replacing the library, need an administrator.
-- Only an administrator can delete series from the trash for good. Everyone can still restore them.
-- An extension that asks to contact any website no longer runs until someone who may install sources
-  allows it. This is enforced by the server, and also applies when an update first asks for it.
-  Sources that were already on stay approved.
-- Replacing a source with one from a different author, or with an unsigned file, now needs
-  confirmation. The API answers `428` with the code `author_changed` until the request is repeated
-  with `confirm_author`.
 - Installing or replacing an extension by hand is now recorded in the audit log and shows up at once
   on other open pages, as repository installs already did.
 - While `KANI_LIBRARY_DIR` is set, as it is in the Docker image, the library folder can no longer be
