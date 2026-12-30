@@ -698,6 +698,8 @@ pub struct Chapter {
     /// Upgrade candidates found for this chapter, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upgrade_available: Option<serde_json::Value>,
+    #[serde(default)]
+    pub has_earlier_copy: bool,
 }
 
 #[cfg(feature = "host")]
@@ -1697,6 +1699,7 @@ mod tests {
             last_page_read: Some(10),
             download_error: None,
             upgrade_available: None,
+            has_earlier_copy: false,
         });
     }
 

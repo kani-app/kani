@@ -499,10 +499,12 @@ export async function getChapterPages(chapterId) {
  * Use directly as an <img src> value — auth cookies are sent automatically.
  * @param {number} chapterId
  * @param {number} pageNum
+ * @param {string} [version]
  * @returns {string}
  */
-export function getChapterPageUrl(chapterId, pageNum) {
-  return `/rest/chapter/${chapterId}/page/${pageNum}`;
+export function getChapterPageUrl(chapterId, pageNum, version) {
+  const url = `/rest/chapter/${chapterId}/page/${pageNum}`;
+  return version ? `${url}?v=${encodeURIComponent(version)}` : url;
 }
 
 /** @param {number} sid @param {string} mangaId @returns {Promise<{ db_id: number | null }>} */
@@ -1728,9 +1730,15 @@ export async function getAllUpgrades() {
   return _req('GET', '/me/upgrades');
 }
 
+/** @param {number|string} chapterId @param {number|null} [candidateId] */
+export async function applyChapterUpgrade(chapterId, candidateId) {
+  const query = candidateId == null ? '' : `?candidate=${candidateId}`;
+  return _req('POST', `/chapters/${chapterId}/upgrade${query}`);
+}
+
 /** @param {number|string} chapterId */
-export async function applyChapterUpgrade(chapterId) {
-  return _req('POST', `/chapters/${chapterId}/upgrade`);
+export async function putBackChapter(chapterId) {
+  return _req('POST', `/chapters/${chapterId}/put_back`);
 }
 
 /** @param {number|string} chapterId */

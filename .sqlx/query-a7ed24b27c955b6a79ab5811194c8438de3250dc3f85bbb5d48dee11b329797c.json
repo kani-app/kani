@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT user_id, is_read, last_page_read, last_read_at FROM user_chapter_tracking WHERE chapter_id = ? AND (is_read OR last_page_read > 0)",
+  "describe": {
+    "columns": [
+      {
+        "name": "user_id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "is_read",
+        "ordinal": 1,
+        "type_info": "Bool"
+      },
+      {
+        "name": "last_page_read",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "last_read_at",
+        "ordinal": 3,
+        "type_info": "Datetime"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "a7ed24b27c955b6a79ab5811194c8438de3250dc3f85bbb5d48dee11b329797c"
+}

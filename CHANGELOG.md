@@ -19,6 +19,10 @@ Kani uses [Semantic Versioning](https://semver.org/).
   `origin`, `author_key`, `available_version` and `available_repo_id`.
 - `POST /rest/chapters/download` and `POST /rest/chapters/delete_downloads` act on many chapters in one
   request and report how many were done, skipped and failed.
+- **Put back the earlier copy** in a chapter's menu undoes a replacement until the trash is purged. In the
+  API: `POST /rest/chapters/{id}/put_back`, and `has_earlier_copy` on chapters.
+- `POST /rest/chapters/{id}/upgrade` accepts `candidate`, the offered chapter to use. The page list of a
+  chapter includes `version`; a page requested with it as `v` can be cached for good.
 
 ### Changed
 
@@ -45,6 +49,18 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Replacing a chapter gave up the copy you had before the new one was downloaded. If that failed, the
+  chapter was gone. Your copy now stays readable until the new one is complete.
+- Replacing a chapter with your preferred group's version downloaded the same group's version again.
+- After a replacement, the browser could keep showing the old pages.
+- Two groups' versions of the same chapter could be saved to the same file, so downloading one overwrote
+  the other.
+- A chapter interrupted while being written to disk could leave a damaged file under its final name.
+- "Save for offline" stored no pages for a chapter whose page count was not known.
+- On a phone, **Upgrade** and **Assign volume** in the chapter list did nothing.
+- On a phone, the navigation bar covered the buttons of some dialogs.
+- On a phone, a series with a long title scrolled down by itself when it was opened.
+- The reason for an upgrade was shown as an internal name instead of a sentence.
 - New chapters found by a manual scan are downloaded when automatic download is on, as those found by a
   scheduled scan already were.
 - "Refresh all" stored new chapters without listing them under Updates.

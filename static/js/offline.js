@@ -12,12 +12,11 @@ export function postToServiceWorker(msg) {
 /**
  * Ask the service worker to pre-fetch and cache all pages for a chapter.
  * @param {number} chapterId
- * @param {number} pageCount
  */
-export function cacheChapter(chapterId, pageCount) {
+export function cacheChapter(chapterId) {
   const maxMb = Number(localStorage.getItem('kani_offline_max_mb') || '0') || null;
   const maxBytes = maxMb ? maxMb * 1024 * 1024 : null;
-  postToServiceWorker({ type: 'CACHE_CHAPTER', chapterId, pageCount, maxBytes });
+  postToServiceWorker({ type: 'CACHE_CHAPTER', chapterId, maxBytes });
 }
 
 /**

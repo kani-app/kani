@@ -310,3 +310,90 @@ async fn the_details_projection_carries_the_rail_facts() {
         "must be RFC 3339 — time's default serde emits an array `new Date()` cannot parse: {added}"
     );
 }
+
+#[tokio::test]
+async fn putting_a_chapter_back_serves_the_earlier_pages_even_to_a_browser_that_cached_the_new_ones()
+ {
+    use kani_shared_test::{insert_chapter, insert_manga, insert_source};
+    use std::io::Write;
+
+    let state = test_state().await;
+    let (u, p) = create_admin(&state).await;
+    let app = common::build_test_app_with_proxy(state.clone()).await;
+    let cookie = common::login(&app, u, p).await;
+    let db = &state.db;
+    let source = insert_source(db, "src").await;
+    let manga = insert_manga(db, source, "m1", "Series").await;
+    let chapter = insert_chapter(db, manga, "c1", 1.0).await;
+    let library = state.service.settings.read().await.library_path.clone();
+    let write = |rel: &str, page: &[u8], written: u64| {
+        let path = library.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        zip.start_file("0001.png", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(page).unwrap();
+        let written = std::time::UNIX_EPOCH + std::time::Duration::from_secs(written);
+        zip.finish().unwrap().set_modified(written).unwrap();
+    };
+    write("Series/1.cbz", b"new page", 2_000);
+    write(".replaced/1-a.cbz", b"earlier page", 1_000);
+    sqlx::query("UPDATE chapters SET download_status = 2, file_path = 'Series/1.cbz'")
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO replaced_chapters VALUES (?1, ?1, '.replaced/1-a.cbz', 0)")
+        .bind(chapter)
+        .execute(db)
+        .await
+        .unwrap();
+
+    let send = async |request: axum::http::Request<axum::body::Body>| {
+        app.clone().oneshot(request).await.unwrap()
+    };
+    let version = async || {
+        let list = format!("/rest/chapter/{chapter}/pages");
+        let body = common::body_json(send(authed_get(&list, &cookie)).await).await;
+        body["version"].as_str().unwrap().to_owned()
+    };
+    let page = async |query: String| {
+        let path = format!("/rest/chapter/{chapter}/page/0{query}");
+        let res = send(authed_get(&path, &cookie)).await;
+        let forever = res.headers()["cache-control"]
+            .to_str()
+            .unwrap()
+            .contains("immutable");
+        let body = axum::body::to_bytes(res.into_body(), 1024).await.unwrap();
+        (forever, String::from_utf8(body.to_vec()).unwrap())
+    };
+
+    let new = version().await;
+    assert_eq!(page(format!("?v={new}")).await, (true, "new page".into()));
+    assert_eq!(page(String::new()).await, (false, "new page".into()));
+    let listing = format!("/rest/manga/{manga}/chapters?page=1");
+    let listed = common::body_json(send(authed_get(&listing, &cookie)).await).await;
+    assert_eq!(listed["chapters"][0]["has_earlier_copy"], true, "{listed}");
+
+    let put_back = format!("/rest/chapters/{chapter}/put_back");
+    let anonymous = send(req("POST", &put_back, None, None)).await;
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    let res = send(req("POST", &put_back, Some(&cookie), None)).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(common::body_json(res).await["chapter_id"], chapter.0);
+
+    let earlier = version().await;
+    assert_ne!(earlier, new);
+    assert_eq!(
+        page(format!("?v={earlier}")).await,
+        (true, "earlier page".into())
+    );
+    assert_eq!(
+        page(format!("?v={new}")).await,
+        (false, "earlier page".into())
+    );
+
+    let nothing = insert_chapter(db, manga, "c2", 2.0).await;
+    let path = format!("/rest/chapters/{nothing}/put_back");
+    let missing = send(req("POST", &path, Some(&cookie), None)).await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}

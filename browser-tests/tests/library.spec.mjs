@@ -67,12 +67,20 @@ test('Select all downloads every chapter of a long series, not only those on the
   await expect.poll(async () => (await kani.admin.chapters(id)).length).toBe(total);
 
   await page.goto(`/manga/${id}`);
-  await page.getByRole('button', { name: 'More actions' }).first().click();
+  await page.getByRole('option').getByRole('button', { name: 'More actions' }).first().click();
   await page.getByRole('menuitem', { name: 'Select', exact: true }).click();
   await page.getByRole('button', { name: 'Select', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Select all' }).click();
   await expect(page.getByText(`${total} selected`)).toBeVisible();
   await page.getByRole('button', { name: 'Download', exact: true }).click();
   await expect(page.getByText(`Queued ${total} chapters for download`)).toBeVisible();
-  await kani.admin.call('DELETE', '/downloads/active');
+});
+
+test('a series opens at the top of its page, however long its title is', async ({ page, kani }) => {
+  const id = await kani.admin.add(kani.sources.two, kani.site.titles[8].id);
+  await expect.poll(async () => (await kani.admin.chapters(id)).length).toBeGreaterThan(0);
+  await page.goto(`/manga/${id}`);
+  await expect(page.getByRole('listbox', { name: 'Chapters' }).getByRole('option').first()).toBeAttached();
+  await page.waitForTimeout(500);
+  expect(await page.locator('#page-content').evaluate((el) => el.scrollTop)).toBe(0);
 });

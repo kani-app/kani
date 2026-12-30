@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT (SELECT page_count FROM chapters WHERE id = ?) AS \"from: i64\",\n                      (SELECT page_count FROM chapters WHERE id = ?) AS \"to: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "from: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "to: i64",
+        "ordinal": 1,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "f0c913067269cc5e99697d168bdf1df6d2b54a60330eb670b343588317347058"
+}

@@ -120,6 +120,7 @@ pub struct ChapterPageManifest {
     pub manga_id: MangaId,
     pub manga_title: String,
     pub page_count: usize,
+    pub version: String,
     pub pages: Vec<PageInfo>,
     pub prev_chapter_id: Option<ChapterId>,
     pub next_chapter_id: Option<ChapterId>,
@@ -184,6 +185,7 @@ pub struct ChapterRow {
     pub last_page_read: Option<i64>,
     pub download_error: Option<String>,
     pub upgrade_available: Option<String>,
+    pub has_earlier_copy: bool,
 }
 
 /// Slim row returned by filtered library queries (joins manga + source).

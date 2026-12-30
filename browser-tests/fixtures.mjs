@@ -25,6 +25,10 @@ export const test = base.extend({
       for (const id of chapters) {
         await until(`chapter ${id} to download`, () => kani.admin.call('GET', `/chapter/${id}/pages`).catch(() => null));
       }
+      await until('the downloads to end', async () => {
+        const { jobs } = await kani.admin.call('GET', '/jobs');
+        return !jobs.some((job) => job.job_type === 'chapter_download' && ['pending', 'running'].includes(job.status));
+      });
     };
     kani.person = async (username) => {
       await kani.admin.call('POST', '/admin/users', { username, email: `${username}@example.test`, password: PASSWORD });

@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT volume, chapter_number, name, file_path FROM chapters WHERE manga_id = ?1 AND id != ?2 AND id IS NOT ?3 AND ((download_status = 2 AND (file_path IS NOT NULL OR chapter_number = ?4)) OR (download_status = 1 AND chapter_number = ?4 AND id < ?2))",
+  "describe": {
+    "columns": [
+      {
+        "name": "volume",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "chapter_number",
+        "ordinal": 1,
+        "type_info": "Float"
+      },
+      {
+        "name": "name",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "file_path",
+        "ordinal": 3,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "c074bdc622b3ecf27b3615d5363e45904d7b8d052d4bb1f4fb757bfe4ddbcd29"
+}

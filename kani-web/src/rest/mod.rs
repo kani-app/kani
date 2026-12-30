@@ -1159,9 +1159,14 @@ fn map_refresh_request(
     })
 }
 
+#[derive(serde::Deserialize)]
+pub(crate) struct PageVersion {
+    v: Option<String>,
+}
+
 #[utoipa::path(
     get, path = "/rest/chapter/{id}/page/{page_num}",
-    params(("id" = i64, Path, description = "Chapter id"), ("page_num" = i64, Path, description = "Zero-based page index")),
+    params(("id" = i64, Path, description = "Chapter id"), ("page_num" = i64, Path, description = "Zero-based page index"), ("v" = Option<String>, Query, description = "The `version` of the chapter's page list. With the current one, the page may be cached for good")),
     responses(
         (status = 200, description = "One page image out of the downloaded CBZ"),
         (status = 401, description = "Not authenticated"),
@@ -1176,25 +1181,20 @@ pub(crate) async fn serve_chapter_page(
     _: AuthGuard<crate::permissions::guards::LibraryView>,
     State(state): State<AppState>,
     Path((id, page_num)): Path<(ChapterId, usize)>,
+    Query(query): Query<PageVersion>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, AppError> {
     // Resolve the path first so we can derive an ETag from the CBZ mtime.
     // This avoids reading image bytes on cache hits.
     let info = state.chapter_cbz_path(id).await?;
 
-    let mtime = tokio::fs::metadata(&info.path)
-        .await
-        .map(|m| {
-            m.modified()
-                .map(|t| {
-                    t.duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_millis()
-                })
-                .unwrap_or(0)
-        })
-        .unwrap_or(0);
-    let etag = format!("\"{mtime}-{page_num}\"");
+    let version = kani_app::service::chapters::file_version(&info.path).await;
+    let cache_control = header::HeaderValue::from_static(if query.v.as_ref() == Some(&version) {
+        "private, max-age=31536000, immutable"
+    } else {
+        "private, no-cache"
+    });
+    let etag = format!("\"{version}-{page_num}\"");
 
     if let Some(inm) = headers.get(header::IF_NONE_MATCH)
         && inm.as_bytes() == etag.as_bytes()
@@ -1202,10 +1202,7 @@ pub(crate) async fn serve_chapter_page(
         return Ok((
             StatusCode::NOT_MODIFIED,
             [
-                (
-                    header::CACHE_CONTROL,
-                    header::HeaderValue::from_static("public, max-age=31536000, immutable"),
-                ),
+                (header::CACHE_CONTROL, cache_control),
                 (
                     header::ETAG,
                     header::HeaderValue::from_str(&etag)
@@ -1244,10 +1241,7 @@ pub(crate) async fn serve_chapter_page(
                 header::CONTENT_LENGTH,
                 header::HeaderValue::from(bytes.len()),
             ),
-            (
-                header::CACHE_CONTROL,
-                header::HeaderValue::from_static("public, max-age=31536000, immutable"),
-            ),
+            (header::CACHE_CONTROL, cache_control),
             (
                 header::X_CONTENT_TYPE_OPTIONS,
                 header::HeaderValue::from_static("nosniff"),

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR REPLACE INTO replaced_chapters (chapter_id, replaced_by, file_path, replaced_at) VALUES (?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "e37c5879c617ee8342ebaf22cdd07c76aedea880c9f16f70f670093c5dfd1894"
+}

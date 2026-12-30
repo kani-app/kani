@@ -570,7 +570,8 @@ export const COMPONENTS = [
   {
     "module": "components/upgrade-compare.js",
     "exports": [
-      "UpgradeCompare"
+      "UpgradeCompare",
+      "replaceChapter"
     ]
   },
   {

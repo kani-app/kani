@@ -39,6 +39,12 @@ When several releases represent the same chapter, Kani can offer an upgrade to a
 release. Review the candidate before replacing downloaded data, or enable automatic replacement
 for that title where appropriate.
 
+Replacing a chapter downloads the offered version first. You can keep reading your copy until the new
+one is complete, and nothing changes if the download fails. Your copy is then set aside, and your
+reading position moves to the new one. To switch, open the chapter's menu and choose **Put back the
+earlier copy**. You can switch back and forth until the trash is purged, which deletes the copy that was
+set aside.
+
 ## Download rules
 
 Download rules are ordered conditions evaluated against newly discovered chapters. Rules can use

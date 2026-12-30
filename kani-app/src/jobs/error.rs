@@ -44,6 +44,7 @@ pub enum DownloadErrorKind {
     ParseError { message: String },
     ExtensionError { message: String },
     StorageError { path: String, message: String },
+    SourceChanged { message: String },
     Cancelled,
     Unknown { message: String },
 }
@@ -58,6 +59,7 @@ impl std::fmt::Display for DownloadErrorKind {
             Self::ParseError { message } => write!(f, "Parse error: {message}"),
             Self::ExtensionError { message } => write!(f, "Extension error: {message}"),
             Self::StorageError { path, message } => write!(f, "Storage error at {path}: {message}"),
+            Self::SourceChanged { message } => f.write_str(message),
             Self::Cancelled => write!(f, "Cancelled"),
             Self::Unknown { message } => write!(f, "Unknown error: {message}"),
         }
