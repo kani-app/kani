@@ -408,6 +408,7 @@ const ChapterRow = memo(ChapterRowInner);
  *   onToggleRead?: (id: number, isRead: boolean) => void,
  *   onMarkUpTo?: (chapterNumber: number, isRead: boolean) => void,
  *   onToggleSelect?: (id: number) => void,
+ *   isDownloaded?: (id: number) => boolean,
  *   onSelectAll?: () => void,
  *   onFlipSelection?: () => void,
  *   onSelectUndownloaded?: () => void,
@@ -493,7 +494,7 @@ function VolumePicker({ chapter, mangaId, onClose, onAssigned }) {
   `;
 }
 
-export function VirtualChapterList({ chapters, readerHrefFn, inLibrary, mangaId, height, hasMore, loading, selectMode, selected, canDownload, canDelete, allSelectedProp, onLoadMore, onToggleRead, onMarkUpTo, onToggleSelect, onSelectAll, onFlipSelection, onSelectUndownloaded, onSelectUnread, onSelectOrphaned, orphanCount = 0, onBulkRead, onBulkDownload, onBulkDelete, onExitSelect, onEnterSelectWithChapter, onDelete, cachedChapterIds, kccAvailable, onCacheChange, notedChapterIds, onUpgradeApplied }) {
+export function VirtualChapterList({ chapters, readerHrefFn, inLibrary, mangaId, height, hasMore, loading, selectMode, selected, canDownload, canDelete, allSelectedProp, onLoadMore, onToggleRead, onMarkUpTo, onToggleSelect, isDownloaded, onSelectAll, onFlipSelection, onSelectUndownloaded, onSelectUnread, onSelectOrphaned, orphanCount = 0, onBulkRead, onBulkDownload, onBulkDelete, onExitSelect, onEnterSelectWithChapter, onDelete, cachedChapterIds, kccAvailable, onCacheChange, notedChapterIds, onUpgradeApplied }) {
   const [upgrade, setUpgrade] = useState(/** @type {any} */ (null));
   const [volumeFor, setVolumeFor] = useState(/** @type {any} */ (null));
   const openAssignVolume = useCallback((/** @type {any} */ ch) => setVolumeFor(ch), []);
@@ -633,7 +634,7 @@ export function VirtualChapterList({ chapters, readerHrefFn, inLibrary, mangaId,
     : (selectedCount === chapters.length && chapters.length > 0);
 
   const selectedDownloadedCount = selected
-    ? chapters.filter(ch => selected.has(ch.id) && ch.downloaded).length
+    ? (isDownloaded ? [...selected].filter(isDownloaded) : chapters.filter(ch => selected.has(ch.id) && ch.downloaded)).length
     : 0;
   const selectedUndownloadedCount = selectedCount - selectedDownloadedCount;
 

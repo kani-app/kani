@@ -1073,133 +1073,24 @@ impl AppService {
             return;
         }
         let exclude_completed = settings_snap.scan_exclude_completed;
-        let category_ids: Vec<i64> =
-            serde_json::from_str(&settings_snap.auto_download_category_ids).unwrap_or_default();
         drop(settings_snap);
 
-        let category_manga_ids: std::collections::HashSet<i64> = if category_ids.is_empty() {
-            std::collections::HashSet::new()
-        } else {
-            let placeholders = category_ids
-                .iter()
-                .enumerate()
-                .map(|(i, _)| format!("?{}", i + 1))
-                .collect::<Vec<_>>()
-                .join(",");
-            let sql = format!(
-                "SELECT DISTINCT manga_id FROM manga_categories WHERE category_id IN ({})",
-                placeholders
-            );
-            let mut q = sqlx::query_scalar::<_, i64>(&sql);
-            for id in &category_ids {
-                q = q.bind(*id);
-            }
-            q.fetch_all(&self.db)
-                .await
-                .unwrap_or_default()
-                .into_iter()
-                .collect()
-        };
-
-        let manga_to_scan: Vec<(i64, bool)> = {
-            let base = "SELECT m.id, m.auto_download FROM manga m WHERE m.auto_scan = true AND m.deleted_at IS NULL AND m.id NOT IN (SELECT id FROM orphaned_manga)";
+        let manga_to_scan: Vec<i64> = {
+            let base = "SELECT m.id FROM manga m WHERE m.auto_scan = true AND m.deleted_at IS NULL AND m.id NOT IN (SELECT id FROM orphaned_manga)";
             let completed_clause = if exclude_completed {
                 " AND m.status != 1"
             } else {
                 ""
             };
             let sql = format!("{base}{completed_clause}");
-            sqlx::query_as::<_, (i64, bool)>(&sql)
+            sqlx::query_scalar(&sql)
                 .fetch_all(&self.db)
                 .await
                 .unwrap_or_default()
         };
 
-        for (manga_db_id, auto_download) in manga_to_scan {
-            let effective_auto_download =
-                auto_download || category_manga_ids.contains(&manga_db_id);
-            match self
-                .scan_for_new_chapters(crate::ids::MangaId(manga_db_id))
-                .await
-            {
-                Ok(new_ids) if !new_ids.is_empty() => {
-                    tracing::info!(
-                        "Found {} new chapters for manga {}",
-                        new_ids.len(),
-                        manga_db_id
-                    );
-                    if effective_auto_download {
-                        let filtered_ids = self
-                            .filter_chapters_by_rules(
-                                crate::ids::MangaId(manga_db_id),
-                                new_ids.iter().copied().map(crate::ids::ChapterId).collect(),
-                            )
-                            .await;
-
-                        if filtered_ids.is_empty() {
-                            tracing::info!(
-                                "All new chapters for manga {} filtered out by download rules",
-                                manga_db_id
-                            );
-                            let suppressed = new_ids.len() as i64;
-                            if let Err(e) = sqlx::query!(
-                                "UPDATE manga SET suppressed_chapter_count = ? WHERE id = ?",
-                                suppressed,
-                                manga_db_id
-                            )
-                            .execute(&self.db)
-                            .await
-                            {
-                                tracing::warn!(
-                                    "Failed to record suppressed-chapter count for manga {}: {}",
-                                    manga_db_id,
-                                    e
-                                );
-                            }
-                        } else {
-                            tracing::info!(
-                                "{} new chapters passed download rules for manga {}",
-                                filtered_ids.len(),
-                                manga_db_id
-                            );
-                            if let Err(e) = sqlx::query!(
-                                "UPDATE manga SET suppressed_chapter_count = 0 WHERE id = ?",
-                                manga_db_id
-                            )
-                            .execute(&self.db)
-                            .await
-                            {
-                                tracing::warn!(
-                                    "Failed to clear suppressed-chapter count for manga {}: {}",
-                                    manga_db_id,
-                                    e
-                                );
-                            }
-                            let mut join_set = tokio::task::JoinSet::new();
-                            for new_id in filtered_ids {
-                                let s = self.clone();
-                                join_set.spawn(async move {
-                                    match s.enqueue_claimed_chapter(new_id).await {
-                                        Ok(_) => tracing::info!(
-                                            "Chapter {} enqueued for download",
-                                            new_id
-                                        ),
-                                        Err(e) => tracing::error!(
-                                            "Failed to enqueue chapter {}: {}",
-                                            new_id,
-                                            e
-                                        ),
-                                    }
-                                });
-                            }
-                            while let Some(result) = join_set.join_next().await {
-                                if let Err(e) = result {
-                                    tracing::error!("Chapter enqueue task panicked: {e}");
-                                }
-                            }
-                        }
-                    }
-                }
+        for manga_db_id in manga_to_scan {
+            match self.check_manga(MangaId(manga_db_id)).await {
                 Ok(_) => {}
                 Err(ServiceError::NotFound(_)) => {
                     tracing::debug!(

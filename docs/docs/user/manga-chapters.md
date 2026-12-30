@@ -51,8 +51,8 @@ user's permissions and server limits.
 
 ## Refresh, scan, and migration
 
-Refresh retrieves source metadata and chapters. Scan is background work used by scheduled and
-multi-title workflows. The manga page exposes job progress rather than keeping the request open.
+Refresh retrieves a title's details. Scan looks for new chapters, and downloads them when automatic
+download is on. The manga page exposes job progress rather than keeping the request open.
 
 Migration maps the library entry to a result from another installed source. Use the preview to
 check title and chapter matching. Kani preserves local metadata and progress where it can; the

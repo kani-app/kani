@@ -504,9 +504,11 @@ impl JobManager {
         });
     }
 
-    /// Takes the first queued job whose global, type, and source slots are all free.
+    /// Takes the first queued job whose global, type, and source slots are all free and whose
+    /// source is not paused after refusing requests.
     ///
     /// Jobs that must wait are passed over and keep their place in the queue.
+    #[allow(clippy::too_many_arguments)]
     async fn take_runnable(
         pool: &sqlx::sqlite::SqlitePool,
         queue: &Mutex<BinaryHeap<QueuedJob>>,
@@ -515,12 +517,25 @@ impl JobManager {
         notify: &Arc<Notify>,
         concurrency: &ConcurrencyConfig,
         per_source_semaphores: &DashMap<i64, Arc<Semaphore>>,
+        circuit_breakers: &DashMap<i64, crate::jobs::circuit_breaker::CircuitBreaker>,
     ) -> Option<(QueuedJob, JobSlots)> {
         let global = Arc::clone(global_semaphore).try_acquire_owned().ok()?;
         let mut queue = queue.lock().await;
         let mut waiting = Vec::new();
         let mut runnable = None;
+        let now = unix_now();
         while let Some(queued) = queue.pop() {
+            let paused = queued
+                .source_id
+                .and_then(|sid| circuit_breakers.get_mut(&sid))
+                .is_some_and(|mut breaker| {
+                    breaker.maybe_transition_to_half_open(now);
+                    breaker.is_open_at(now)
+                });
+            if paused {
+                waiting.push(queued);
+                continue;
+            }
             let mut gates = Vec::with_capacity(2);
             if let Some(config) = type_configs.get(queued.job.job_type()) {
                 gates.push(Arc::clone(&config.semaphore));
@@ -604,6 +619,7 @@ impl JobManager {
             notify,
             concurrency,
             per_source_semaphores,
+            circuit_breakers,
         )
         .await
         {
@@ -614,43 +630,6 @@ impl JobManager {
             let retry_params_opt = queued.job.retry_params();
             let attempt = queued.job.attempt_count();
             let download_claim = queued.job.download_claim();
-
-            if let Some(sid) = source_id {
-                let now = unix_now();
-                let is_open = {
-                    let mut entry = circuit_breakers.entry(sid).or_default();
-                    entry.maybe_transition_to_half_open(now);
-                    entry.is_open_at(now)
-                };
-                if is_open {
-                    let msg = format!("Circuit breaker open for source {sid}");
-                    let error_json = serde_json::json!({
-                        "kind": "circuit_open",
-                        "message": msg
-                    })
-                    .to_string();
-                    let reason = DownloadErrorKind::Unknown {
-                        message: msg.clone(),
-                    };
-                    let _ = finish_job(
-                        pool,
-                        job_id,
-                        download_claim,
-                        JobEnd::Failed {
-                            error_json: Some(error_json),
-                            reason: Some(&reason),
-                        },
-                    )
-                    .await;
-                    let _ = sse_tx.send(AppEvent::JobFailed {
-                        job_id,
-                        job_type: job_type.to_string(),
-                        message: msg,
-                        retryable: false,
-                    });
-                    continue;
-                }
-            }
 
             let job_cancel = CancellationToken::new();
             let progress = JobProgressReporter::new(job_id, job_type, sse_tx.clone());
@@ -796,19 +775,8 @@ impl JobManager {
                                     let queue_r = Arc::clone(&queue_t);
                                     let notify_r = Arc::clone(&notify_t);
                                     let registry_r = Arc::clone(&registry_t);
-                                    let cb_r = Arc::clone(&cb_t);
                                     tokio::spawn(async move {
                                         tokio::time::sleep(delay).await;
-                                        // Skip retry if circuit opened while we were waiting.
-                                        if let Some(sid) = source_id {
-                                            let is_open = cb_r
-                                                .get(&sid)
-                                                .map(|cb| cb.is_open_at(unix_now()))
-                                                .unwrap_or(false);
-                                            if is_open {
-                                                return;
-                                            }
-                                        }
                                         match registry_r.deserialise(job_type, &params) {
                                             Ok(new_job) => {
                                                 let new_id = new_job.id();

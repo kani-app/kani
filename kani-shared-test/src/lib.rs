@@ -57,7 +57,7 @@ pub async fn insert_source(pool: &SqlitePool, name: &str) -> i64 {
         .unwrap()
 }
 
-/// Inserts a minimal manga row (status 0 = Unknown); returns its id.
+/// Inserts a minimal manga row (status 0 = Unknown) whose chapters were listed before; returns its id.
 pub async fn insert_manga(
     pool: &SqlitePool,
     source_id: i64,
@@ -65,8 +65,8 @@ pub async fn insert_manga(
     name: &str,
 ) -> MangaId {
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO manga (source_id, source_manga_id, name, status) \
-         VALUES (?, ?, ?, 0) RETURNING id",
+        "INSERT INTO manga (source_id, source_manga_id, name, status, chapters_listed) \
+         VALUES (?, ?, ?, 0, 1) RETURNING id",
     )
     .bind(source_id)
     .bind(source_manga_id)

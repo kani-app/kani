@@ -511,7 +511,7 @@ impl BackgroundJob for SourceScanJob {
         }
 
         let chapter_ids = svc
-            .scan_for_new_chapters(manga_id)
+            .check_manga(manga_id)
             .await
             .map_err(|e| JobError::Internal(e.to_string()))?;
 
@@ -599,7 +599,7 @@ impl BackgroundJob for LibraryScanJob {
                         return (manga_id, name, Err("cancelled".to_string()));
                     }
                     let result = svc2
-                        .scan_for_new_chapters(manga_id)
+                        .check_manga(manga_id)
                         .await
                         .map(|ids| ids.len())
                         .map_err(|e| e.to_string());

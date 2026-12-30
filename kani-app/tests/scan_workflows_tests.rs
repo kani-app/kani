@@ -1140,3 +1140,168 @@ async fn refresh_preserves_unselected_source_scalars() {
     );
     assert_eq!(manga_scalar::<i64>(&svc, id, "status").await, 3);
 }
+
+async fn new_chapters_listed(svc: &AppService, manga_id: MangaId) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT source_chapter_id FROM chapters \
+         WHERE manga_id = ? AND discovered_at IS NOT NULL ORDER BY source_chapter_id",
+    )
+    .bind(manga_id.0)
+    .fetch_all(&svc.db)
+    .await
+    .unwrap()
+}
+
+async fn set_chapters_listed(svc: &AppService, manga_id: MangaId, listed: bool) {
+    sqlx::query("UPDATE manga SET chapters_listed = ? WHERE id = ?")
+        .bind(listed)
+        .bind(manga_id.0)
+        .execute(&svc.db)
+        .await
+        .unwrap();
+}
+
+async fn wait_for_job(svc: &AppService, id: uuid::Uuid) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+    while svc.job_manager.status(id).await.unwrap().status != "completed" {
+        assert!(tokio::time::Instant::now() < deadline, "job {id} never ran");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn every_way_to_scan_announces_and_downloads_a_new_chapter() {
+    use kani_app::service::traits::MangaDomain;
+
+    for trigger in ["schedule", "one series", "selection", "refresh"] {
+        let origin = TestOrigin::start().await;
+        origin.set("/manga/m1/chapters", Response::html(LISTING_3));
+        let svc = test_service().await;
+        origin.set("/manga/m1", Response::html(DETAILS_HTML));
+        let manga_id = wire_source_with_details(&svc, &origin).await;
+        insert_chapter(&svc.db, manga_id, "ch-1", 1.0).await;
+        insert_chapter(&svc.db, manga_id, "ch-2", 2.0).await;
+        sqlx::query("UPDATE manga SET auto_download = 1 WHERE id = ?")
+            .bind(manga_id.0)
+            .execute(&svc.db)
+            .await
+            .unwrap();
+
+        match trigger {
+            "schedule" => {
+                enable_global_auto_scan(&svc).await;
+                svc.run_auto_scan_once().await;
+            }
+            "one series" => {
+                let job = svc.queue_manga_scan(manga_id, "manual".into()).await;
+                wait_for_job(&svc, job.unwrap()).await;
+            }
+            "selection" => {
+                let job = svc.scan_manga_ids(vec![manga_id]).await.unwrap();
+                wait_for_job(&svc, job).await;
+            }
+            _ => {
+                let mut opts = refresh_opts(no_fields(), false);
+                opts.fetch_chapters = true;
+                svc.refresh_manga_with_options(manga_id, opts)
+                    .await
+                    .unwrap();
+            }
+        }
+
+        assert_eq!(
+            new_chapters_listed(&svc, manga_id).await,
+            ["ch-3"],
+            "{trigger}"
+        );
+        let new_id = *chapter_ids_of(&svc, manga_id).await.last().unwrap();
+        assert!(has_download_job_for(&svc, new_id).await, "{trigger}");
+        assert_eq!(download_job_count(&svc).await, 1, "{trigger}");
+    }
+}
+
+#[tokio::test]
+async fn refreshing_details_leaves_new_chapters_for_the_next_scan() {
+    use kani_app::events::RefreshProgressEvent;
+
+    let origin = TestOrigin::start().await;
+    origin.set("/manga/m1/chapters", Response::html(LISTING_3));
+    let svc = test_service().await;
+    origin.set("/manga/m1", Response::html(DETAILS_HTML));
+    let manga_id = wire_source_with_details(&svc, &origin).await;
+
+    let mut events = svc.subscribe_refresh();
+    svc.start_refresh_all().await.unwrap();
+    while !matches!(
+        events.recv().await.unwrap(),
+        AppEvent::Refresh(RefreshProgressEvent::Completed { .. })
+    ) {}
+    assert_eq!(origin.hits("/manga/m1"), 1);
+    assert_eq!(origin.hits("/manga/m1/chapters"), 0);
+    assert!(chapter_ids_of(&svc, manga_id).await.is_empty());
+
+    assert_eq!(svc.check_manga(manga_id).await.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn the_first_listing_is_not_news_but_the_next_chapter_is() {
+    let origin = TestOrigin::start().await;
+    origin.script(
+        "/manga/m1/chapters",
+        vec![Response::html(LISTING_2), Response::html(LISTING_3)],
+    );
+    let svc = test_service().await;
+    let manga_id = wire_source(&svc, &origin).await;
+    set_chapters_listed(&svc, manga_id, false).await;
+    sqlx::query("UPDATE manga SET auto_download = 1 WHERE id = ?")
+        .bind(manga_id.0)
+        .execute(&svc.db)
+        .await
+        .unwrap();
+
+    let mut rx = svc.subscribe_refresh();
+    assert!(svc.check_manga(manga_id).await.unwrap().is_empty());
+    assert_eq!(chapter_ids_of(&svc, manga_id).await.len(), 2);
+    assert!(new_chapters_listed(&svc, manga_id).await.is_empty());
+    assert!(drain_new_chapter_counts(&mut rx).is_empty());
+    assert_eq!(download_job_count(&svc).await, 0);
+
+    assert_eq!(svc.check_manga(manga_id).await.unwrap().len(), 1);
+    assert_eq!(new_chapters_listed(&svc, manga_id).await, ["ch-3"]);
+}
+
+#[tokio::test]
+async fn an_interrupted_first_listing_is_finished_quietly_by_the_next_scan() {
+    let page = |ids: &[&str]| {
+        let rows: String = ids
+            .iter()
+            .map(|id| {
+                format!(r#"<div class="ch" data-id="{id}"><span class="title">{id}</span></div>"#)
+            })
+            .collect();
+        Response::html(format!("<html><body>{rows}</body></html>").as_str())
+    };
+    let origin = TestOrigin::start().await;
+    origin.script(
+        "/manga/m1/chapters",
+        vec![
+            page(&["ch-1", "ch-2"]),
+            page(&["ch-3"]),
+            page(&["ch-4"]),
+            page(&[]),
+        ],
+    );
+    let svc = test_service().await;
+    let manga_id = wire_source_always_paginated(&svc, &origin).await;
+    set_chapters_listed(&svc, manga_id, false).await;
+    for (id, number) in [("ch-1", 1.0), ("ch-2", 2.0), ("ch-3", 3.0)] {
+        insert_chapter(&svc.db, manga_id, id, number).await;
+    }
+    svc.settings.write().await.scan_barren_page_tolerance = 1;
+
+    assert!(svc.check_manga(manga_id).await.unwrap().is_empty());
+
+    assert_eq!(chapter_ids_of(&svc, manga_id).await.len(), 4);
+    assert!(new_chapters_listed(&svc, manga_id).await.is_empty());
+    assert!(manga_scalar::<bool>(&svc, manga_id, "chapters_listed").await);
+}

@@ -119,8 +119,13 @@
         "type_info": "Integer"
       },
       {
-        "name": "is_orphaned!: bool",
+        "name": "chapters_listed",
         "ordinal": 23,
+        "type_info": "Bool"
+      },
+      {
+        "name": "is_orphaned!: bool",
+        "ordinal": 24,
         "type_info": "Integer"
       }
     ],
@@ -149,6 +154,7 @@
       false,
       true,
       true,
+      false,
       false,
       false,
       true

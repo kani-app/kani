@@ -742,7 +742,7 @@ export default {
 
   'library.title': 'Library - Kani',
   'library.nav.title': 'Library',
-  'library.refresh_all': 'Refresh all',
+  'library.refresh_all': 'Refresh details',
   'library.tab.all': 'All',
   'library.scan_all': 'Scan all',
   'library.scanning': 'Scanning…',
@@ -1342,6 +1342,8 @@ export default {
   'manga.details.bulk.download': 'Queued {count} chapter{s} for download',
   'manga.details.bulk.delete.confirm': 'Delete {count} downloaded chapter{s}?',
   'manga.details.bulk.delete.body': 'This will remove the downloaded files. This cannot be undone.',
+  'manga.details.bulk.download.failed': '{count} chapter{s} could not be queued',
+  'manga.details.bulk.delete.failed': '{count} download{s} could not be deleted',
   'manga.details.bulk.deleted': 'Deleted {count} downloaded chapter{s}',
   'manga.details.streaming.loaded': 'Loaded {count} chapters',
   'manga.details.streaming.loading': 'Loading chapters… {count} so far',

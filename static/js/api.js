@@ -958,6 +958,16 @@ export async function getChapterLanguages(mangaId) {
 }
 
 
+/** @param {number[]} chapterIds @returns {Promise<{ done: number, skipped: number, failed: number }>} */
+export async function downloadChapters(chapterIds) {
+  return _req('POST', '/chapters/download', { body: { chapter_ids: chapterIds } });
+}
+
+/** @param {number[]} chapterIds @returns {Promise<{ done: number, skipped: number, failed: number }>} */
+export async function deleteDownloads(chapterIds) {
+  return _req('POST', '/chapters/delete_downloads', { body: { chapter_ids: chapterIds } });
+}
+
 /** @param {number} id */
 export async function downloadChapter(id) {
   return _req('POST', `/chapter/${id}/download`);

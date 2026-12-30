@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT source_chapter_id FROM chapters WHERE manga_id = ?",
+  "query": "SELECT source_chapter_id FROM chapters WHERE manga_id = ? AND ?",
   "describe": {
     "columns": [
       {
@@ -10,11 +10,11 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
       false
     ]
   },
-  "hash": "204b0b3c920b66f647262d37bb80e3798c9809e3c999c0564d8aedf213e498f5"
+  "hash": "16c1c126441349e607fa6c6223be5133bbd5bb97e44aad49b005ef710e5b9a64"
 }

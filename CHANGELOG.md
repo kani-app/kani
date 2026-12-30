@@ -17,9 +17,15 @@ Kani uses [Semantic Versioning](https://semver.org/).
   the source list and can be updated from their Settings tab. Nothing is installed automatically.
 - A source's Settings tab shows which repository it was installed from. Sources in the API now include
   `origin`, `author_key`, `available_version` and `available_repo_id`.
+- `POST /rest/chapters/download` and `POST /rest/chapters/delete_downloads` act on many chapters in one
+  request and report how many were done, skipped and failed.
 
 ### Changed
 
+- **Refresh all** in the library is now **Refresh details**. It updates covers, titles and descriptions
+  and leaves looking for new chapters to a scan.
+- Downloads from a source that refuses access now wait and are tried again after two minutes. Before,
+  every queued download from that source failed at once.
 - An extension that asks to contact any website no longer runs until someone who may install sources
   allows it. This is enforced by the server, and also applies when an update first asks for it.
   Sources that were already on stay approved.
@@ -39,6 +45,15 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- New chapters found by a manual scan are downloaded when automatic download is on, as those found by a
+  scheduled scan already were.
+- "Refresh all" stored new chapters without listing them under Updates.
+- After importing a library from Mihon, every existing chapter was listed as new.
+- If adding a series stopped partway, a later scan could miss the remaining chapters or announce old ones
+  as new.
+- "Select all" on a series selected every chapter, but Download and Delete acted only on the ones already
+  loaded on the page.
+- Bulk actions in the library reported success for series that had failed.
 - Cancelling the window that offers to move the library still changed the library folder. It now
   changes nothing.
 - Moving the library is refused when the new folder already has files in it or contains the current
