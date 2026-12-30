@@ -31,6 +31,10 @@ Kani uses [Semantic Versioning](https://semver.org/).
 - Moving a series to another source no longer deletes chapters that someone read, noted or bookmarked and the new source
   lacks. They are kept like downloaded ones, and moving back brings them into the list again. A move to a source that
   lists no chapters is refused, and half-downloaded pages from the old source are no longer reused.
+- Signing out closes the live connection in that tab.
+- `/library`, `/statistics` and `/logs` open the library, the statistics and the logs.
+- A Kindle export has the device in its file name, so it no longer has the same name as the plain EPUB.
+- Webhook delivery records are removed after the retention period of the audit log. Until now they were kept for ever.
 - Editing one detail of a series erased your other edits to it. Undoing an edit to its tags or people did nothing.
   In `PATCH /rest/manga/{id}/local_metadata`, a field left out is now unchanged, `null` clears the edit, and an empty
   list means none.

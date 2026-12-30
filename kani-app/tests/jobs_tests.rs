@@ -427,10 +427,35 @@ async fn await_terminal(svc: &AppService, job_id: JobId) -> String {
 }
 
 #[tokio::test]
-async fn audit_prune_job_runs_to_completion() {
+async fn audit_prune_job_removes_old_log_entries_and_webhook_deliveries() {
     let svc = test_service().await;
+    let days = svc.settings.read().await.audit_retention_days;
+    sqlx::raw_sql(&format!(
+        "INSERT INTO webhooks (id, url) VALUES (1, 'http://w.test'); \
+         INSERT INTO webhook_deliveries (webhook_id, event_type, payload, delivered_at) VALUES \
+             (1, 'old', '', datetime('now', '-{} days')), (1, 'recent', '', datetime('now', '-{} days')); \
+         INSERT INTO audit_log (action, created_at) VALUES \
+             ('old', datetime('now', '-{} days')), ('recent', datetime('now', '-{} days'));",
+        days + 1,
+        days - 1,
+        days + 1,
+        days - 1
+    ))
+    .execute(&svc.db)
+    .await
+    .unwrap();
+
     let job_id = svc.job_manager.submit(AuditPruneJob::new()).await.unwrap();
     assert_eq!(await_terminal(&svc, job_id).await, "completed");
+
+    let left: Vec<String> = sqlx::query_scalar(
+        "SELECT event_type FROM webhook_deliveries \
+         UNION ALL SELECT action FROM audit_log WHERE action IN ('old', 'recent')",
+    )
+    .fetch_all(&svc.db)
+    .await
+    .unwrap();
+    assert_eq!(left, ["recent", "recent"]);
 }
 
 #[tokio::test]

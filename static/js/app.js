@@ -221,7 +221,7 @@ function _renderDesktopNav(el) {
 
   el.querySelector('#nav-logout')?.addEventListener('click', async () => {
     try { await logout(); } catch { }
-    navigate('/login');
+    window.location.assign('/login');
   });
 
   _rebuildSidebarLinks(el);

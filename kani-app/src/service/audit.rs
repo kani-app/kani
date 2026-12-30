@@ -120,6 +120,13 @@ impl AppService {
 
         let mut deleted = result.rows_affected();
 
+        deleted +=
+            sqlx::query("DELETE FROM webhook_deliveries WHERE delivered_at < datetime('now', ?)")
+                .bind(&op_interval)
+                .execute(&self.db)
+                .await?
+                .rows_affected();
+
         if let Some(sec_days) = security_retention_days {
             let sec_interval = format!("-{sec_days} days");
             for action in &security_actions {

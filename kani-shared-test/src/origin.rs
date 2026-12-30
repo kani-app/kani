@@ -435,7 +435,7 @@ async fn handle(mut stream: tokio::net::TcpStream, state: Arc<OriginState>) {
             let (status, slice, content_range) = match (honour_range, range) {
                 (true, Some((start, end))) => {
                     let end = end
-                        .unwrap_or(total.saturating_sub(1))
+                        .unwrap_or_else(|| total.saturating_sub(1))
                         .min(total.saturating_sub(1));
                     let start = start.min(total);
                     (

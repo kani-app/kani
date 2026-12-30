@@ -41,6 +41,9 @@ const _routes = [
     : []),
 ].map(({ path, load }) => ({ re: _pathToRegex(path), keys: _extractKeys(path), load }));
 
+/** @type {Record<string, string>} */
+const _aliases = { '/library': '/', '/statistics': '/stats', '/logs': '/admin/logs' };
+
 /** @type {HTMLElement | null} */
 let _container = null;
 /** @type {PageModule | null} */
@@ -170,6 +173,11 @@ export function onNavigate(callback) {
  */
 async function _route(path, fromPopstate = false) {
   if (!_container) return;
+  const alias = _aliases[path.split('?')[0]];
+  if (alias) {
+    history.replaceState(history.state, '', alias + location.search);
+    path = alias;
+  }
   const generation = ++_navGeneration;
   _returning = fromPopstate || _isInitialRoute;
   _scrollKept = false;

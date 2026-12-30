@@ -149,7 +149,7 @@ export function AccountSection() {
         return;
       try {
         await api.logoutEverywhere();
-        navigate('/login');
+        window.location.assign('/login');
       } catch (/** @type {any} */ e) {
         showToast(e?.message ?? t('settings.account.sessions.signout_failed'), { type: 'error' });
       }

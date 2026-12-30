@@ -50,3 +50,27 @@ test('two-factor asks for a code, takes a backup code, and can be reset by an ad
   await expect(page.getByRole('button', { name: 'Reset two-factor' })).toHaveCount(0);
   await signIn();
 });
+
+test('signing out closes the live connection', async ({ browser, kani }) => {
+  const person = await kani.person('leaving');
+  const context = await browser.newContext({ baseURL: kani.url });
+  await context.addCookies(person.cookies());
+  await context.addInitScript(() => {
+    const live = [];
+    window.EventSource = class extends EventSource {
+      constructor(...args) {
+        super(...args);
+        live.push(this);
+      }
+    };
+    window.isLive = () => live.some((source) => source.readyState !== EventSource.CLOSED);
+  });
+  const page = await context.newPage();
+  await page.goto('/settings');
+  await expect.poll(() => page.evaluate(() => window.isLive())).toBe(true);
+  await page.locator('#nav-logout').evaluate((button) => button.click());
+  await expect(page).toHaveURL(/\/login/);
+  await expect(page.getByRole('button', { name: /sign in/i }).first()).toBeVisible();
+  expect(await page.evaluate(() => window.isLive())).toBe(false);
+  await context.close();
+});
