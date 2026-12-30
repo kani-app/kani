@@ -21,8 +21,9 @@ The library supports text search, category tabs, source and status filters, sort
 size. Filter state is reflected in the URL where appropriate, so a useful
 view can be bookmarked.
 
-The continue-reading shelf shows titles with unfinished progress. New-chapter indicators clear
-when the corresponding updates are seen; they are separate from chapter read status.
+The continue-reading shelf shows the titles you have started and not finished, the latest first.
+New-chapter indicators clear when the corresponding updates are seen; they are separate from chapter
+read status.
 
 The same controls collapse into a compact toolbar on smaller screens.
 

@@ -6,7 +6,7 @@ import * as api from '../../api.js';
 import { t } from '../../i18n.js';
 import { hasPermission } from '../../session.js';
 import { navigate } from '../../router.js';
-import { getLocal, setLocal, escapeHtml, formatRelativeTime } from '../../utils.js';
+import { getLocal, setLocal, escapeHtml, formatChapterTitle, formatRelativeTime } from '../../utils.js';
 import { createCoverImage } from '../cover-image.js';
 import { showToast, showApiError } from '../toast.js';
 import { showConfirm } from '../modal.js';
@@ -89,8 +89,8 @@ function _showExternalLinkDialog(url) {
  *   mangaId: string,
  *   existingDbId: () => number|null,
  *   addedDbId: () => number|null,
- *   findNextPreferredChapter: () => any|null,
  *   getChapters: () => any[],
+ *   onNextChapterChange: (listener: () => void) => void,
  *   onDownloadAll: () => Promise<{ jobId: string | null }>,
  *   onCancelAll: () => Promise<void>,
  *   onScan: () => Promise<{new_chapters: number}>,
@@ -465,6 +465,17 @@ export function mountMangaHeader(leftCol, info, source, ctx) {
 
 
 /**
+ * @param {{ chapter_number: number, last_page: number, started: boolean } | null} next
+ * @param {{ chapters_read: number } | null} tracking
+ */
+function _readLabel(next, tracking) {
+  if (!next) return tracking && tracking.chapters_read > 0 ? t('manga.header.up_to_date') : t('manga.header.start_reading');
+  const chapter = formatChapterTitle({ chapter_number: next.chapter_number });
+  if (next.last_page > 0) return t('manga.header.continue_page', { chapter, page: next.last_page + 1 });
+  return next.started ? t('manga.header.continue_chapter', { chapter }) : t('manga.header.start_chapter', { chapter });
+}
+
+/**
  * @param {HTMLElement} btnGroupEl
  * @param {any} info
  * @param {any} source
@@ -472,38 +483,34 @@ export function mountMangaHeader(leftCol, info, source, ctx) {
  */
 function _renderBtnGroup(btnGroupEl, info, source, ctx) {
   btnGroupEl.innerHTML = '';
-  const { isLocal, dbId, sid, mangaId, onDownloadAll, onCancelAll, onScan, onAddedToLibrary, onSwitchToChapters, findNextPreferredChapter } = ctx;
+  const { isLocal, dbId, sid, mangaId, onDownloadAll, onCancelAll, onScan, onAddedToLibrary, onSwitchToChapters } = ctx;
 
   if (isLocal) {
     const readBtn = document.createElement('button');
     readBtn.type = 'button';
     readBtn.className = 'btn-primary w-full';
     readBtn.textContent = t('manga.header.read');
+    const nameTarget = () => Promise.all([api.getContinueReading(dbId), api.getMangaTracking(dbId)])
+      .then(([next, tracking]) => { readBtn.textContent = _readLabel(next, tracking); })
+      .catch(() => {});
+    nameTarget();
+    ctx.onNextChapterChange(nameTarget);
     readBtn.addEventListener('click', async () => {
       if (readBtn.disabled) return;
       readBtn.disabled = true;
       try {
-        const info = await api.getContinueReading(dbId);
-        if (info) {
-          const href = info.last_page > 0 ? `/reader/${info.chapter_id}?page=${info.last_page}` : `/reader/${info.chapter_id}`;
-          navigate(href);
+        const next = await api.getContinueReading(dbId);
+        if (next) {
+          navigate(next.last_page > 0 ? `/reader/${next.chapter_id}?page=${next.last_page}` : `/reader/${next.chapter_id}`);
           return;
         }
-        const nextUnread = findNextPreferredChapter();
-        if (!nextUnread) {
-          readBtn.disabled = false;
-          const hasAnyUnread = ctx.getChapters().some(ch => !ch.read);
-          if (hasAnyUnread) showToast(t('manga.header.no_pref_chapters'), { type: 'warning' });
-          else showToast(t('manga.header.all_read'));
-          return;
-        }
-        navigate(`/reader/${nextUnread.id}`);
-      } catch { readBtn.disabled = false; }
+        if (ctx.getChapters().some(ch => !ch.read)) showToast(t('manga.header.no_pref_chapters'), { type: 'warning' });
+        else showToast(t('manga.header.all_read'));
+      } catch (e) {
+        showApiError(e);
+      }
+      readBtn.disabled = false;
     });
-    api.getMangaTracking(dbId).then(tracking => {
-      if (tracking?.chapters_read > 0) readBtn.textContent = t('manga.header.continue_reading');
-      else readBtn.textContent = t('manga.header.start_reading');
-    }).catch(() => {});
     btnGroupEl.appendChild(readBtn);
 
     const actionRow = document.createElement('div');

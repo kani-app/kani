@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            WITH history AS (\n                SELECT c.manga_id, c.chapter_number, t.is_read, t.last_read_at\n                FROM json_each(?2) wanted\n                CROSS JOIN chapters c ON c.manga_id = wanted.value\n                CROSS JOIN user_chapter_tracking t ON t.chapter_id = c.id AND t.user_id = ?1\n                WHERE t.is_read OR t.last_page_read > 0\n            ),\n            latest AS (\n                SELECT manga_id, chapter_number,\n                       ROW_NUMBER() OVER (\n                           PARTITION BY manga_id ORDER BY last_read_at DESC, chapter_number DESC\n                       ) AS position\n                FROM history\n            ),\n            unread AS (\n                SELECT c.id, c.manga_id, c.chapter_number, c.page_count, c.scanlator_priority,\n                       c.download_status = 2 AS downloaded,\n                       COALESCE(t.last_page_read, 0) AS last_page, t.last_read_at,\n                       latest.manga_id IS NOT NULL AS started,\n                       CASE WHEN c.chapter_number = latest.chapter_number THEN 0\n                            WHEN c.chapter_number > latest.chapter_number THEN 1\n                            WHEN t.last_page_read > 0 THEN 2\n                            ELSE 3 END AS choice\n                FROM json_each(?2) wanted\n                CROSS JOIN allowed_chapters c ON c.manga_id = wanted.value\n                LEFT JOIN user_chapter_tracking t ON t.chapter_id = c.id AND t.user_id = ?1\n                LEFT JOIN latest ON latest.manga_id = c.manga_id AND latest.position = 1\n                WHERE NOT EXISTS (\n                    SELECT 1 FROM history read\n                    WHERE read.manga_id = c.manga_id AND read.chapter_number = c.chapter_number\n                      AND read.is_read\n                )\n            ),\n            ranked AS (\n                SELECT *, ROW_NUMBER() OVER (\n                    PARTITION BY manga_id\n                    ORDER BY choice,\n                             CASE WHEN choice = 2 THEN last_read_at END DESC,\n                             chapter_number,\n                             last_page > 0 DESC, last_read_at DESC,\n                             downloaded DESC, scanlator_priority DESC, id\n                ) AS position\n                FROM unread\n            )\n            SELECT id AS \"id!: i64\", manga_id AS \"manga_id!: i64\",\n                   chapter_number AS \"chapter_number!: f64\", last_page AS \"last_page!: i64\",\n                   COALESCE(page_count, 0) AS \"page_count!: i64\",\n                   downloaded AS \"downloaded!: bool\", started AS \"started!: bool\"\n            FROM ranked WHERE position = 1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "manga_id!: i64",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "chapter_number!: f64",
+        "ordinal": 2,
+        "type_info": "Float"
+      },
+      {
+        "name": "last_page!: i64",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "page_count!: i64",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "downloaded!: bool",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "started!: bool",
+        "ordinal": 6,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "790e37dfc6f52b0398d6f756b017edb93743306a3805a6aa34ee6982ef377601"
+}

@@ -56,7 +56,7 @@ impl AppService {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        self.cache.invalidate_stats(user_id);
+        self.cache.invalidate_library();
         Ok(())
     }
 
@@ -88,7 +88,7 @@ impl AppService {
         .execute(&self.db)
         .await?;
 
-        self.cache.invalidate_stats(user_id);
+        self.cache.invalidate_library();
         Ok(())
     }
 
@@ -354,122 +354,6 @@ impl AppService {
         .await?;
 
         Ok(())
-    }
-
-    /// Find the next chapter to read for a manga:
-    ///    1. The lowest in-progress chapter (started but not finished).
-    ///    2. Otherwise, the lowest unread chapter number, picking the preferred scanlator version.
-    ///
-    /// Returns `None` when all chapters are read or there are no chapters.
-    pub async fn get_continue_reading_chapter(
-        &self,
-        user_id: UserId,
-        manga_id: MangaId,
-    ) -> Result<Option<kani_shared::types::ContinueReadingChapter>> {
-        let in_progress = sqlx::query!(
-            r#"
-            SELECT c.id as "id: i64", c.chapter_number as "chapter_number: f64",
-                   uct.last_page_read as "last_page_read: i64",
-                   COALESCE(c.page_count, 0) as "page_count!: i64"
-            FROM chapters c
-            JOIN manga m ON m.id = c.manga_id
-            JOIN user_chapter_tracking uct ON uct.chapter_id = c.id
-            LEFT JOIN scanlator_preferences sp
-                ON sp.id = (SELECT sp2.id FROM scanlator_preferences sp2
-                            WHERE (sp2.manga_id = c.manga_id OR sp2.manga_id IS NULL)
-                              AND sp2.scanlator = c.scanlator
-                            ORDER BY sp2.manga_id IS NULL LIMIT 1)
-            WHERE c.manga_id = ? AND uct.user_id = ?
-              AND uct.is_read = false AND uct.last_page_read > 0
-              AND c.download_status = 2
-              AND (
-                  (m.scanlator_mode = 'priority' AND (sp.blocked IS NULL OR sp.blocked = 0)) OR
-                  (m.scanlator_mode = 'whitelist' AND sp.id IS NOT NULL)
-              )
-            ORDER BY c.chapter_number ASC
-            LIMIT 1
-            "#,
-            manga_id,
-            user_id,
-        )
-        .fetch_optional(&self.db_read)
-        .await?;
-
-        if let Some(row) = in_progress {
-            return Ok(Some(kani_shared::types::ContinueReadingChapter {
-                chapter_id: row.id,
-                chapter_number: row.chapter_number,
-                last_page: row.last_page_read,
-                page_count: row.page_count,
-            }));
-        }
-
-        let next_number = sqlx::query_scalar!(
-            r#"
-            SELECT MIN(c.chapter_number) as "num: f64"
-            FROM chapters c
-            JOIN manga m ON m.id = c.manga_id
-            LEFT JOIN scanlator_preferences sp 
-                ON sp.id = (SELECT sp2.id FROM scanlator_preferences sp2
-                            WHERE (sp2.manga_id = c.manga_id OR sp2.manga_id IS NULL)
-                              AND sp2.scanlator = c.scanlator
-                            ORDER BY sp2.manga_id IS NULL LIMIT 1)
-            WHERE c.manga_id = ?
-              AND c.download_status = 2
-              AND (
-                  (m.scanlator_mode = 'priority' AND (sp.blocked IS NULL OR sp.blocked = 0)) OR
-                  (m.scanlator_mode = 'whitelist' AND sp.id IS NOT NULL)
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM chapters c2
-                  JOIN user_chapter_tracking uct2 ON uct2.chapter_id = c2.id
-                  WHERE c2.manga_id = c.manga_id
-                    AND c2.chapter_number = c.chapter_number
-                    AND uct2.user_id = ?
-                    AND uct2.is_read = true
-              )
-            "#,
-            manga_id,
-            user_id,
-        )
-        .fetch_one(&self.db_read)
-        .await?;
-
-        let Some(chapter_number) = next_number else {
-            return Ok(None);
-        };
-
-        let chapter = sqlx::query!(
-            r#"
-            SELECT c.id as "id: i64", COALESCE(c.page_count, 0) as "page_count!: i64"
-            FROM chapters c
-            JOIN manga m ON m.id = c.manga_id
-            LEFT JOIN scanlator_preferences sp
-                ON sp.id = (SELECT sp2.id FROM scanlator_preferences sp2
-                            WHERE (sp2.manga_id = c.manga_id OR sp2.manga_id IS NULL)
-                              AND sp2.scanlator = c.scanlator
-                            ORDER BY sp2.manga_id IS NULL LIMIT 1)
-            WHERE c.manga_id = ? AND c.chapter_number = ?
-              AND c.download_status = 2
-              AND (
-                  (m.scanlator_mode = 'priority' AND (sp.blocked IS NULL OR sp.blocked = 0)) OR
-                  (m.scanlator_mode = 'whitelist' AND sp.id IS NOT NULL)
-              )
-            ORDER BY COALESCE(sp.priority, -1) DESC
-            LIMIT 1
-            "#,
-            manga_id,
-            chapter_number,
-        )
-        .fetch_optional(&self.db_read)
-        .await?;
-
-        Ok(chapter.map(|r| kani_shared::types::ContinueReadingChapter {
-            chapter_id: r.id,
-            chapter_number,
-            last_page: 0,
-            page_count: r.page_count,
-        }))
     }
 
     /// Returns all chapter IDs for a manga where chapter_number <= the given number.

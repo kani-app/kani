@@ -423,8 +423,10 @@ export async function init(container, params) {
     mangaId: _mangaId,
     existingDbId: () => _existingDbId,
     addedDbId: () => _addedDbId,
-    findNextPreferredChapter: _findNextPreferredChapter,
     getChapters: () => _chapters,
+    onNextChapterChange: (/** @type {() => void} */ listener) => {
+      window.addEventListener('kani:next-chapter', listener, { signal: _abort?.signal });
+    },
     onDownloadAll: async () => {
       const { job_id } = await api.downloadAll(_dbId);
       showToast(t('manga.download_all.queued'));
@@ -939,41 +941,6 @@ function _sortChaptersClientSide(chapters, order) {
   return sorted;
 }
 
-/** @returns {any|null} */
-function _findNextPreferredChapter() {
-  const candidates = _chapters.filter(ch => !ch.read && !ch.downloaded);
-  if (!candidates.length) return null;
-
-  /** @type {Map<number|string, any[]>} */
-  const byNumber = new Map();
-  for (const ch of candidates) {
-    const num = ch.chapter_number ?? ch.id;
-    if (!byNumber.has(num)) byNumber.set(num, []);
-    byNumber.get(num).push(ch);
-  }
-  const sortedNums = [...byNumber.keys()].sort((a, b) => Number(a) - Number(b));
-
-  for (const num of sortedNums) {
-    const group = byNumber.get(num);
-    let eligible = group;
-    if (_scanlatorMode === 'whitelist') {
-      eligible = group.filter(ch => _scanlatorPrefs.some(p => p.scanlator === ch.scanlator && !p.blocked));
-    } else if (_scanlatorMode === 'priority') {
-      eligible = group.filter(ch => !_scanlatorPrefs.some(p => p.scanlator === ch.scanlator && p.blocked));
-    }
-    if (!eligible.length) continue;
-    let best = eligible[0];
-    for (const ch of eligible.slice(1)) {
-      const chPrio = _scanlatorPrefs.find(p => p.scanlator === ch.scanlator)?.priority ?? -1;
-      const bestPrio = _scanlatorPrefs.find(p => p.scanlator === best.scanlator)?.priority ?? -1;
-      if (chPrio > bestPrio) best = ch;
-    }
-    return best;
-  }
-  return null;
-}
-
-
 function _updateStreamingCounter(received, complete) {
   if (!_streamingBannerEl) {
     _streamingBannerEl = document.createElement('div');
@@ -1118,6 +1085,7 @@ function _openChapterNotesModal() {
 
 
 function _refreshChapters() {
+  window.dispatchEvent(new Event('kani:next-chapter'));
   _page = 1;
   if (_activeTab !== 'chapters') {
     _switchTab?.('chapters');

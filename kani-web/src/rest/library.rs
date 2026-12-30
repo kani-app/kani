@@ -116,20 +116,12 @@ pub(super) async fn get_library_filtered(
                 r.cover_url
                     .map(|url| sign_image_url(&url, &r.base_url, r.source_id, &state, None))
             };
-            let resume =
-                r.resume_chapter_id
-                    .map(|chapter_id| crate::types::ContinueReadingChapter {
-                        chapter_id,
-                        chapter_number: r.resume_chapter_number.unwrap_or(0.0),
-                        last_page: r.resume_last_page.unwrap_or(0),
-                        page_count: r.resume_page_count.unwrap_or(0),
-                    });
             crate::types::MangaListItem {
                 id: r.id.to_string(),
                 title: r.name,
                 cover_url,
                 new_chapter_count: r.new_chapter_count,
-                resume,
+                resume: r.resume,
                 match_field: r.match_field,
                 match_text: r.match_text,
                 import_link_status: r.import_link_status,

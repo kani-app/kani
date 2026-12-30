@@ -140,100 +140,36 @@ impl AppService {
         manga_id: MangaId,
         ids_after_rules: Vec<i64>,
     ) -> Vec<i64> {
-        let scanlator_mode = self
-            .get_scanlator_mode(manga_id)
-            .await
-            .unwrap_or_else(|_| "priority".into());
-
-        struct PrefEntry {
-            priority: i64,
-            blocked: bool,
-        }
-
         // Effective, not per-manga: a library-wide default that auto-download
         // ignored would be a preference in name only.
-        let prefs: HashMap<String, PrefEntry> = self
+        let has_prefs = self
             .effective_scanlator_prefs(manga_id)
             .await
-            .unwrap_or_default()
-            .into_iter()
-            .map(|r| {
-                (
-                    r.scanlator,
-                    PrefEntry {
-                        priority: r.priority,
-                        blocked: r.blocked,
-                    },
-                )
-            })
-            .collect();
-
-        if prefs.is_empty() {
+            .is_ok_and(|prefs| !prefs.is_empty());
+        if !has_prefs || ids_after_rules.is_empty() {
             return ids_after_rules;
         }
 
-        if ids_after_rules.is_empty() {
-            return vec![];
-        }
-
-        struct ChapRow {
-            id: i64,
-            chapter_number: f64,
-            scanlator: Option<String>,
-        }
-
-        let rows: Vec<ChapRow> = {
-            let mut qb = sqlx::QueryBuilder::new(
-                "SELECT id, chapter_number, scanlator FROM chapters WHERE id IN (",
-            );
-            let mut sep = qb.separated(", ");
-            for id in &ids_after_rules {
-                sep.push_bind(id);
-            }
-            qb.push(")");
-            qb.build_query_as::<(i64, f64, Option<String>)>()
-                .fetch_all(&self.db_read)
-                .await
-                .unwrap_or_default()
-                .into_iter()
-                .map(|(id, chapter_number, scanlator)| ChapRow {
-                    id,
-                    chapter_number,
-                    scanlator,
-                })
-                .collect()
-        };
-
-        // In whitelist mode: only chapters whose scanlator appears in prefs.
-        // In priority mode: exclude chapters whose scanlator is explicitly blocked.
-        let rows: Vec<ChapRow> = rows
-            .into_iter()
-            .filter(|row| {
-                let scanlator = row.scanlator.as_deref().unwrap_or("");
-                match scanlator_mode.as_str() {
-                    "whitelist" => prefs.contains_key(scanlator),
-                    _ => !prefs.get(scanlator).is_some_and(|e| e.blocked),
-                }
-            })
-            .collect();
+        let ids = serde_json::to_string(&ids_after_rules).unwrap_or_default();
+        let rows = sqlx::query!(
+            r#"SELECT c.id AS "id!: i64", c.chapter_number, c.scanlator_priority AS "priority!: i64"
+               FROM json_each(?) wanted JOIN allowed_chapters c ON c.id = wanted.value"#,
+            ids
+        )
+        .fetch_all(&self.db_read)
+        .await
+        .unwrap_or_default();
 
         let mut best: HashMap<OrderedFloat<f64>, (i64, i64)> = HashMap::new();
-
         for row in &rows {
-            let prio = row
-                .scanlator
-                .as_deref()
-                .and_then(|s| prefs.get(s).map(|e| e.priority))
-                .unwrap_or(-1);
-            let key = OrderedFloat(row.chapter_number);
-            best.entry(key)
+            best.entry(OrderedFloat(row.chapter_number))
                 .and_modify(|(existing_id, existing_prio)| {
-                    if prio > *existing_prio {
+                    if row.priority > *existing_prio {
                         *existing_id = row.id;
-                        *existing_prio = prio;
+                        *existing_prio = row.priority;
                     }
                 })
-                .or_insert((row.id, prio));
+                .or_insert((row.id, row.priority));
         }
 
         let winner_ids: std::collections::HashSet<i64> = best.values().map(|(id, _)| *id).collect();

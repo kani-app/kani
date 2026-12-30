@@ -19,13 +19,13 @@ for (const mode of ['scroll', 'webtoon', 'paged', 'continuous-paged']) {
     await useMode(page, mode);
 
     await page.goto(`/manga/${id}`);
-    await page.getByRole('button', { name: /^(Start|Continue) Reading$/ }).click();
+    await page.getByRole('button', { name: /^Continue Ch\. \d+, page 3$/ }).click();
     await expect(page).toHaveURL(new RegExp(`/reader/${chapters[0]}$`));
     await expect.poll(() => inView(page, 2)).toBe(true);
     await page.waitForTimeout(2500);
     expect(await inView(page, 2)).toBe(true);
     await page.goBack();
-    await expect(page.getByRole('button', { name: /^(Start|Continue) Reading$/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Continue Ch\. \d+, page 3$/ })).toBeVisible();
     expect(await saved(kani, chapters[0])).toBe(2);
   });
 }
@@ -50,6 +50,7 @@ test('Mark as unread from here keeps the chapters before it read', async ({ page
   await rows.first().getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: 'Mark as unread from here' }).click();
   await expect.poll(() => read(kani, id)).toEqual(chapters.slice(0, -1).reverse());
+  await expect(page.getByRole('button', { name: new RegExp(`^Continue Ch\\. ${chapters.length}$`) })).toBeVisible();
 });
 
 for (const bg of ['black', 'white', 'sepia']) {

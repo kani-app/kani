@@ -48,6 +48,7 @@ mod replacement_tests;
 mod repo_artifacts_tests;
 mod repo_install_tests;
 mod repo_refresh_tests;
+mod resume_tests;
 mod scan_loop_tests;
 mod scan_workflows_tests;
 mod settings_tests;

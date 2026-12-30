@@ -198,18 +198,6 @@ impl AppService {
         Ok(rows)
     }
 
-    /// Returns the scanlator mode for a manga, defaulting to `'priority'`.
-    pub(crate) async fn get_scanlator_mode(&self, manga_id: MangaId) -> Result<String> {
-        let mode = sqlx::query_scalar!(
-            "SELECT COALESCE(scanlator_mode, 'priority') FROM manga WHERE id = ?",
-            manga_id
-        )
-        .fetch_optional(&self.db_read)
-        .await?
-        .unwrap_or_else(|| "priority".into());
-        Ok(mode)
-    }
-
     /// Sets the scanlator mode for a manga ('priority' or 'whitelist').
     pub async fn set_scanlator_mode(&self, manga_id: MangaId, mode: &str) -> Result<()> {
         if mode != "priority" && mode != "whitelist" {

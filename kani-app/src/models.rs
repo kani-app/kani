@@ -221,14 +221,8 @@ pub struct LibraryManga {
     /// In-progress chapter (partially read) to power a hover "resume" affordance
     /// on the library grid card. `None` when the user has no in-progress chapter
     /// for this manga.
-    #[sqlx(default)]
-    pub resume_chapter_id: Option<i64>,
-    #[sqlx(default)]
-    pub resume_chapter_number: Option<f64>,
-    #[sqlx(default)]
-    pub resume_last_page: Option<i64>,
-    #[sqlx(default)]
-    pub resume_page_count: Option<i64>,
+    #[sqlx(skip)]
+    pub resume: Option<kani_shared::types::ContinueReadingChapter>,
     #[sqlx(default)]
     pub match_field: Option<String>,
     #[sqlx(default)]
@@ -249,6 +243,7 @@ pub struct ContinueReadingItem {
     pub chapter_number: f64,
     pub last_page: i64,
     pub page_count: i64,
+    pub downloaded: bool,
 }
 
 #[derive(Debug, Clone, Default)]

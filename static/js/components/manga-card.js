@@ -5,6 +5,7 @@ import { getMangaCoverUrl } from '../api.js';
 import { applyCoverQuality } from '../cover-quality.js';
 import { iconEllipsisVertical, iconPlay, iconWarning } from '../icons.js';
 import { t } from '../i18n.js';
+import { formatChapterTitle } from '../utils.js';
 
 /**
  * @typedef {{ chapter_id: number, chapter_number: number, last_page: number, page_count: number }} MangaCardResume
@@ -94,7 +95,7 @@ export function createMangaCard({ manga, href, badge = null, extraClass = '', ea
     const resumeBtn = document.createElement('button');
     resumeBtn.type = 'button';
     resumeBtn.className = 'manga-card__resume-btn';
-    resumeBtn.setAttribute('aria-label', t('manga.resume.aria'));
+    resumeBtn.setAttribute('aria-label', t('manga.resume.aria', { title: manga.title, chapter: formatChapterTitle({ chapter_number: manga.resume.chapter_number }) }));
     resumeBtn.innerHTML = iconPlay;
     resumeBtn.addEventListener('click', (e) => {
       e.preventDefault();
