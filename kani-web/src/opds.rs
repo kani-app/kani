@@ -37,7 +37,11 @@ pub fn routes(state: AppState) -> Router {
         .route("/chapters/{id}/page", get(opds_chapter_page))
         .route("/chapters/{id}/file", get(opds_chapter_file))
         .route("/chapters/{id}/progress", post(opds_set_progress))
-        .with_state(state)
+        .with_state(state.clone())
+        .layer(axum::middleware::from_fn_with_state(
+            state,
+            crate::rest::forget_listings_after_change,
+        ))
 }
 
 #[derive(Deserialize)]

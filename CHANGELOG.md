@@ -10,6 +10,10 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 - On a computer, the scrollbar sat inside the page beside its content. It is now at the edge of the window, and
   lists line up with the controls above them.
+- The library, Updates and a source's page could show old information until they were reloaded or opened twice:
+  a series just added, chapters just found or read, or a source just replaced. They now refresh themselves.
+- Updates lists the newest finds first. Within a day it sorted by chapter number, so a chapter just found could be
+  on the second page.
 
 ## [1.2.0] - 2026-12-30
 

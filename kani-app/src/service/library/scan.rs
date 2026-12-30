@@ -113,7 +113,7 @@ impl AppService {
             .unwrap_or_else(|e| {
                 tracing::warn!("FTS update failed for manga {manga_row_id}: {e}");
             });
-        self.cache.invalidate_library();
+        self.invalidate_library();
 
         if let Some(url) = cover_url {
             let base_url =
@@ -381,7 +381,7 @@ impl AppService {
             .unwrap_or_else(|e| {
                 tracing::warn!("FTS update failed for manga {manga_row_id}: {e}");
             });
-        self.cache.invalidate_library();
+        self.invalidate_library();
 
         let cover_overridden_now = if opts.clear_overrides && opts.fields.cover {
             false
@@ -622,6 +622,7 @@ impl AppService {
             self.cache
                 .invalidate_chapter_list_for_manga(ids.source_id, &ids.source_manga_id)
                 .await;
+            self.invalidate_library();
         }
 
         if emit_progress {

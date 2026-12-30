@@ -48,6 +48,8 @@ let _abort = null;
 let _destroyPagination = null;
 /** @type {(() => void) | null} */
 let _unsubProgress = null;
+/** @type {(() => void) | null} */
+let _unsubInvalidation = null;
 /** @type {HTMLElement | null} */
 let _listEl = null;
 
@@ -73,6 +75,8 @@ export async function init(container) {
   const paginEl = /** @type {HTMLElement} */ (container.querySelector('.js-pagination'));
 
   _unsubProgress = subscribe('chaptersProgress', _onProgressUpdate);
+  const listEl = _listEl;
+  _unsubInvalidation = subscribe('libraryInvalidation', () => { if (_page === 1) _fetch(listEl, paginEl); });
 
   await _fetch(_listEl, paginEl);
 
@@ -346,6 +350,8 @@ export function destroy(container) {
   _destroyPagination = null;
   _unsubProgress?.();
   _unsubProgress = null;
+  _unsubInvalidation?.();
+  _unsubInvalidation = null;
   _listEl = null;
   container.innerHTML = '';
 }

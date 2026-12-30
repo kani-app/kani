@@ -84,3 +84,37 @@ test('a series opens at the top of its page, however long its title is', async (
   await page.waitForTimeout(500);
   expect(await page.locator('#page-content').evaluate((el) => el.scrollTop)).toBe(0);
 });
+
+test('open pages show a new series and new chapters without a reload', async ({ page, context, kani }) => {
+  await kani.series();
+  const updates = await context.newPage();
+  await updates.goto('/updates');
+  await page.goto('/');
+  await page.waitForLoadState('networkidle').catch(() => {});
+
+  const { id, title } = await kani.series();
+  await expect(cover(page, title.title)).toBeVisible();
+
+  await page.waitForTimeout(1100);
+  kani.site.release(title.id, 2);
+  await kani.admin.call('POST', `/manga/${id}/scan`);
+  await expect(page.locator(`[data-manga-id="${id}"]`).getByLabel('2 new chapters')).toBeVisible();
+  await expect(updates.getByRole('main').getByText(title.title).first()).toBeVisible();
+  await updates.close();
+});
+
+test('going back to the library shows what was just seen', async ({ page, kani }) => {
+  const { id, title } = await kani.series();
+  await page.waitForTimeout(1100);
+  kani.site.release(title.id, 1);
+  await kani.admin.call('POST', `/manga/${id}/scan`);
+  const card = page.locator(`[data-manga-id="${id}"]`);
+
+  await page.goto('/');
+  await expect(card.getByLabel('1 new chapter')).toBeVisible();
+  await cover(page, title.title).click();
+  await expect(page.getByRole('heading', { name: title.title, level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(card).toBeVisible();
+  await expect(card.getByLabel('1 new chapter')).toHaveCount(0);
+});

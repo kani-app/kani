@@ -534,7 +534,7 @@ impl AppService {
              JOIN manga m ON c.manga_id = m.id
              JOIN sources s ON m.source_id = s.id
              WHERE c.discovered_at IS NOT NULL AND m.deleted_at IS NULL
-             ORDER BY DATE(c.discovered_at) DESC, c.chapter_number DESC LIMIT 51 OFFSET ?",
+             ORDER BY c.discovered_at DESC, c.chapter_number DESC LIMIT 51 OFFSET ?",
             offset
         )
         .fetch_all(&self.db_read)

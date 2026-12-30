@@ -703,7 +703,7 @@ export async function init(container) {
   _unsubInvalidation = subscribe('libraryInvalidation', (val) => {
     if (val !== _lastInvalidation) {
       _lastInvalidation = val;
-      _fetchLibrary();
+      _fetchLibrary({ reload: true });
     }
   });
 
@@ -803,10 +803,13 @@ function _updateUrl(replace = false) {
 }
 
 
-function _fetchLibrary() {
+/** @param {{ reload?: boolean }} [opts] `reload` replaces what is on screen without moving it. */
+function _fetchLibrary({ reload = false } = {}) {
   if (!_gridEl || !_paginEl) return;
   const infinite = _isInfinite();
-  const isAppend = infinite && _page > 1;
+  const isAppend = infinite && _page > 1 && !reload;
+  const batches = infinite && reload ? _page : 1;
+  const pageSize = _pageSize * batches;
   _placePagination(infinite);
 
   _abort?.abort();
@@ -820,14 +823,14 @@ function _fetchLibrary() {
 
   if (isAppend) {
     _paginEl.innerHTML = '<div class="h-14 mx-3 my-2 skeleton rounded-lg"></div>';
-  } else {
+  } else if (!reload) {
     _gridEl.classList.add('opacity-50', 'pointer-events-none');
   }
   startLoading();
 
   api.getLibrary({
-    page: _page,
-    page_size: _pageSize,
+    page: batches > 1 ? 1 : _page,
+    page_size: pageSize,
     search: _search || undefined,
     status_filter: _statusFilter ? STATUS_VALUES[_statusFilter] : undefined,
     reading_status_filter: _readingStatusFilter ?? undefined,
@@ -895,7 +898,7 @@ function _fetchLibrary() {
     // Remove dim only after new content is in place
     _gridEl.classList.remove('opacity-50', 'pointer-events-none');
 
-    const hasNext = hasNextPage(result, items.length, _pageSize);
+    const hasNext = hasNextPage(result, items.length, pageSize);
     if (infinite) {
       _setupSentinel(hasNext);
     } else if (_page > 1 || hasNext) {

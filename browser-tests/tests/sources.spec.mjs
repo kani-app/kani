@@ -67,3 +67,16 @@ test('a site that refuses Kani says so, and does not sign the person out', async
   await page.getByRole('button', { name: 'Retry' }).click();
   await expect(page.getByRole('link', { name: kani.site.titles[0].title }).first()).toBeVisible();
 });
+
+test('an open source page shows the new listing when the source is replaced', async ({ page, kani }) => {
+  const good = kani.definition('swapped');
+  const install = (definition) => kani.admin.call('POST', '/sources/yaml', { content: definition });
+  await install(good.replaceAll('/swapped/popular', '/swapped/moved'));
+  const id = (await kani.admin.call('GET', '/sources')).find((s) => s.name === 'shelf-swapped').id;
+  await kani.grant(id);
+  await page.goto(`/source/${id}`);
+  await expect(page.getByText('The site has nothing at this address.')).toBeVisible();
+
+  await install(good);
+  await expect(page.getByRole('link', { name: kani.site.titles[0].title }).first()).toBeVisible();
+});
