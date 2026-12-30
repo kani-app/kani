@@ -650,7 +650,12 @@ pub trait MangaDomain: Send + Sync {
     async fn toggle_auto_download(&self, manga_id: MangaId, enabled: bool) -> Result<()>;
     async fn toggle_auto_scan_manga(&self, manga_id: MangaId, enabled: bool) -> Result<()>;
     async fn toggle_download_all_preferred(&self, manga_id: MangaId, enabled: bool) -> Result<()>;
-    async fn update_manga_notes(&self, manga_id: MangaId, notes: Option<String>) -> Result<()>;
+    async fn update_manga_notes(
+        &self,
+        user_id: UserId,
+        manga_id: MangaId,
+        notes: Option<String>,
+    ) -> Result<()>;
     async fn update_local_metadata(
         &self,
         manga_id: MangaId,
@@ -831,8 +836,13 @@ impl MangaDomain for AppService {
         self.toggle_download_all_preferred(manga_id, enabled).await
     }
 
-    async fn update_manga_notes(&self, manga_id: MangaId, notes: Option<String>) -> Result<()> {
-        self.update_manga_notes(manga_id, notes).await
+    async fn update_manga_notes(
+        &self,
+        user_id: UserId,
+        manga_id: MangaId,
+        notes: Option<String>,
+    ) -> Result<()> {
+        self.update_manga_notes(user_id, manga_id, notes).await
     }
 
     async fn update_local_metadata(
@@ -1046,9 +1056,14 @@ pub trait TrackerDomain: Send + Sync {
         &self,
         user_id: UserId,
         manga_id: MangaId,
-        status: MangaTrackingStatus,
+        status: Option<MangaTrackingStatus>,
     ) -> Result<()>;
-    async fn set_manga_score(&self, user_id: UserId, manga_id: MangaId, score: f64) -> Result<()>;
+    async fn set_manga_score(
+        &self,
+        user_id: UserId,
+        manga_id: MangaId,
+        score: Option<f64>,
+    ) -> Result<()>;
     async fn set_manga_tracking_enabled(
         &self,
         user_id: UserId,
@@ -1172,12 +1187,17 @@ impl TrackerDomain for AppService {
         &self,
         user_id: UserId,
         manga_id: MangaId,
-        status: MangaTrackingStatus,
+        status: Option<MangaTrackingStatus>,
     ) -> Result<()> {
         self.set_manga_status(user_id, manga_id, status).await
     }
 
-    async fn set_manga_score(&self, user_id: UserId, manga_id: MangaId, score: f64) -> Result<()> {
+    async fn set_manga_score(
+        &self,
+        user_id: UserId,
+        manga_id: MangaId,
+        score: Option<f64>,
+    ) -> Result<()> {
         self.set_manga_score(user_id, manga_id, score).await
     }
 
@@ -1834,6 +1854,7 @@ mod tests {
         }
         async fn update_manga_notes(
             &self,
+            _user_id: UserId,
             _manga_id: MangaId,
             _notes: Option<String>,
         ) -> Result<()> {
@@ -2045,7 +2066,7 @@ mod tests {
             &self,
             _user_id: UserId,
             _manga_id: MangaId,
-            _status: MangaTrackingStatus,
+            _status: Option<MangaTrackingStatus>,
         ) -> Result<()> {
             unimplemented!()
         }
@@ -2053,7 +2074,7 @@ mod tests {
             &self,
             _user_id: UserId,
             _manga_id: MangaId,
-            _score: f64,
+            _score: Option<f64>,
         ) -> Result<()> {
             unimplemented!()
         }

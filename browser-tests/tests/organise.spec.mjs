@@ -45,8 +45,12 @@ test('the editor asks before it drops a change, and keeps it when saving fails',
   const { id } = await kani.series();
   await page.goto(`/manga/${id}`);
   const editor = await openEditor(page);
-  await editor.getByLabel('Description').fill('Not saved yet.');
-  await page.keyboard.press('Escape');
+  await editor.getByLabel('Description').evaluate(async (box) => {
+    box.value = 'Not saved yet.';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
   await page.getByRole('dialog', { name: 'Unsaved changes' }).getByRole('button', { name: 'Cancel' }).click();
   await expect(editor.getByLabel('Description')).toHaveValue('Not saved yet.');
 
@@ -104,4 +108,67 @@ test('categories that could not be loaded cannot be changed by mistake', async (
   await page.getByRole('button', { name: 'Retry' }).click();
   await page.getByRole('tab', { name: 'Library' }).click();
   await expect(page.getByRole('button', { name: 'Fragile' })).toBeVisible();
+});
+
+test('notes are saved on the way out and stay with the person who wrote them', async ({ page, kani, context }) => {
+  const { id } = await kani.series();
+  await page.goto(`/manga/${id}`);
+  await page.getByRole('tab', { name: 'Manage' }).click();
+  await page.getByLabel('My notes').fill('Lend to Sam');
+  await page.getByRole('tab', { name: 'Chapters' }).click();
+  await page.getByRole('tab', { name: 'Manage' }).click();
+  await expect(page.getByLabel('My notes')).toHaveValue('Lend to Sam');
+  await expect.poll(async () => (await kani.admin.call('GET', `/manga/${id}/details`)).notes).toBe('Lend to Sam');
+
+  const reader = await kani.person(`notes-${test.info().project.name}`);
+  await context.addCookies(reader.cookies());
+  await page.reload();
+  await page.getByRole('tab', { name: 'Manage' }).click();
+  await expect(page.getByLabel('My notes')).toHaveValue('');
+});
+
+test('a series has no reading status until one is chosen, and it can be taken away again', async ({ page, kani }) => {
+  const { id } = await kani.series();
+  await page.goto(`/manga/${id}`);
+  const tracking = () => kani.admin.call('GET', `/manga/${id}/tracking`);
+  await page.getByRole('tab', { name: 'Manage' }).click();
+  await page.getByRole('tab', { name: 'Tracking' }).click();
+  await page.getByRole('spinbutton', { name: 'Score' }).fill('8');
+  await page.getByRole('spinbutton', { name: 'Score' }).blur();
+  await expect.poll(async () => (await tracking()).score).toBe(8);
+  expect((await tracking()).status).toBe(null);
+
+  await page.getByRole('button', { name: 'Clear score' }).click();
+  await expect.poll(async () => (await tracking()).score).toBe(null);
+  await expect(page.getByRole('button', { name: 'Clear score' })).toHaveCount(0);
+});
+
+test('a selection always matches the cards that look selected', async ({ page, kani }) => {
+  const [one, two] = [await kani.series(), await kani.series()];
+  const card = (series) => page.locator(`.manga-grid [data-manga-id="${series.id}"]`);
+  const mark = (series) => card(series).locator('.js-select-overlay');
+  await page.goto('/');
+  const box = await card(one).boundingBox();
+  await page.mouse.move(box.x + 30, box.y + 60);
+  await page.mouse.down();
+  await expect(mark(one)).toBeVisible();
+  await page.waitForTimeout(500);
+  await page.mouse.up();
+  await expect(page.getByText('1 selected')).toBeVisible();
+  await card(two).click({ position: { x: 30, y: 60 } });
+  await expect(page.getByText('2 selected')).toBeVisible();
+
+  const { title } = await kani.series();
+  await expect(page.getByRole('link', { name: title.title }).first()).toBeAttached();
+  await expect(page.getByText('2 selected')).toBeVisible();
+  await expect(mark(one)).toBeVisible();
+  await expect(mark(two)).toBeVisible();
+
+  await card(two).click({ position: { x: 30, y: 60 } });
+  await expect(mark(two)).toHaveCount(0);
+  await expect(page.getByText('1 selected')).toBeVisible();
+
+  await page.getByLabel('Search library').filter({ visible: true }).fill(two.title.title);
+  await expect(card(one)).toHaveCount(0);
+  await expect(page.getByText('0 selected')).toBeVisible();
 });

@@ -121,8 +121,8 @@ let _selectMode = false;
 /** @type {HTMLElement|null} */ let _bulkBarEl = null;
 /** @type {(() => void)|null} */ let _closeCtxMenu = null;
 /** @type {((e: KeyboardEvent) => void)|null} */ let _escHandler = null;
-// One-shot flag: absorbs the click that fires on pointer-up after a long-press
-// entered select mode. Set by the long-press timer; consumed by the first onCardClick.
+// Absorbs the click that ends the long-press which entered select mode, however long the card was
+// held. The next press clears it.
 let _absorbNextCardClick = false;
 let _selectModeEnteredAt = 0;
 const CONTEXT_MENU_AFTER_LONG_PRESS_GUARD_MS = 500;
@@ -342,7 +342,7 @@ export async function init(container) {
     // A contextmenu emitted by the completed long-press must not toggle the new selection.
     if (_selectMode) {
       if (Date.now() - _selectModeEnteredAt < CONTEXT_MENU_AFTER_LONG_PRESS_GUARD_MS) return;
-      _toggleMangaSelected(id, card);
+      _toggleMangaSelected(id);
       return;
     }
     const titleEl = card.querySelector('.title span');
@@ -352,6 +352,7 @@ export async function init(container) {
 
   // Long-press to enter select mode (touch / stylus / long right-hold)
   _gridEl.addEventListener('pointerdown', (e) => {
+    _absorbNextCardClick = false;
     if (_selectMode) return;
     const card = /** @type {HTMLElement|null} */ (/** @type {HTMLElement} */ (e.target)?.closest('[data-manga-id]'));
     if (!card) return;
@@ -360,13 +361,9 @@ export async function init(container) {
       _lpTimer = null;
       const id = parseInt(card.dataset.mangaId ?? '', 10);
       if (!isNaN(id)) {
-        // Set flag before entering select mode so the click that fires on pointer-up
-        // (immediately after this timer) is absorbed by onCardClick.
         _absorbNextCardClick = true;
-        // Safety reset in case click never fires (e.g. touch + OS contextmenu cancels it)
-        setTimeout(() => { _absorbNextCardClick = false; }, 300);
         _enterSelectMode();
-        _toggleMangaSelected(id, card);
+        _toggleMangaSelected(id);
       }
     }, 400);
   });
@@ -855,13 +852,10 @@ function _fetchLibrary({ reload = false } = {}) {
           items: items.map(m => ({ id: m.id, title: m.title, cover_image_url: m.cover_url ?? null, new_chapter_count: m.new_chapter_count ?? 0, resume: m.resume ?? null, match_field: m.match_field ?? null, match_text: m.match_text ?? null, import_link_status: m.import_link_status ?? null, is_orphaned: m.is_orphaned ?? false })),
           getHref: (m) => `/manga/${m.id}`,
           getCaption: _matchCaption,
-          onCardClick: (m) => {
-            const cardEl = /** @type {HTMLElement} */ (_gridEl.querySelector(`[data-manga-id="${m.id}"]`));
-            if (cardEl) _onCardClick(m, cardEl);
-          },
+          onCardClick: _onCardClick,
           onMenuClick: (m, btn) => {
             const cardEl = /** @type {HTMLElement} */ (btn.closest('[data-manga-id]'));
-            if (_selectMode) { _toggleMangaSelected(m.id, cardEl); return; }
+            if (_selectMode) { _toggleMangaSelected(m.id); return; }
             const rect = btn.getBoundingClientRect();
             _showMangaContextMenu({ id: m.id, title: m.title }, rect.left, rect.bottom + 4, cardEl);
           },
@@ -870,6 +864,7 @@ function _fetchLibrary({ reload = false } = {}) {
       }
     }
 
+    _keepSelectionInView();
     // Remove dim only after new content is in place
     _gridEl.classList.remove('opacity-50', 'pointer-events-none');
     if (reload) {
@@ -922,13 +917,10 @@ function _appendMangaCards(gridEl, items) {
     const card = createMangaCard({
       manga: { id: m.id, title: m.title, cover_image_url: m.cover_url ?? null, new_chapter_count: m.new_chapter_count ?? 0, resume: m.resume ?? null, import_link_status: m.import_link_status ?? null, is_orphaned: m.is_orphaned ?? false },
       href: `/manga/${m.id}`,
-      onCardClick: (manga) => {
-        const cardEl = /** @type {HTMLElement} */ (gridEl.querySelector(`[data-manga-id="${manga.id}"]`));
-        if (cardEl) _onCardClick(manga, cardEl);
-      },
+      onCardClick: _onCardClick,
       onMenuClick: (manga, btn) => {
         const cardEl = /** @type {HTMLElement} */ (btn.closest('[data-manga-id]'));
-        if (_selectMode) { _toggleMangaSelected(manga.id, cardEl); return; }
+        if (_selectMode) { _toggleMangaSelected(manga.id); return; }
         const rect = btn.getBoundingClientRect();
         _showMangaContextMenu({ id: manga.id, title: manga.title }, rect.left, rect.bottom + 4, cardEl);
       },
@@ -989,14 +981,13 @@ function _setupSentinel(hasNext) {
  * (select mode). Using per-card callbacks means the click is processed directly on the
  * <a> element, which is completely isolated from the context-menu button's event path,
  * eliminating any ghost-click interaction.
- * @param {{ id: number, title: string }} manga
- * @param {HTMLElement} cardEl
+ * @param {{ id: number|string }} manga
  */
-function _onCardClick(manga, cardEl) {
+function _onCardClick(manga) {
   // Absorb the click that fires on pointer-up after a long-press that entered select mode
   if (_absorbNextCardClick) { _absorbNextCardClick = false; return; }
   if (_selectMode) {
-    _toggleMangaSelected(manga.id, cardEl);
+    _toggleMangaSelected(manga.id);
   } else {
     navigate('/manga/' + manga.id);
   }
@@ -1017,38 +1008,45 @@ function _enterSelectMode() {
 function _exitSelectMode() {
   _selectMode = false;
   _selected.clear();
-  _gridEl?.querySelectorAll('[data-manga-id]').forEach(card => {
-    card.classList.remove('ring-2', 'ring-accent');
-    card.querySelector('.js-select-overlay')?.remove();
-  });
+  _paintSelection();
   _gridEl?.classList.remove('cursor-pointer', 'select-none', 'is-select-mode');
   if (_bulkBarEl) render(null, _bulkBarEl);
   _bulkBarEl?.remove();
   _bulkBarEl = null;
 }
 
-/**
- * @param {number} id
- * @param {HTMLElement} cardEl
- */
-function _toggleMangaSelected(id, cardEl) {
-  const isSelected = _selected.has(id);
-  if (isSelected) {
-    _selected.delete(id);
-    cardEl.classList.remove('ring-2', 'ring-accent');
-    cardEl.querySelector('.js-select-overlay')?.remove();
-  } else {
-    _selected.add(id);
-    cardEl.classList.add('ring-2', 'ring-accent', 'rounded-sm');
-    if (!cardEl.querySelector('.js-select-overlay')) {
+function _paintSelection() {
+  for (const card of /** @type {NodeListOf<HTMLElement>} */ (_gridEl?.querySelectorAll('[data-manga-id]') ?? [])) {
+    const on = _selected.has(Number(card.dataset.mangaId));
+    card.classList.toggle('ring-2', on);
+    card.classList.toggle('ring-accent', on);
+    if (on) card.classList.add('rounded-sm');
+    const mark = card.querySelector('.js-select-overlay');
+    if (!on) mark?.remove();
+    else if (!mark) {
       const overlay = document.createElement('div');
-      overlay.className = 'js-select-overlay absolute top-1 right-1 w-5 h-5 bg-accent rounded-full flex items-center justify-center text-on-accent text-xs font-bold pointer-events-none z-10';
+      overlay.className = 'js-select-overlay absolute top-1 right-1 w-5 h-5 bg-accent rounded-full flex items-center justify-center text-on-accent text-xs font-bold pointer-events-none z-10 icon-2xs';
       overlay.innerHTML = iconCheck;
-      overlay.classList.add('icon-2xs');
-      const coverWrap = cardEl.querySelector('.relative');
-      if (coverWrap) /** @type {HTMLElement} */ (coverWrap).appendChild(overlay);
+      card.querySelector('.relative')?.appendChild(overlay);
     }
   }
+}
+
+
+function _keepSelectionInView() {
+  if (!_selectMode) return;
+  const shown = new Set([...(_gridEl?.querySelectorAll('[data-manga-id]') ?? [])]
+    .map(card => Number(/** @type {HTMLElement} */ (card).dataset.mangaId)));
+  for (const id of [..._selected]) if (!shown.has(id)) _selected.delete(id);
+  _paintSelection();
+  _renderBulkBar();
+}
+
+/** @param {number|string} id */
+function _toggleMangaSelected(id) {
+  const key = Number(id);
+  if (!_selected.delete(key)) _selected.add(key);
+  _paintSelection();
   _renderBulkBar();
 }
 
@@ -1057,10 +1055,9 @@ function _renderBulkBar() {
 
   const _onSelectAll = () => {
     const cards = /** @type {NodeListOf<HTMLElement>} */ (_gridEl?.querySelectorAll('[data-manga-id]') ?? []);
-    for (const card of cards) {
-      const id = parseInt(card.dataset.mangaId ?? '', 10);
-      if (!isNaN(id) && !_selected.has(id)) _toggleMangaSelected(id, card);
-    }
+    for (const card of cards) _selected.add(Number(card.dataset.mangaId));
+    _paintSelection();
+    _renderBulkBar();
   };
 
   /** @param {(id: number) => Promise<any>} action @param {string} doneKey */
@@ -1080,7 +1077,7 @@ function _renderBulkBar() {
   };
 
   const _onScan = async () => {
-    const ids = [..._selected].map(Number);
+    const ids = [..._selected];
     _scanInProgress = true;
     try {
       // withBusy disables all bulk actions for the duration and restores them after.
@@ -1124,7 +1121,7 @@ function _renderBulkBar() {
   };
 
   const _onMigrate = () => {
-    const manga = [..._selected].map(Number).map(id => _mangaById.get(id) ?? { id, title: String(id), cover_url: null });
+    const manga = [..._selected].map(id => _mangaById.get(id) ?? { id, title: String(id), cover_url: null });
     _exitSelectMode();
     openBulkMigrationDialogue({ manga, onMigrated: () => _fetchLibrary({ reload: true }) });
   };
@@ -1159,7 +1156,7 @@ function _showMangaContextMenu(manga, x, y, cardEl) {
   const items = [
     { label: t('library.menu.select'), action: () => {
       if (!_selectMode) _enterSelectMode();
-      if (!_selected.has(manga.id)) _toggleMangaSelected(manga.id, cardEl);
+      if (!_selected.has(Number(manga.id))) _toggleMangaSelected(manga.id);
     }},
     { divider: true },
     ...(hasPermission('chapter:download') ? [{ label: t('library.menu.download_all'), action: async () => {

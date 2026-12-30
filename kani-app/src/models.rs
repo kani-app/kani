@@ -158,7 +158,6 @@ pub struct Manga {
     pub updated_at: time::OffsetDateTime,
     pub scanlator_mode: String,
     pub download_all_preferred_only: bool,
-    pub notes: Option<String>,
     pub is_orphaned: bool,
     pub cover_hash: Option<String>,
     #[serde(with = "time::serde::rfc3339::option")]
@@ -524,7 +523,6 @@ mod tests {
             updated_at: time::macros::datetime!(2026-07-13 04:33:34 UTC),
             scanlator_mode: "priority".into(),
             download_all_preferred_only: false,
-            notes: None,
             is_orphaned: false,
             cover_hash: None,
             deleted_at: Some(time::macros::datetime!(2026-07-13 05:00:00 UTC)),

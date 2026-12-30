@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM user_manga_notes WHERE user_id = ? AND manga_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "662daaf9e36cb9cce069a6e55213922603b6c75f06b5fb0eb01632a82c569e00"
+}

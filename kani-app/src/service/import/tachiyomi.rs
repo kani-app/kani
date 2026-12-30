@@ -768,7 +768,7 @@ impl AppService {
             .collect();
 
         let tracking = m.tracking.first().map(|t| BackupMangaTracking {
-            status: map_reading_status(t.status),
+            status: Some(map_reading_status(t.status)),
             score: if t.score > 0.0 {
                 Some(t.score as f64)
             } else {
