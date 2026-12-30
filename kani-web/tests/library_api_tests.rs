@@ -166,3 +166,44 @@ async fn a_library_item_links_its_thumbnail_not_the_full_cover() {
         "cover_url carries no matching hash, so the response cannot be marked immutable: {cover_url}"
     );
 }
+
+#[tokio::test]
+async fn any_change_refreshes_the_saved_library_list() {
+    let state = test_state().await;
+    let (user, pass) = create_admin(&state).await;
+    let (_, chapter) = common::seed_manga_with_chapter(&state).await;
+    let source = insert_source(&state.db, "other").await;
+    let app = common::build_test_app_with_opds(state.clone()).await;
+    let cookie = login(&app, user, pass).await;
+    let listed = async || {
+        let uri = "/rest/library?page=1&page_size=20";
+        let res = app.clone().oneshot(authed_get(uri, &cookie)).await.unwrap();
+        body_json(res).await["items"].as_array().unwrap().len()
+    };
+
+    assert_eq!(listed().await, 1);
+    insert_manga(&state.db, source, "second", "Second").await;
+    assert_eq!(listed().await, 1, "reading a list keeps the saved one");
+
+    let read = common::authed_put(
+        &format!("/rest/chapter/{chapter}/progress"),
+        &cookie,
+        serde_json::json!({ "page": 1 }),
+    );
+    let res = app.clone().oneshot(read).await.unwrap();
+    assert!(res.status().is_success(), "{}", res.status());
+    assert_eq!(listed().await, 2, "reading in Kani");
+
+    insert_manga(&state.db, source, "third", "Third").await;
+    let mut read = common::post_json(
+        &format!("/opds/chapters/{chapter}/progress"),
+        serde_json::json!({ "page": 1 }),
+    );
+    read.headers_mut().insert(
+        axum::http::header::AUTHORIZATION,
+        common::basic_auth(user, pass).parse().unwrap(),
+    );
+    let res = app.clone().oneshot(read).await.unwrap();
+    assert!(res.status().is_success(), "{}", res.status());
+    assert_eq!(listed().await, 3, "reading in another app");
+}

@@ -64,7 +64,17 @@ function _csrfToken() {
   return match ? decodeURIComponent(match.trim().slice('kani_csrf='.length)) : '';
 }
 
-async function _req(method, path, opts = {}) {
+function _req(method, path, opts = {}) {
+  const request = _send(method, path, opts);
+  if (['GET', 'HEAD', 'OPTIONS'].includes(method)) return request;
+  const change = request.then(
+    (result) => { clearCachedLists('library:'); return result; },
+  ).finally(() => _changesInFlight.delete(change));
+  _changesInFlight.add(change);
+  return change;
+}
+
+async function _send(method, path, opts) {
   let url = `/rest${path}`;
 
   if (opts.params) {
@@ -118,38 +128,35 @@ async function _req(method, path, opts = {}) {
 }
 
 
-/** @type {Map<string, { data: any, ts: number, revalidating: boolean }>} */
-const _swrCache = new Map();
+/** @type {Map<string, { data: any, ts: number }>} */
+const _cache = new Map();
+let _cacheGeneration = 0;
+const CACHE_TTL_MS = 30_000;
+
+/** @type {Set<Promise<any>>} */
+const _changesInFlight = new Set();
+const MAX_WAIT_FOR_CHANGES_MS = 2_000;
 
 /**
- * Stale-while-revalidate fetch helper. Returns cached data immediately if fresh
- * enough, revalidates in the background when stale, or fetches synchronously on
- * a cold miss.
+ * Returns the answer kept for `key` while it is fresh, and fetches it otherwise.
+ * An answer requested before the cache was cleared is returned but not kept.
  * @template T
  * @param {string} key
  * @param {() => Promise<T>} fetcher
- * @param {{ ttlMs?: number }} [opts]
  * @returns {Promise<T>}
  */
-export async function fetchSWR(key, fetcher, opts = {}) {
-  const ttl = opts.ttlMs ?? 30_000;
-  const entry = _swrCache.get(key);
-  const now = Date.now();
-  if (entry) {
-    if (now - entry.ts <= ttl) return entry.data;
-    if (!entry.revalidating) {
-      entry.revalidating = true;
-      fetcher().then(data => {
-        _swrCache.set(key, { data, ts: Date.now(), revalidating: false });
-      }).catch(() => {
-        const e = _swrCache.get(key);
-        if (e) e.revalidating = false;
-      });
-    }
-    return entry.data;
+export async function fetchCached(key, fetcher) {
+  if (_changesInFlight.size > 0) {
+    await Promise.race([
+      Promise.allSettled([..._changesInFlight]),
+      new Promise((resolve) => setTimeout(resolve, MAX_WAIT_FOR_CHANGES_MS)),
+    ]);
   }
+  const entry = _cache.get(key);
+  if (entry && Date.now() - entry.ts <= CACHE_TTL_MS) return entry.data;
+  const generation = _cacheGeneration;
   const data = await fetcher();
-  _swrCache.set(key, { data, ts: Date.now(), revalidating: false });
+  if (generation === _cacheGeneration) _cache.set(key, { data, ts: Date.now() });
   return data;
 }
 
@@ -159,13 +166,14 @@ export async function fetchSWR(key, fetcher, opts = {}) {
  * family, which is what a server-pushed invalidation needs.
  * @param {string} [prefix]
  */
-export function clearSWRCache(prefix) {
+export function clearCachedLists(prefix) {
+  _cacheGeneration++;
   if (!prefix) {
-    _swrCache.clear();
+    _cache.clear();
     return;
   }
-  for (const key of _swrCache.keys()) {
-    if (key.startsWith(prefix)) _swrCache.delete(key);
+  for (const key of _cache.keys()) {
+    if (key.startsWith(prefix)) _cache.delete(key);
   }
 }
 
@@ -188,7 +196,7 @@ export async function login(username, password) {
 }
 
 export async function logout() {
-  clearSWRCache();
+  clearCachedLists();
   // Dynamic import: session.js imports this module, so a static one would cycle.
   await import('./session.js').then((m) => m.clearRememberedPermissions()).catch(() => {});
   await _forgetOfflinePages();
@@ -210,7 +218,7 @@ export async function changePassword(currentPassword, newPassword) {
 }
 
 export async function logoutEverywhere() {
-  clearSWRCache();
+  clearCachedLists();
   await import('./session.js').then((m) => m.clearRememberedPermissions()).catch(() => {});
   await _forgetOfflinePages();
   return _req('POST', '/auth/logout_everywhere');
@@ -630,7 +638,7 @@ export async function togglePreferenceSelect(sid, key, item, selected) {
  */
 export async function getLibrary(params, signal) {
   const key = 'library:' + JSON.stringify(params);
-  return fetchSWR(key, () => _req('GET', '/library', { params, signal }));
+  return fetchCached(key, () => _req('GET', '/library', { params, signal }));
 }
 
 /** @param {number} page @param {AbortSignal} [signal] */

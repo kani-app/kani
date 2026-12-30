@@ -1221,6 +1221,10 @@ impl AppService {
         self.refresh_tx.subscribe()
     }
 
+    pub fn forget_library_listings(&self) {
+        self.cache.invalidate_library();
+    }
+
     pub fn invalidate_library(&self) {
         self.cache.invalidate_library();
         let _ = self.refresh_tx.send(AppEvent::LibraryInvalidated);

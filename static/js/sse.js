@@ -173,6 +173,18 @@ function _updateChapterEntry(chapterId, chapterName, update) {
   });
 }
 
+const LIBRARY_REFRESH_INTERVAL_MS = 500;
+/** @type {ReturnType<typeof setTimeout> | null} */
+let _libraryRefreshTimer = null;
+
+function _invalidateLibrary() {
+  api.clearCachedLists('library:');
+  _libraryRefreshTimer ??= setTimeout(() => {
+    _libraryRefreshTimer = null;
+    updateState('libraryInvalidation', (n) => n + 1);
+  }, LIBRARY_REFRESH_INTERVAL_MS);
+}
+
 function _handleEvent(data) {
   const type = data.type;
 
@@ -290,19 +302,14 @@ function _handleEvent(data) {
     _scanNewChapters = new Map();
     setState('refreshState', { type: 'done', total: data.total, failed: data.failed });
     setState('scanningMangaIds', new Set());
-    // Increment library invalidation so pages re-fetch
-    api.clearSWRCache('library:');
-    updateState('libraryInvalidation', (n) => n + 1);
+    _invalidateLibrary();
     // Return to idle after 5s
     setTimeout(() => setState('refreshState', { type: 'idle' }), 5000);
     return;
   }
 
   if (type === 'library_invalidated') {
-    // The subscriber refetches through getLibrary, which reads the SWR cache.
-    // Leaving it populated serves the pre-invalidation page for the TTL.
-    api.clearSWRCache('library:');
-    updateState('libraryInvalidation', (n) => n + 1);
+    _invalidateLibrary();
     return;
   }
 

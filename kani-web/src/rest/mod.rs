@@ -330,8 +330,25 @@ pub fn routes(state: AppState) -> Router {
         .merge(webhooks::router())
         .merge(system::router())
         .merge(api_tokens::router())
-        .with_state(state)
+        .with_state(state.clone())
         .layer(DefaultBodyLimit::max(MAX_WASM_BYTES))
+        .layer(axum::middleware::from_fn_with_state(
+            state,
+            forget_listings_after_change,
+        ))
+}
+
+pub(crate) async fn forget_listings_after_change(
+    State(state): State<AppState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let changes = !request.method().is_safe();
+    let response = next.run(request).await;
+    if changes && response.status().is_success() {
+        state.forget_library_listings();
+    }
+    response
 }
 
 /// Mounts image-serving routes under the permissive rate limiter. The reader

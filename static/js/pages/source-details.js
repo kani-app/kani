@@ -1077,6 +1077,7 @@ export async function init(container, { id }) {
   }).catch(() => { _mountSidebar(); });
 
   _unsubSourcesInvalidation = subscribeCache('sourcesInvalidation', _refreshSidebar);
+  window.addEventListener('kani:sse', _reopenWhenReplaced);
 
   let _prevPrefVersion = /** @type {number | undefined} */ (undefined);
   _unsubPrefVersion = subscribeUiState('sourcePreferenceVersion', (/** @type {Map<number, number>} */ map) => {
@@ -1095,6 +1096,14 @@ export async function init(container, { id }) {
   });
 }
 
+
+/** @param {any} event */
+function _reopenWhenReplaced({ detail }) {
+  if (detail.type !== 'source_installed' || Number(detail.source_id) !== _sourceId) return;
+  if (_activeTab === 'popular' || _activeTab === 'search') {
+    navigate(location.pathname + location.search, { replace: true });
+  }
+}
 
 function _mountPrefs() {
   if (_prefsMounted || !_prefsMountEl) return;
@@ -1296,6 +1305,7 @@ export function destroy(container) {
   _asideEl = null;
   _filterModalDestroy?.();
   _filterModalDestroy = null;
+  window.removeEventListener('kani:sse', _reopenWhenReplaced);
   _unsubSourcesInvalidation?.();
   _unsubSourcesInvalidation = null;
   _unsubPrefVersion?.();

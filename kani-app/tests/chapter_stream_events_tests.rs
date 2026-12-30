@@ -165,6 +165,8 @@ async fn scan_for_new_chapters_emits_partial_then_complete_with_correct_counts()
         "partial event should report the correct running total after the only page"
     );
 
+    assert_eq!(rx.try_recv().unwrap(), AppEvent::LibraryInvalidated);
+
     let complete = rx
         .try_recv()
         .expect("ChapterListComplete should have fired");
@@ -244,10 +246,10 @@ async fn fetch_and_store_chapters_silent_emits_no_stream_events() {
     let new_ids = svc.fetch_and_store_chapters_silent(manga_id).await.unwrap();
     assert_eq!(new_ids.len(), 1);
 
-    // The silent path must not broadcast anything at all — bulk import relies on this
-    // to avoid spamming notifications across hundreds of manga.
+    // Bulk import relies on the silent path sending no notifications, across hundreds of manga.
+    assert_eq!(rx.try_recv().unwrap(), AppEvent::LibraryInvalidated);
     assert!(
         rx.try_recv().is_err(),
-        "fetch_and_store_chapters_silent must not emit any SSE events"
+        "fetch_and_store_chapters_silent must only say that the library changed"
     );
 }
