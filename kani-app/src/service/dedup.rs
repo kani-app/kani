@@ -546,7 +546,11 @@ async fn carry_over_chapters(tx: &mut SqliteConnection, keep: i64, from: i64) ->
     .into_iter()
     .map(|m| (m.from_id, m.keep_id))
     .collect();
-    let pairs = serde_json::to_string(&pairs)
+    carry_over_reading(tx, &pairs).await
+}
+
+async fn carry_over_reading(tx: &mut SqliteConnection, pairs: &[(i64, i64)]) -> Result<()> {
+    let pairs = serde_json::to_string(pairs)
         .map_err(|e| ServiceError::Internal(format!("Could not list chapters: {e}")))?;
 
     sqlx::query!(
@@ -578,6 +582,31 @@ async fn carry_over_chapters(tx: &mut SqliteConnection, keep: i64, from: i64) ->
     )
     .execute(&mut *tx)
     .await?;
+    Ok(())
+}
+
+pub(super) async fn move_reading(tx: &mut SqliteConnection, pairs: &[(i64, i64)]) -> Result<()> {
+    carry_over_reading(tx, pairs).await?;
+    for (from, to) in pairs {
+        sqlx::query!(
+            "DELETE FROM user_chapter_tracking WHERE chapter_id = ?",
+            from
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query!("DELETE FROM user_page_bookmarks WHERE chapter_id = ?", from)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query!(
+            "DELETE FROM user_chapter_notes WHERE chapter_id = ? AND EXISTS ( \
+               SELECT 1 FROM user_chapter_notes n WHERE n.chapter_id = ? \
+                 AND n.user_id = user_chapter_notes.user_id AND n.note = user_chapter_notes.note)",
+            from,
+            to
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
     Ok(())
 }
 

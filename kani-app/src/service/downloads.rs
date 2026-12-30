@@ -217,10 +217,15 @@ impl AppService {
                 .await?;
 
         if is_orphaned {
-            let _ = sqlx::query!("DELETE FROM chapters WHERE id = ?", chapter_id)
-                .execute(&self.db)
-                .await;
-        } else if remove_ok {
+            let _ = sqlx::query!(
+                "DELETE FROM chapters WHERE id = ? \
+                 AND id NOT IN (SELECT chapter_id FROM kept_chapters)",
+                chapter_id
+            )
+            .execute(&self.db)
+            .await;
+        }
+        if remove_ok {
             let _ = sqlx::query!(
                 "UPDATE chapters SET download_status = ?, delete_status = NULL WHERE id = ?",
                 DownloadStatus::Pending,

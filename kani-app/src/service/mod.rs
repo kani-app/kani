@@ -1103,10 +1103,12 @@ impl AppService {
             }
         }
 
-        if let Err(e) =
-            sqlx::query!("DELETE FROM chapters WHERE is_orphaned = true AND download_status != 2")
-                .execute(&self.db)
-                .await
+        if let Err(e) = sqlx::query!(
+            "DELETE FROM chapters WHERE is_orphaned = true AND download_status != 2 \
+                 AND id NOT IN (SELECT chapter_id FROM kept_chapters)"
+        )
+        .execute(&self.db)
+        .await
         {
             tracing::warn!("Orphan chapter cleanup failed: {}", e);
         }
@@ -1357,11 +1359,14 @@ fn match_chapters_inner(
     existing: &[(i64, f64)],
     target: &[wit_types::ChapterInfo],
 ) -> (Vec<(i64, String)>, Vec<i64>, Vec<wit_types::ChapterInfo>) {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, VecDeque};
 
-    let mut by_number: HashMap<OrderedFloat<f64>, Vec<i64>> = HashMap::new();
+    let mut by_number: HashMap<OrderedFloat<f64>, VecDeque<i64>> = HashMap::new();
     for &(id, num) in existing {
-        by_number.entry(OrderedFloat(num)).or_default().push(id);
+        by_number
+            .entry(OrderedFloat(num))
+            .or_default()
+            .push_back(id);
     }
 
     let mut matched = Vec::new();
@@ -1370,7 +1375,7 @@ fn match_chapters_inner(
     for ch in target {
         match by_number
             .get_mut(&OrderedFloat(ch.number))
-            .and_then(|b| b.pop())
+            .and_then(VecDeque::pop_front)
         {
             Some(existing_id) => matched.push((existing_id, ch.id.clone())),
             None => unmatched_new.push(ch.clone()),

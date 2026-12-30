@@ -185,6 +185,7 @@ impl AppService {
             qb.push(
                 " AND EXISTS (\
                    SELECT 1 FROM chapters c WHERE c.manga_id = m.id \
+                   AND (c.is_orphaned = 0 OR c.download_status = 2) \
                    AND NOT EXISTS (\
                        SELECT 1 FROM chapters c2 \
                        JOIN user_chapter_tracking uct ON uct.chapter_id = c2.id \

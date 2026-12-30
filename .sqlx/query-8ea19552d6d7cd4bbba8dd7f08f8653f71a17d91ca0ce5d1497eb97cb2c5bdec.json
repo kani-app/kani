@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT c.manga_id as \"manga_id: MangaId\"\n                       FROM chapters c\n                       LEFT JOIN user_chapter_tracking uct\n                         ON uct.chapter_id = c.id AND uct.user_id = ?\n                       WHERE (uct.is_read IS NULL OR uct.is_read = 0)\n                         AND (c.is_orphaned = 0 OR c.download_status = 2)",
+  "describe": {
+    "columns": [
+      {
+        "name": "manga_id: MangaId",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8ea19552d6d7cd4bbba8dd7f08f8653f71a17d91ca0ce5d1497eb97cb2c5bdec"
+}

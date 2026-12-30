@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM chapters WHERE is_orphaned = true AND download_status != 2 AND id NOT IN (SELECT chapter_id FROM kept_chapters)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "1958ec9d5cedacc11a32d38357f02884aa8b7462850f16fcbfc273cd4e17b2e9"
+}
