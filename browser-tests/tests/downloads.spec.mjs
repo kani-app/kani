@@ -36,14 +36,12 @@ test("a chapter is replaced by a preferred group's version, and the earlier copy
   await page.getByRole('button', { name: 'Upgrade', exact: true }).click();
   await expect(page.getByText('From a group you prefer.')).toBeVisible();
   await page.getByRole('button', { name: 'Replace', exact: true }).click();
-  await page.getByRole('dialog').filter({ hasText: 'Replace this chapter?' }).getByRole('button', { name: 'Replace', exact: true }).click();
   await expect(page.getByText('The chapter was replaced.')).toBeVisible();
   const downloaded = () => kani.admin.call('GET', `/chapter/${chapters[0]}/pages`).then(() => true, () => false);
   expect(await downloaded()).toBe(false);
 
   await rows(page).filter({ hasText: 'Better Group' }).getByRole('button', { name: 'More actions' }).click();
-  await page.getByRole('menuitem', { name: 'Put back the earlier copy…' }).click();
-  await page.getByRole('button', { name: 'Put it back' }).click();
+  await page.getByRole('menuitem', { name: 'Put back the earlier copy' }).click();
   await expect(page.getByText('The earlier copy is back.')).toBeVisible();
   expect(await downloaded()).toBe(true);
 });

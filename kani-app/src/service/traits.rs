@@ -358,6 +358,11 @@ pub trait ChapterDomain: Send + Sync {
         manga_id: MangaId,
         chapter_number: f64,
     ) -> Result<Vec<ChapterId>>;
+    async fn get_chapters_from(
+        &self,
+        manga_id: MangaId,
+        chapter_number: f64,
+    ) -> Result<Vec<ChapterId>>;
 }
 
 #[async_trait::async_trait]
@@ -442,6 +447,14 @@ impl ChapterDomain for AppService {
         chapter_number: f64,
     ) -> Result<Vec<ChapterId>> {
         self.get_chapters_up_to(manga_id, chapter_number).await
+    }
+
+    async fn get_chapters_from(
+        &self,
+        manga_id: MangaId,
+        chapter_number: f64,
+    ) -> Result<Vec<ChapterId>> {
+        self.get_chapters_from(manga_id, chapter_number).await
     }
 }
 
@@ -1586,6 +1599,13 @@ mod tests {
             unimplemented!()
         }
         async fn get_chapters_up_to(
+            &self,
+            _manga_id: MangaId,
+            _chapter_number: f64,
+        ) -> Result<Vec<ChapterId>> {
+            unimplemented!()
+        }
+        async fn get_chapters_from(
             &self,
             _manga_id: MangaId,
             _chapter_number: f64,

@@ -10,9 +10,9 @@ import { getState, subscribe } from '../cache.js';
 import { formatDate, isChapterDownloaded } from '../utils.js';
 import { useBusy } from '../hooks/use-busy.js';
 import { navigate } from '../router.js';
-import { downloadChapter, deleteChapter, cancelDownload, setChapterReadStatus, markChaptersUpTo, retryChapterDownload } from '../api.js';
+import { downloadChapter, deleteChapter, cancelDownload, setChapterReadStatus, markChaptersFrom, markChaptersUpTo, retryChapterDownload } from '../api.js';
 import * as api from '../api.js';
-import { Modal, showConfirm } from './modal.js';
+import { Modal } from './modal.js';
 import { iconCheck, iconDownload, iconCloud, iconCloudCheck, iconPencil, iconEllipsisVertical } from '../icons.js';
 import { Icon } from './icon.js';
 import { ContextMenu } from './menu.js';
@@ -182,7 +182,7 @@ function ChapterRowInner({ chapter, readerHref, inLibrary, mangaId, onAssignVolu
   async function handleMarkUpTo(markRead) {
     if (!mangaId || chapter.chapter_number == null) return;
     try {
-      await markChaptersUpTo(mangaId, chapter.chapter_number, markRead);
+      await (markRead ? markChaptersUpTo : markChaptersFrom)(mangaId, chapter.chapter_number, markRead);
       if (onMarkUpTo) onMarkUpTo(chapter.chapter_number, markRead);
     } catch (err) {
       showApiError(err);
@@ -221,10 +221,6 @@ function ChapterRowInner({ chapter, readerHref, inLibrary, mangaId, onAssignVolu
   }
 
   async function handlePutBack() {
-    const ok = await showConfirm(t('chapter.put_back.confirm'), {
-      title: t('chapter.menu.put_back'), confirmLabel: t('chapter.put_back.action'),
-    });
-    if (!ok) return;
     try {
       await api.putBackChapter(chapter.id);
       showToast(t('chapter.put_back.done'), { type: 'success' });

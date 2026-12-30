@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id as \"id: ChapterId\" FROM chapters WHERE manga_id = ? AND chapter_number >= ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: ChapterId",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9e64b44dceecfef68f572b7dd2004cdd948b37590c4b37bd592022785a412530"
+}

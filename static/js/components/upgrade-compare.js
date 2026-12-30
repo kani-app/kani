@@ -4,7 +4,7 @@ import { h } from 'preact';
 import htm from 'htm';
 import * as api from '../api.js';
 import { t } from '../i18n.js';
-import { Modal, showConfirm } from './modal.js';
+import { Modal } from './modal.js';
 import { showApiError, showToast } from './toast.js';
 import { subscribeJob } from '../sse.js';
 import { upgradeReasonText } from '../upgrade-reason.js';
@@ -106,11 +106,6 @@ export function UpgradeCompare({ open, candidate, chapterTitle, onClose, onChang
 
   const apply = () =>
     run(async () => {
-      const ok = await showConfirm(t('upgrade.replace.confirm'), {
-        title: t('upgrade.replace'),
-        confirmLabel: t('upgrade.replace'),
-      });
-      if (!ok) return;
       try {
         await replaceChapter(candidate, onChanged);
         showToast(t('upgrade.replace.started'), { type: 'success' });

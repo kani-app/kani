@@ -151,3 +151,39 @@ async fn many_chapters_can_be_queued_and_deleted_in_one_request() {
         assert!(out.to_string().contains("at most 20000"), "{out}");
     }
 }
+
+#[tokio::test]
+async fn marking_from_a_chapter_leaves_the_earlier_ones_alone() {
+    let (app, cookie, state) = common::admin_app_with_state().await;
+    let source = common::insert_source(&state.db, "src").await;
+    let manga = common::insert_manga(&state.db, source, "m1", "Series").await;
+    for number in 1..=4 {
+        common::insert_chapter(&state.db, manga, &format!("c{number}"), f64::from(number)).await;
+    }
+    let uri = |path: &str| format!("/rest/manga/{manga}/chapters/{path}");
+    let body = |number: f64, is_read: bool| serde_json::json!({ "chapter_number": number, "is_read": is_read });
+
+    let anonymous = app
+        .clone()
+        .oneshot(common::post_json(&uri("mark_from"), body(3.0, false)))
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    for (path, number, is_read) in [("mark_up_to", 4.0, true), ("mark_from", 3.0, false)] {
+        let res = app
+            .clone()
+            .oneshot(authed_post(&uri(path), &cookie, body(number, is_read)))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    }
+
+    let read: Vec<f64> = sqlx::query_scalar(
+        "SELECT c.chapter_number FROM chapters c JOIN user_chapter_tracking t ON t.chapter_id = c.id \
+         WHERE t.is_read = 1 ORDER BY 1",
+    )
+    .fetch_all(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(read, [1.0, 2.0]);
+}

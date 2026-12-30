@@ -57,6 +57,13 @@ Kani uses [Semantic Versioning](https://semver.org/).
   the other.
 - A chapter interrupted while being written to disk could leave a damaged file under its final name.
 - "Save for offline" stored no pages for a chapter whose page count was not known.
+- In Scroll and Webtoon mode, a chapter opened at the top instead of the page you had reached, and your
+  place was then overwritten. Jumping to a page or changing the mode also returned to the top.
+- A chapter read to its end by scrolling was not always marked as read.
+- A page turned just before closing or leaving the reader was not saved.
+- "Mark as unread from here" cleared the chapters before the one you chose. It now clears that chapter and the
+  later ones. In the API: `POST /rest/manga/{id}/chapters/mark_from`.
+- In the light theme, the reader's messages were nearly invisible on its black background.
 - On a phone, **Upgrade** and **Assign volume** in the chapter list did nothing.
 - On a phone, the navigation bar covered the buttons of some dialogs.
 - On a phone, a series with a long title scrolled down by itself when it was opened.
