@@ -293,7 +293,7 @@ export async function init(container, params) {
         info.source_tags        = res.source_tags ?? [];
       }
       _sid = source?.id ?? 0;
-      _mangaId = info?.source_manga_id ?? '';
+      _mangaId = info?.id ?? '';
       const [prefs, scanlators] = await Promise.all([
         api.getScanlatorPrefs(_dbId).catch(() => []),
         api.getChapterScanlators(_dbId).catch(() => []),
