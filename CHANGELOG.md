@@ -12,6 +12,7 @@ Kani uses [Semantic Versioning](https://semver.org/).
   lists line up with the controls above them.
 - The library, Updates and a source's page could show old information until they were reloaded or opened twice:
   a series just added, chapters just found or read, or a source just replaced. They now refresh themselves.
+- A series in the library links to its page on the source's site, as it already did when opened from the source.
 - Updates lists the newest finds first. Within a day it sorted by chapter number, so a chapter just found could be
   on the second page.
 
