@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT local_name, local_description, local_status,\n                 CASE WHEN authors_overridden THEN\n                   (SELECT json_group_array(name) FROM manga_local_authors a\n                    WHERE a.manga_id = manga.id AND role = 'author') END AS \"authors: String\",\n                 CASE WHEN artists_overridden THEN\n                   (SELECT json_group_array(name) FROM manga_local_authors a\n                    WHERE a.manga_id = manga.id AND role = 'artist') END AS \"artists: String\",\n                 CASE WHEN tags_overridden THEN\n                   (SELECT json_group_array(name) FROM manga_local_tags t\n                    WHERE t.manga_id = manga.id) END AS \"tags: String\"\n               FROM manga WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "local_name",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "local_description",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "local_status",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "authors: String",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "artists: String",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "tags: String",
+        "ordinal": 5,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "4916bc42cab5bd0a6c871f0af3b18f94f1169337efa5b89c1f0b6c72ec465dd2"
+}

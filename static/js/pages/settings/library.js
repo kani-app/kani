@@ -274,6 +274,7 @@ function RestoreModal({ file, preview, passphrase = '', onClose }) {
     import_chapter_progress: !!preview.has_chapter_progress,
     import_settings: canRestoreSettings,
     import_repos: canRestoreRepos,
+    import_collections: !!preview.collection_count,
   });
   const [loading, setLoading] = useState(false);
   const [progress] = useImportProgress(loading, 'kani_backup');
@@ -283,10 +284,11 @@ function RestoreModal({ file, preview, passphrase = '', onClose }) {
     [t('library.restore.import_manga', { count: preview.manga_count }), 'import_manga', true],
     [t('library.restore.import_categories'), 'import_categories', !!preview.category_count],
     [t('library.restore.import_download_rules'), 'import_download_rules', !!preview.download_rule_count],
-    [t('library.restore.import_tracking'), 'import_tracking', !!preview.has_tracking],
-    [t('library.restore.import_chapter_progress'), 'import_chapter_progress', !!preview.has_chapter_progress],
+    [t('library.restore.import_reading'), 'import_tracking', !!preview.has_tracking],
+    [t('library.restore.import_chapters'), 'import_chapter_progress', !!preview.has_chapter_progress],
     [t('library.restore.import_settings'), 'import_settings', canRestoreSettings],
     [t('library.restore.import_repos', { count: preview.repo_count || 0 }), 'import_repos', canRestoreRepos],
+    [t('library.restore.import_collections'), 'import_collections', !!preview.collection_count],
   ];
 
   const doImport = async () => {

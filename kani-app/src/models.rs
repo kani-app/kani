@@ -170,6 +170,12 @@ pub struct Manga {
     pub tags_overridden: bool,
 }
 
+impl Manga {
+    pub fn title(&self) -> &str {
+        self.local_name.as_deref().unwrap_or(&self.name)
+    }
+}
+
 /// DB row fetched when listing chapters for a manga.
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub struct ChapterRow {

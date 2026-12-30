@@ -88,7 +88,7 @@ impl AppService {
             || f.hide_completed_status;
 
         let mut qb = sqlx::QueryBuilder::new(
-            "SELECT m.id, m.source_id, COALESCE(m.local_name, m.name) AS name, m.cover_url, m.local_cover_path, m.cover_hash, s.base_url, \
+            "SELECT m.id, m.source_id, m.name, m.cover_url, m.local_cover_path, m.cover_hash, s.base_url, \
              m.id IN (SELECT id FROM orphaned_manga) AS is_orphaned, \
              (SELECT il.status FROM manga_import_links il WHERE il.manga_id = m.id) \
                AS import_link_status, \
@@ -103,7 +103,7 @@ impl AppService {
               AND c2.discovered_at > COALESCE(umt2.last_seen_at, m.created_at)) AS new_chapter_count, \
              resume.resume_chapter_id, resume.resume_chapter_number, \
              resume.resume_last_page, resume.resume_page_count \
-             FROM manga m JOIN sources s ON m.source_id = s.id \
+             FROM series m JOIN sources s ON m.source_id = s.id \
              LEFT JOIN (\
                SELECT c.manga_id, c.id AS resume_chapter_id, c.chapter_number AS resume_chapter_number, \
                       uct.last_page_read AS resume_last_page, COALESCE(c.page_count, 0) AS resume_page_count, \
@@ -143,17 +143,17 @@ impl AppService {
             qb.push_bind(v);
         }
         if let Some(v) = f.tag_filter {
-            qb.push(" AND EXISTS (SELECT 1 FROM manga_tags mt WHERE mt.manga_id = m.id AND mt.tag_id = ");
+            qb.push(" AND EXISTS (SELECT 1 FROM series_tags mt WHERE mt.manga_id = m.id AND mt.tag_id = ");
             qb.push_bind(v);
             qb.push(")");
         }
         if let Some(v) = f.author_filter {
-            qb.push(" AND EXISTS (SELECT 1 FROM manga_people mp WHERE mp.manga_id = m.id AND mp.role = 'author' AND mp.person_id = ");
+            qb.push(" AND EXISTS (SELECT 1 FROM series_people mp WHERE mp.manga_id = m.id AND mp.role = 'author' AND mp.person_id = ");
             qb.push_bind(v);
             qb.push(")");
         }
         if let Some(v) = f.artist_filter {
-            qb.push(" AND EXISTS (SELECT 1 FROM manga_people mp WHERE mp.manga_id = m.id AND mp.role = 'artist' AND mp.person_id = ");
+            qb.push(" AND EXISTS (SELECT 1 FROM series_people mp WHERE mp.manga_id = m.id AND mp.role = 'artist' AND mp.person_id = ");
             qb.push_bind(v);
             qb.push(")");
         }
@@ -354,6 +354,15 @@ impl AppService {
                 (SELECT json_group_array(json_object('id', t.id, 'name', t.name))
                  FROM manga_tags mt JOIN tags t ON mt.tag_id = t.id
                  WHERE mt.manga_id = m.id) as "tags!: String",
+                (SELECT json_group_array(json_object('id', p.id, 'name', p.name))
+                 FROM series_people sp JOIN people p ON sp.person_id = p.id
+                 WHERE sp.manga_id = m.id AND sp.role = 'author') as "shown_authors!: String",
+                (SELECT json_group_array(json_object('id', p.id, 'name', p.name))
+                 FROM series_people sp JOIN people p ON sp.person_id = p.id
+                 WHERE sp.manga_id = m.id AND sp.role = 'artist') as "shown_artists!: String",
+                (SELECT json_group_array(json_object('id', t.id, 'name', t.name))
+                 FROM series_tags st JOIN tags t ON st.tag_id = t.id
+                 WHERE st.manga_id = m.id) as "shown_tags!: String",
                 (SELECT json_group_array(name) FROM manga_local_authors
                  WHERE manga_id = m.id AND role = 'author') as "local_authors: String",
                 (SELECT json_group_array(name) FROM manga_local_authors
@@ -367,11 +376,7 @@ impl AppService {
         .await?
         .ok_or_else(|| ServiceError::NotFound(format!("Manga {id} not found")))?;
 
-        let src_authors =
-            serde_json::from_str::<Vec<NamedItem>>(&record.authors).unwrap_or_default();
-        let src_artists =
-            serde_json::from_str::<Vec<NamedItem>>(&record.artists).unwrap_or_default();
-        let src_tags = serde_json::from_str::<Vec<NamedItem>>(&record.tags).unwrap_or_default();
+        let named = |json: &str| serde_json::from_str::<Vec<NamedItem>>(json).unwrap_or_default();
 
         let loc_authors: Vec<String> = record
             .local_authors
@@ -389,52 +394,18 @@ impl AppService {
             .and_then(|s| serde_json::from_str(s).ok())
             .unwrap_or_default();
 
-        let eff_authors = if manga.authors_overridden {
-            loc_authors
-                .iter()
-                .map(|n| NamedItem {
-                    id: 0,
-                    name: n.clone(),
-                })
-                .collect()
-        } else {
-            src_authors.clone()
-        };
-        let eff_artists = if manga.artists_overridden {
-            loc_artists
-                .iter()
-                .map(|n| NamedItem {
-                    id: 0,
-                    name: n.clone(),
-                })
-                .collect()
-        } else {
-            src_artists.clone()
-        };
-        let eff_tags = if manga.tags_overridden {
-            loc_tags
-                .iter()
-                .map(|n| NamedItem {
-                    id: 0,
-                    name: n.clone(),
-                })
-                .collect()
-        } else {
-            src_tags.clone()
-        };
-
         Ok(crate::models::LocalMangaDetails {
             auto_scan: manga.auto_scan,
             has_local_people: manga.authors_overridden || manga.artists_overridden,
             has_local_tags: manga.tags_overridden,
             manga,
             source,
-            authors: eff_authors,
-            artists: eff_artists,
-            tags: eff_tags,
-            source_authors: src_authors,
-            source_artists: src_artists,
-            source_tags: src_tags,
+            authors: named(&record.shown_authors),
+            artists: named(&record.shown_artists),
+            tags: named(&record.shown_tags),
+            source_authors: named(&record.authors),
+            source_artists: named(&record.artists),
+            source_tags: named(&record.tags),
             local_authors: loc_authors,
             local_artists: loc_artists,
             local_tags: loc_tags,
@@ -476,12 +447,12 @@ impl AppService {
         let offset = (page - 1) * 50;
         let mut items = sqlx::query_as!(
             kani_shared::types::RecentUpdateItem,
-            "SELECT m.id as manga_id, m.source_id, COALESCE(m.local_name, m.name) as manga_name, m.cover_url, m.local_cover_path, m.cover_hash,
+            "SELECT m.id as manga_id, m.source_id, m.name as \"manga_name!: String\", m.cover_url, m.local_cover_path, m.cover_hash,
                     s.base_url, c.id as chapter_id, c.chapter_number,
                     c.name as chapter_name, c.discovered_at,
                     (c.download_status = 2) as \"is_downloaded: bool\"
              FROM chapters c
-             JOIN manga m ON c.manga_id = m.id
+             JOIN series m ON c.manga_id = m.id
              JOIN sources s ON m.source_id = s.id
              WHERE c.discovered_at IS NOT NULL AND m.deleted_at IS NULL
              ORDER BY c.discovered_at DESC, c.chapter_number DESC LIMIT 51 OFFSET ?",
@@ -563,7 +534,7 @@ impl AppService {
             .await?;
             for name in people.value().into_iter().flatten() {
                 sqlx::query!(
-                    "INSERT INTO manga_local_authors (manga_id, name, role) VALUES (?, ?, ?)",
+                    "INSERT OR IGNORE INTO manga_local_authors (manga_id, name, role) VALUES (?, ?, ?)",
                     manga_id,
                     name,
                     role,
@@ -587,7 +558,7 @@ impl AppService {
                 .await?;
             for name in update.tags.value().into_iter().flatten() {
                 sqlx::query!(
-                    "INSERT INTO manga_local_tags (manga_id, name) VALUES (?, ?)",
+                    "INSERT OR IGNORE INTO manga_local_tags (manga_id, name) VALUES (?, ?)",
                     manga_id,
                     name,
                 )
@@ -613,7 +584,7 @@ impl AppService {
             .await?;
         sqlx::query(
             "INSERT INTO manga_fts(manga_id, name, local_name, description, authors) \
-             SELECT m.id, m.name, m.local_name, m.description, \
+             SELECT m.id, m.name, m.local_name, COALESCE(m.local_description, m.description), \
                     COALESCE((SELECT GROUP_CONCAT(n, ' ') FROM (\
                         SELECT p.name AS n FROM manga_people mp \
                         JOIN people p ON mp.person_id = p.id \

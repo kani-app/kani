@@ -2,6 +2,8 @@ use crate::error::{Result, ServiceError};
 use crate::ids::{MangaId, UserId};
 use crate::models::{OrphanedManga, PendingImportRow};
 use crate::service::AppService;
+use crate::service::backup::{BackupChapterProgress, BackupManga, BackupMangaTracking};
+use crate::service::library::scan::ChapterFetch;
 
 impl AppService {
     pub async fn list_pending_imports(&self, user_id: UserId) -> Result<Vec<PendingImportRow>> {
@@ -10,11 +12,11 @@ impl AppService {
             r#"SELECT pi.id, pi.origin, pi.title, pi.source_hint AS "source_hint?: crate::ids::SourceId", pi.source_manga_id,
                       pi.description, pi.cover_url, pi.authors, pi.tags, pi.status,
                       pi.tracking, pi.chapter_progress, m.id AS "possible_duplicate_of?",
-                      COALESCE(m.local_name, m.name) AS possible_duplicate_title,
+                      m.name AS possible_duplicate_title,
                       pi.duplicate_similarity,
                       strftime('%Y-%m-%dT%H:%M:%SZ', pi.created_at) AS created_at
                FROM pending_imports pi
-               LEFT JOIN manga m ON m.id = pi.possible_duplicate_of AND m.deleted_at IS NULL
+               LEFT JOIN series m ON m.id = pi.possible_duplicate_of AND m.deleted_at IS NULL
                WHERE pi.user_id = ? AND pi.resolved = FALSE
                ORDER BY pi.created_at DESC"#,
             user_id
@@ -51,7 +53,7 @@ impl AppService {
         source_manga_id: &str,
     ) -> Result<MangaId> {
         let row = sqlx::query!(
-            "SELECT title, tracking, chapter_progress FROM pending_imports \
+            "SELECT entry, tracking, chapter_progress FROM pending_imports \
              WHERE id = ? AND user_id = ? AND resolved = FALSE",
             id,
             user_id
@@ -72,57 +74,49 @@ impl AppService {
             return Err(ServiceError::NotFound("Source not found".into()));
         }
 
-        let mut tx = self.db.begin().await?;
+        let manga_id = self
+            .add_to_library(source_id, source_manga_id, true, ChapterFetch::All)
+            .await?;
 
-        let manga_id = MangaId(
-            sqlx::query_scalar!(
-                "INSERT INTO manga (source_id, source_manga_id, name) \
-             VALUES (?, ?, ?) RETURNING id",
-                source_id,
-                source_manga_id,
-                row.title
-            )
-            .fetch_one(&mut *tx)
-            .await?,
-        );
-
-        if let Some(tracking_json) = &row.tracking {
-            #[derive(serde::Deserialize)]
-            struct TrackingData {
-                status: i64,
-                score: Option<f64>,
+        let tracking = row
+            .tracking
+            .and_then(|json| serde_json::from_str::<BackupMangaTracking>(&json).ok());
+        if let Some(tracking) = &tracking {
+            self.restore_tracking(manga_id, user_id, tracking).await?;
+        }
+        if let Some(entry) = row
+            .entry
+            .and_then(|json| serde_json::from_str::<BackupManga>(&json).ok())
+        {
+            if let Some(edits) = &entry.edits {
+                self.restore_edits(manga_id, edits).await?;
             }
-            if let Ok(t) = serde_json::from_str::<TrackingData>(tracking_json) {
-                sqlx::query!(
-                    "INSERT OR REPLACE INTO user_manga_tracking (user_id, manga_id, status, score) \
-                     VALUES (?, ?, ?, ?)",
-                    user_id,
-                    manga_id,
-                    t.status,
-                    t.score
-                )
-                .execute(&mut *tx)
+            self.restore_series_note(manga_id, user_id, &entry).await?;
+            self.restore_chapter_notes(manga_id, user_id, &entry)
                 .await?;
-            }
+        }
+        let progress: Vec<BackupChapterProgress> = row
+            .chapter_progress
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default();
+        for p in progress {
+            self.apply_one_progress(
+                manga_id,
+                user_id,
+                &p.source_chapter_id,
+                p.chapter_number,
+                p.is_read,
+                p.last_page_read,
+            )
+            .await?;
         }
 
         sqlx::query!(
             "UPDATE pending_imports SET resolved = TRUE WHERE id = ?",
             id
         )
-        .execute(&mut *tx)
+        .execute(&self.db)
         .await?;
-
-        tx.commit().await?;
-
-        let pool = self.db.clone();
-        tokio::spawn(async move {
-            if let Err(e) =
-                crate::service::dedup::record_duplicates_for_manga(&pool, manga_id).await
-            {
-                tracing::warn!("Duplicate recording failed for manga {manga_id}: {e}");
-            }
-        });
 
         Ok(manga_id)
     }
@@ -130,9 +124,9 @@ impl AppService {
     pub async fn list_orphaned_manga(&self) -> Result<Vec<OrphanedManga>> {
         let rows = sqlx::query_as!(
             OrphanedManga,
-            r#"SELECT m.id, m.name, m.cover_url, m.local_cover_path,
+            r#"SELECT m.id, m.name AS "name!: String", m.cover_url, m.local_cover_path,
                       COALESCE(s.name, 'Unknown') AS "source_name!: String"
-               FROM manga m
+               FROM series m
                LEFT JOIN sources s ON s.id = m.source_id
                WHERE m.id IN (SELECT id FROM orphaned_manga) AND m.deleted_at IS NULL
                ORDER BY m.name"#

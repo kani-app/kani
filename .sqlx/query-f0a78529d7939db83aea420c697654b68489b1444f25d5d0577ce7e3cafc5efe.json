@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT mt.manga_id as \"manga_id: MangaId\"\n                       FROM series_tags mt\n                       JOIN tags t ON t.id = mt.tag_id\n                       WHERE t.name = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "manga_id: MangaId",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f0a78529d7939db83aea420c697654b68489b1444f25d5d0577ce7e3cafc5efe"
+}

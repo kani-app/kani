@@ -9,6 +9,7 @@ This page names the one place for each job. Use it, or change it for everyone; d
 | Whether a source works, and why not | The `source_status` view. Never work it out from other columns | The view is the only definition; `source_status` tests cover each status |
 | Whether a series has lost its source | Derived from the source, never stored | No column exists to go stale |
 | Removing a series | `kani-app/src/service/library/removal.rs`: `move_to_trash`, then `purge_series`. A merge and the trash use it too. On screen, `trashSeries` in `components/trash-series.js` asks and offers Undo | `one_way_contract_tests`, `removal_tests` |
+| A series' title, description, status, tags and people | The views `series`, `series_tags` and `series_people`, which apply a person's edits. The `manga` table is for writing, folder names, and matching against the source | `edits_to_a_series_are_read_from_the_series_view` counts the queries left on the table; `edits_tests` checks every list |
 | Listing series | Leave out the trash with `deleted_at IS NULL`, unless the list is the trash | `a_series_in_the_trash_is_on_no_read_route` calls every read route |
 | Recording a finished or failed download | The download job, in `kani-app/src/jobs/download.rs` | Job and restart tests |
 | Building a source's request | `kani_yaml::build_request`, for the server and `kani-cli repl`. Placeholders are read only by `template_parts` in `kani-shared/src/request.rs` | `yaml_unification_tests` sends the same requests from both backends |

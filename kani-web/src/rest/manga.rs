@@ -298,6 +298,7 @@ pub(super) async fn get_local_manga_details(
     use crate::types::{MangaInfo, MangaStatus};
     let d = state.get_local_manga_details(id).await?;
     let favourites = state.favourite_source_ids(user.id).await?;
+    let display_name = d.manga.title().to_owned();
     let cover_url = if d.manga.local_cover_path.is_some() {
         Some(local_cover_url(id, "lg", d.manga.cover_hash.as_deref()))
     } else {
@@ -305,12 +306,6 @@ pub(super) async fn get_local_manga_details(
             .cover_url
             .map(|url| sign_image_url(&url, &d.source.base_url, d.source.id, &state, None))
     };
-    let display_name = d
-        .manga
-        .local_name
-        .as_deref()
-        .unwrap_or(&d.manga.name)
-        .to_owned();
     let display_description = d
         .manga
         .local_description

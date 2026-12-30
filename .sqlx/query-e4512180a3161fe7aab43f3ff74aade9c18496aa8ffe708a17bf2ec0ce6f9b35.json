@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT m.id AS \"id!: i64\", m.name AS \"name!: String\", m.description, m.status AS \"status!: i64\", m.cover_url, m.local_cover_path, m.source_manga_id, s.name AS source_name FROM series m JOIN sources s ON s.id = m.source_id WHERE m.id = ? AND m.deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "name!: String",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "description",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "status!: i64",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "cover_url",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "local_cover_path",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "source_manga_id",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "source_name",
+        "ordinal": 7,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "e4512180a3161fe7aab43f3ff74aade9c18496aa8ffe708a17bf2ec0ce6f9b35"
+}

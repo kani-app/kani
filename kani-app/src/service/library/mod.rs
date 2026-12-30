@@ -3,7 +3,7 @@ mod crud;
 pub mod filter;
 pub(in crate::service) mod removal;
 mod rules;
-mod scan;
+pub(in crate::service) mod scan;
 mod shelf;
 
 pub use filter::LibraryFilter;

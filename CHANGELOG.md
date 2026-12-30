@@ -28,6 +28,11 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Your edits to a series count everywhere: filters, sorting, search, smart collections, statistics, OPDS, exports,
+  duplicates, new downloads and "skip completed". The tag and people links of an edited series find it again.
+- A backup carries your edits, custom covers, notes, bookmarks, collections and saved searches, and restoring brings them
+  back.
+- An import that waited for its source can be finished. Until now that always failed.
 - Moving a series to another source no longer deletes chapters that someone read, noted or bookmarked and the new source
   lacks. They are kept like downloaded ones, and moving back brings them into the list again. A move to a source that
   lists no chapters is refused, and half-downloaded pages from the old source are no longer reused.

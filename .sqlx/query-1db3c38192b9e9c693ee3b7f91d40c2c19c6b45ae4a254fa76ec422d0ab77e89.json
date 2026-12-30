@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO user_chapter_notes (user_id, chapter_id, note) SELECT ?1, ?2, ?3 WHERE ?2 IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "1db3c38192b9e9c693ee3b7f91d40c2c19c6b45ae4a254fa76ec422d0ab77e89"
+}

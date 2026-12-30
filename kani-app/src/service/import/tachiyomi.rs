@@ -11,6 +11,7 @@ use crate::service::AppService;
 use crate::service::backup::BackupManga as KaniBackupManga;
 use crate::service::backup::{BackupChapterProgress, BackupMangaTracking};
 use crate::service::import::progress::ImportedProgress;
+use crate::service::library::scan::ChapterFetch;
 
 use super::tachiyomi_sources::{tachiyomi_source_to_kani_name, tachiyomi_sync_id_to_tracker_name};
 
@@ -632,8 +633,15 @@ impl AppService {
             // nothing on this source, so asking for them now only produces
             // extraction errors. Covers are fetched in the background.
             if is_new {
-                self.after_manga_added(MangaId(manga_id), source_id, &m.url, &m.title, None, false)
-                    .await;
+                self.after_manga_added(
+                    MangaId(manga_id),
+                    source_id,
+                    &m.url,
+                    &m.title,
+                    None,
+                    ChapterFetch::None,
+                )
+                .await;
                 if !m.thumbnail_url.is_empty() {
                     self.schedule_cover_download(MangaId(manga_id)).await;
                 }
@@ -762,6 +770,7 @@ impl AppService {
             .filter(|c| c.read || c.last_page_read > 0)
             .map(|c| BackupChapterProgress {
                 source_chapter_id: c.url.clone(),
+                chapter_number: f64::from(c.chapter_number),
                 is_read: c.read,
                 last_page_read: c.last_page_read as i64,
             })
@@ -788,6 +797,11 @@ impl AppService {
             tracking,
             download_rules: vec![],
             chapter_progress,
+            edits: None,
+            cover: None,
+            note: None,
+            chapter_notes: vec![],
+            bookmarks: vec![],
         }
     }
 

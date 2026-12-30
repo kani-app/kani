@@ -12,6 +12,13 @@ struct StoredChapters {
     first_listing: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ChapterFetch {
+    None,
+    FirstPageThenRest,
+    All,
+}
+
 impl AppService {
     /// `force` skips the fuzzy duplicate check (used after the user confirms "add anyway").
     pub async fn save_to_library(
@@ -19,6 +26,17 @@ impl AppService {
         source_id: i64,
         manga_id: &str,
         force: bool,
+    ) -> Result<MangaId> {
+        self.add_to_library(source_id, manga_id, force, ChapterFetch::FirstPageThenRest)
+            .await
+    }
+
+    pub(crate) async fn add_to_library(
+        &self,
+        source_id: i64,
+        manga_id: &str,
+        force: bool,
+        chapters: ChapterFetch,
     ) -> Result<MangaId> {
         let backend = self
             .sources
@@ -30,7 +48,7 @@ impl AppService {
         let manga = convert_to_shared_manga_info(result);
 
         let trashed = sqlx::query!(
-            r#"SELECT id, COALESCE(local_name, name) AS "title!: String" FROM manga
+            r#"SELECT id, name AS "title!: String" FROM series
                WHERE source_manga_id = ? AND source_id = ? AND deleted_at IS NOT NULL"#,
             manga.id,
             source_id
@@ -98,7 +116,7 @@ impl AppService {
                 manga_id,
                 &manga.title,
                 manga.cover_url.as_deref(),
-                true,
+                chapters,
             )
             .await;
         }
@@ -121,7 +139,7 @@ impl AppService {
         source_manga_id: &str,
         title: &str,
         cover_url: Option<&str>,
-        fetch_chapters: bool,
+        chapters: ChapterFetch,
     ) {
         self.update_manga_fts(manga_row_id)
             .await
@@ -152,7 +170,7 @@ impl AppService {
             }
         }
 
-        let has_next_page = if fetch_chapters {
+        let has_next_page = if chapters != ChapterFetch::None {
             self.fetch_and_store_chapter_page(source_id, source_manga_id, manga_row_id, 1)
                 .await
                 .unwrap_or_else(|e| {
@@ -163,7 +181,15 @@ impl AppService {
             false
         };
 
-        if has_next_page {
+        if has_next_page && chapters == ChapterFetch::All {
+            self.fetch_and_store_remaining_chapters(
+                source_id,
+                source_manga_id.to_string(),
+                manga_row_id,
+                2,
+            )
+            .await;
+        } else if has_next_page {
             let bg_self = self.clone();
             let bg_manga_id = source_manga_id.to_string();
             tokio::spawn(async move {
@@ -749,12 +775,14 @@ impl AppService {
         let new_chapter_ids = stored.ids;
 
         if !new_chapter_ids.is_empty() {
-            let manga_name =
-                sqlx::query_scalar!("SELECT name FROM manga WHERE id = ?", manga_row_id)
-                    .fetch_optional(&self.db_read)
-                    .await
-                    .unwrap_or(None)
-                    .unwrap_or_default();
+            let manga_name = sqlx::query_scalar!(
+                r#"SELECT name AS "name!: String" FROM series WHERE id = ?"#,
+                manga_row_id
+            )
+            .fetch_optional(&self.db_read)
+            .await
+            .unwrap_or(None)
+            .unwrap_or_default();
 
             struct ChRow {
                 volume: Option<i64>,
@@ -797,7 +825,7 @@ impl AppService {
         }
 
         let ids: Vec<(MangaId, String)> = sqlx::query!(
-            "SELECT id, name FROM manga WHERE deleted_at IS NULL AND id NOT IN (SELECT id FROM orphaned_manga) ORDER BY id"
+            "SELECT id, name AS \"name!: String\" FROM series WHERE deleted_at IS NULL AND id NOT IN (SELECT id FROM orphaned_manga) ORDER BY id"
         )
         .fetch_all(&self.db_read)
         .await?

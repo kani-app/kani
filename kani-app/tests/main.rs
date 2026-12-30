@@ -13,6 +13,7 @@ mod chapters_tests;
 mod cover_fetch_tests;
 mod db_tuning_tests;
 mod downloads_tests;
+mod edits_tests;
 mod email_dispatch_tests;
 mod external_services_tests;
 mod for_each_dedup_tests;

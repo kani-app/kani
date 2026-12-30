@@ -69,11 +69,11 @@ impl AppService {
                 r#"
                 SELECT
                     m.id as "manga_id!: i64",
-                    COALESCE(m.local_name, m.name) as "manga_name!: String",
+                    m.name as "manga_name!: String",
                     COUNT(uct.chapter_id) as "chapters_read!: i64"
                 FROM user_chapter_tracking uct
                 JOIN chapters c ON c.id = uct.chapter_id
-                JOIN manga m ON m.id = c.manga_id
+                JOIN series m ON m.id = c.manga_id
                 WHERE uct.is_read = TRUE AND uct.user_id = ? AND m.deleted_at IS NULL
                 GROUP BY m.id
                 ORDER BY 3 DESC
@@ -89,7 +89,7 @@ impl AppService {
                     COUNT(uct.chapter_id) as "chapters_read!: i64"
                 FROM user_chapter_tracking uct
                 JOIN chapters c ON c.id = uct.chapter_id
-                JOIN manga_tags mt ON mt.manga_id = c.manga_id
+                JOIN series_tags mt ON mt.manga_id = c.manga_id
                 JOIN tags t ON t.id = mt.tag_id
                 WHERE uct.is_read = TRUE AND uct.user_id = ?
                 GROUP BY t.name

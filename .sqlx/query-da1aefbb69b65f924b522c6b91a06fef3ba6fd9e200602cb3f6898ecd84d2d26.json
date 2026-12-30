@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT p.name FROM series_people mp JOIN people p ON mp.person_id = p.id WHERE mp.manga_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "name",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "da1aefbb69b65f924b522c6b91a06fef3ba6fd9e200602cb3f6898ecd84d2d26"
+}

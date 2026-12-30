@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE manga SET local_name = COALESCE(local_name, ?), local_description = COALESCE(local_description, ?), local_status = COALESCE(local_status, ?) WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "85282c13af9b13eb616c3461e74ac02387ff292ba8bfdfa83f848cef05844dc5"
+}

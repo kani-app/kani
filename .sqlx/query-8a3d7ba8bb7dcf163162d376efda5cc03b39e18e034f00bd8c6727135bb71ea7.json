@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT local_cover_path AS \"path!: String\" FROM manga\n               WHERE id = ? AND cover_overridden AND local_cover_path IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "path!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "8a3d7ba8bb7dcf163162d376efda5cc03b39e18e034f00bd8c6727135bb71ea7"
+}

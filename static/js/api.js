@@ -1857,7 +1857,7 @@ export async function previewBackupEncrypted(file, passphrase = '') {
  * @param {{ merge?: boolean, import_manga?: boolean, import_categories?: boolean,
  *            import_download_rules?: boolean, import_tracking?: boolean,
  *            import_chapter_progress?: boolean, import_settings?: boolean,
- *            import_repos?: boolean }} [opts]
+ *            import_repos?: boolean, import_collections?: boolean }} [opts]
  * @param {string} [passphrase]
  */
 export async function restoreBackupEncrypted(file, opts = {}, passphrase = '') {

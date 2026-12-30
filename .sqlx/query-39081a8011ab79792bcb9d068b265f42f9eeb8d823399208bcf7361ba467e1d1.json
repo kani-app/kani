@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT cover_overridden AS \"own: bool\" FROM manga WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "own: bool",
+        "ordinal": 0,
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "39081a8011ab79792bcb9d068b265f42f9eeb8d823399208bcf7361ba467e1d1"
+}
