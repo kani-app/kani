@@ -254,16 +254,18 @@ function DownloadsPage() {
               `}
             </div>
           `}
-          <div class="bg-surface border border-border rounded-xl overflow-x-hidden page-body--fit">
-            ${active.length === 0
-              ? html`<${EmptyState} icon=${iconDownload} title=${t('downloads.empty.title')} subtitle=${t('downloads.empty.desc')} />`
-              : active.map(e => html`<${ActiveRow}
-                  key=${e.id}
-                  entry=${e}
-                  selected=${bulkActive.isSelected(e.id)}
-                  onToggle=${() => bulkActive.toggle(e.id)}
-                />`)
-            }
+          <div class="page-body--fit">
+            <div class="bg-surface border border-border rounded-xl overflow-x-hidden">
+              ${active.length === 0
+                ? html`<${EmptyState} icon=${iconDownload} title=${t('downloads.empty.title')} subtitle=${t('downloads.empty.desc')} />`
+                : active.map(e => html`<${ActiveRow}
+                    key=${e.id}
+                    entry=${e}
+                    selected=${bulkActive.isSelected(e.id)}
+                    onToggle=${() => bulkActive.toggle(e.id)}
+                  />`)
+              }
+            </div>
           </div>
         </div>
       `}
@@ -291,11 +293,13 @@ function DownloadsPage() {
               `}
             </div>
           `}
-          <div class="bg-surface border border-border rounded-xl overflow-x-hidden page-body--fit">
-            ${history.length === 0
-              ? html`<${EmptyState} icon=${iconCheck} title=${t('downloads.history.empty.title')} subtitle=${t('downloads.history.empty.desc')} />`
-              : history.map(e => html`<${HistoryRow} key=${e.id} entry=${e} onRetry=${retry} />`)
-            }
+          <div class="page-body--fit">
+            <div class="bg-surface border border-border rounded-xl overflow-x-hidden">
+              ${history.length === 0
+                ? html`<${EmptyState} icon=${iconCheck} title=${t('downloads.history.empty.title')} subtitle=${t('downloads.history.empty.desc')} />`
+                : history.map(e => html`<${HistoryRow} key=${e.id} entry=${e} onRetry=${retry} />`)
+              }
+            </div>
           </div>
         </div>
       `}

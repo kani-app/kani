@@ -49,6 +49,7 @@
   --header-h: 60px;
   --header-h-mobile: 48px;
   --sidebar-w: 234px;
+  --scrollbar-w: 0px;
 
   --color-surface-alt: var(--color-surface-2);
 
@@ -1502,6 +1503,9 @@
   @media (prefers-reduced-motion: reduce) {
     #page-content { scroll-behavior: auto; }
   }
+  #page-content, .page-body, .page-body--fit {
+    scrollbar-color: color-mix(in srgb, var(--color-text-muted) 60%, transparent) transparent;
+  }
 
 
 
@@ -2048,6 +2052,15 @@
     :root { --grid-fit: 1; }
 
     #page-content.page-fixed { overflow: hidden; }
+    .page-fixed {
+      --page-gutter: 1.5rem;
+      --page-edge: var(--page-gutter);
+      --pane-w: calc(100vw - var(--sidebar-w));
+    }
+    .page-pane-beside-list { --pane-w: calc(100vw - var(--sidebar-w) - 18rem); }
+    .page-fixed .max-w-page {
+      --page-edge: calc(max(0px, (var(--pane-w) - var(--container-page)) / 2) + var(--page-gutter));
+    }
     #page-content.page-fixed > .page-body-host { flex: 1 1 auto; min-height: 0; }
     .page-fixed {
       height: 100%;
@@ -2068,6 +2081,8 @@
       flex: 1 1 auto;
       min-height: 0;
       overflow-y: auto;
+      margin-inline-end: calc(-1 * var(--page-edge));
+      padding-inline-end: calc(var(--page-edge) - var(--scrollbar-w));
       /* Reserved rather than conjured: a grid measures its own tracks, and a
          scrollbar appearing mid-measurement narrows them. */
       scrollbar-gutter: stable;
@@ -2078,6 +2093,9 @@
       flex: 0 1 auto;
       min-height: 0;
       overflow-y: auto;
+      margin-inline-end: calc(-1 * var(--page-edge));
+      padding-inline-end: calc(var(--page-edge) - var(--scrollbar-w));
+      scrollbar-gutter: stable;
     }
     /* Grows to fill without becoming a scroller itself — for the wrappers
        between the page root and the region that does scroll. */

@@ -69,6 +69,7 @@ import { openCommandPalette } from './components/command-palette.js';
     pageContent.className = 'flex flex-col flex-1';
     appEl.appendChild(pageContent);
 
+    _publishScrollbarWidth();
     initRouter(pageContent);
     _traceLayout();
     _maybeRedirectFirstRun();
@@ -86,6 +87,14 @@ import { openCommandPalette } from './components/command-palette.js';
   _registerServiceWorker();
 })();
 
+
+function _publishScrollbarWidth() {
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:absolute;visibility:hidden;width:100px;overflow-y:scroll';
+  document.body.appendChild(probe);
+  document.documentElement.style.setProperty('--scrollbar-w', `${probe.offsetWidth - probe.clientWidth}px`);
+  probe.remove();
+}
 
 async function _maybeRedirectFirstRun() {
   if (!hasPermission('admin:manage')) return;

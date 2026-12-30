@@ -6,6 +6,11 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- On a computer, the scrollbar sat inside the page beside its content. It is now at the edge of the window, and
+  lists line up with the controls above them.
+
 ## [1.2.0] - 2026-12-30
 
 ### Security

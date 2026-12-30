@@ -35,3 +35,32 @@ test('the navigation, page title and notifications stay put from page to page', 
     await expect.poll(() => placed(page), { message: path }).toEqual(first);
   }
 });
+
+test('every page scrolls at the edge of the window, with its content in line', async ({ page, kani }, info) => {
+  test.skip(info.project.name === 'phone', 'the whole page scrolls on a phone');
+  const { id, title, chapters } = await kani.series();
+  await kani.download(chapters[0]);
+  title.chapters.push({ number: 1, upload: 961, group: 'Better Group', date: new Date().toISOString() });
+  await kani.admin.call('POST', `/manga/${id}/scanlator_preferences`, { scanlator: 'Better Group', priority: 10, blocked: false });
+  await kani.admin.call('POST', `/manga/${id}/refresh`, { fetch_chapters: true });
+
+  const scroller = page.locator('.page-body:visible, .page-body--fit:visible').first();
+  const measure = () => scroller.evaluate((el) => {
+    const right = (element) => {
+      const { paddingRight, borderRightWidth } = getComputedStyle(element);
+      return element.getBoundingClientRect().right - parseFloat(paddingRight) - parseFloat(borderRightWidth);
+    };
+    const scrollbar = el.offsetWidth - el.clientWidth;
+    return {
+      scrollbarFromEdge: Math.round(innerWidth - el.getBoundingClientRect().right),
+      contentOutOfLine: Math.round(right(el.parentElement) - (right(el) - scrollbar)),
+    };
+  });
+  for (const path of ['/', '/updates', '/upgrades', '/downloads', '/jobs', '/stats', '/search', `/source/${kani.sources.one}`, `/manga/${id}`]) {
+    await page.goto(path);
+    for (const width of [1440, 2200]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(measure, { message: `${path} at ${width}` }).toEqual({ scrollbarFromEdge: 0, contentOutOfLine: 0 });
+    }
+  }
+});
