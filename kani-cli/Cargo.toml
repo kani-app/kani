@@ -1,6 +1,6 @@
 [package]
 name = "kani-cli"
-version = "1.1.0"
+version = "1.2.0"
 license.workspace = true
 repository.workspace = true
 edition = "2024"
@@ -19,6 +19,7 @@ path = "src/main.rs"
 [dev-dependencies]
 insta = { version = "1", features = ["yaml"] }
 tempfile = "3"
+kani-core = { path = "../kani-core", features = ["test-util"] }
 
 [dependencies]
 clap        = { version = "4", features = ["derive"] }

@@ -1,12 +1,11 @@
-#![allow(clippy::unwrap_used)]
 //! Behaviour that only appears against a real, misbehaving HTTP origin.
 //!
 //! The `Content-Range` fallback needs a server that ignores `Range`, while
 //! re-upload detection needs a listing that changes between scans.
 //! `TestOrigin` supplies all three.
 
-mod common;
-use common::{insert_manga, insert_source, test_service};
+use crate::common;
+use common::{SourceGoneView, insert_manga, insert_source, test_service};
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -631,14 +630,16 @@ async fn a_declared_rate_limit_applies_to_page_fetches_not_only_catalogue_calls(
     let client = kani_core::http::SmartClient::new(None)
         .unwrap()
         .with_allow_loopback_egress(true);
-    client.register_rate_limit(
+    client.declare_source(
+        1,
         "127.0.0.1",
-        &kani_shared::extension::RateLimitConfig {
+        Some(&kani_shared::extension::RateLimitConfig {
             requests_per_second: 5.0,
             burst: 1,
             max_concurrent: 1,
             ..Default::default()
-        },
+        }),
+        false,
     );
 
     let started = std::time::Instant::now();
@@ -1738,6 +1739,59 @@ async fn a_target_whose_numbers_do_not_parse_does_not_delete_downloads() {
     assert!(cbz.exists(), "the held CBZ must survive");
 }
 
+async fn scheduled_scan_reaches(
+    svc: &kani_app::service::AppService,
+    manga: kani_app::ids::MangaId,
+) -> bool {
+    sqlx::query("DELETE FROM chapters WHERE manga_id = ? AND source_chapter_id = 't-2'")
+        .bind(manga)
+        .execute(&svc.db)
+        .await
+        .unwrap();
+    svc.run_auto_scan_once().await;
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM chapters WHERE manga_id = ? AND source_chapter_id = 't-2')",
+    )
+    .bind(manga)
+    .fetch_one(&svc.db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn migrating_off_a_deleted_source_restores_automatic_scans() {
+    let origin = TestOrigin::start().await;
+    let svc = test_service().await;
+    let user = kani_shared_test::insert_user(&svc.db, "admin").await;
+    let (manga, target, _cbz) = seed_migration_scenario(
+        &origin,
+        &svc,
+        r#"{"chapters":[{"id":"t-1","number":1},{"id":"t-2","number":2}]}"#,
+    )
+    .await;
+    let home: i64 = sqlx::query_scalar("SELECT source_id FROM manga WHERE id = ?")
+        .bind(manga)
+        .fetch_one(&svc.db)
+        .await
+        .unwrap();
+    svc.settings.write().await.auto_scan = true;
+
+    svc.delete_source(home, user).await.unwrap();
+    assert_eq!(
+        SourceGoneView::of_only_manga(&svc, manga).await,
+        SourceGoneView::GONE
+    );
+
+    svc.migrate_manga(manga, target, "tgt-1".into(), true)
+        .await
+        .unwrap();
+    assert!(scheduled_scan_reaches(&svc, manga).await);
+    assert_eq!(
+        SourceGoneView::of_only_manga(&svc, manga).await,
+        SourceGoneView::LIVE
+    );
+}
+
 #[tokio::test]
 async fn a_migration_that_matches_is_still_allowed() {
     let origin = TestOrigin::start().await;
@@ -2294,4 +2348,90 @@ async fn read_progress_survives_a_migration() {
         Some(5),
         "reading progress survives migration on the matched chapter"
     );
+}
+
+fn wire_listing(svc: &kani_app::service::AppService, source_id: i64, base_url: &str) {
+    let ext = ValidatedExtension {
+        id: "listing-source".into(),
+        name: "Listing Source".into(),
+        version: "1.0.0".into(),
+        base_url: base_url.to_string(),
+        language: "en".into(),
+        unrestricted_http: true,
+        popular: Some(kani_yaml::yaml::model::ValidatedPopular::Full(Box::new(
+            json_endpoint(
+                "/popular",
+                "/items",
+                vec![
+                    json_field("id", "/id", false),
+                    json_field("title", "/title", false),
+                ],
+            ),
+        ))),
+        ..Default::default()
+    };
+    let source = YamlSource::new(
+        Arc::new(ext),
+        kani_core::http::SmartClient::new(None)
+            .unwrap()
+            .with_allow_loopback_egress(true),
+        Arc::new(kani_core::cache::InMemoryCache::new()),
+        format!("test-{source_id}:"),
+        HashMap::new(),
+        true,
+    );
+    svc.sources
+        .insert(source_id, SourceBackend::Yaml(Box::new(source)));
+}
+
+async fn errors_in_a_row(svc: &kani_app::service::AppService, source_id: i64) -> i64 {
+    sqlx::query_scalar("SELECT consecutive_error_count FROM source_health WHERE source_id = ?")
+        .bind(source_id)
+        .fetch_one(&svc.db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_refused_listing_keeps_its_reason_and_recovers_with_the_site() {
+    use kani_shared::extension::ExtensionErrorKind;
+
+    let origin = TestOrigin::start().await;
+    let svc = test_service().await;
+    let source = insert_source(&svc.db, "listing").await;
+    wire_listing(&svc, source, &origin.base());
+
+    origin.set("/popular", Response::status(403));
+    let refused = svc.get_popular_manga(source, 1, 20, None).await;
+    assert!(
+        matches!(
+            &refused,
+            Err(kani_app::ServiceError::Core(kani_core::Error::Extension(e)))
+                if e.kind == ExtensionErrorKind::Auth
+        ),
+        "{refused:?}"
+    );
+
+    origin.set("/popular", Response::status(404));
+    let moved = svc.get_popular_manga(source, 1, 20, None).await;
+    assert!(
+        matches!(
+            &moved,
+            Err(kani_app::ServiceError::Core(kani_core::Error::Extension(e)))
+                if e.kind == ExtensionErrorKind::NotFound
+        ),
+        "{moved:?}"
+    );
+    assert_eq!(errors_in_a_row(&svc, source).await, 2);
+
+    svc.get_filter_list(source).await.unwrap();
+    assert_eq!(errors_in_a_row(&svc, source).await, 2);
+
+    origin.set(
+        "/popular",
+        Response::json(r#"{"items":[{"id":"m1","title":"Back Again"}]}"#),
+    );
+    let listed = svc.get_popular_manga(source, 1, 20, None).await.unwrap();
+    assert!(listed.contains("Back Again"), "{listed}");
+    assert_eq!(errors_in_a_row(&svc, source).await, 0);
 }

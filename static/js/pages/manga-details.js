@@ -35,7 +35,7 @@ import { mountScanlatorPrefsPanel } from '../components/manga-details/scanlator-
 import { mountSuppressedBanner } from '../components/manga-details/suppressed-banner.js';
 import { mountImportLinkBanner } from '../components/manga-details/import-link-banner.js';
 import { mkSectionHeader, mkCard, mkTitledCard, mkRow, mkItem } from '../components/manga-details/_shared.js';
-import { subscribeJob } from '../sse.js';
+import { jobFinished, subscribeJob } from '../sse.js';
 import { t } from '../i18n.js';
 import { prefersInfiniteScroll } from '../pagination-mode.js';
 const html = htm.bind(h);
@@ -133,6 +133,33 @@ let _kccAvailable = false;
 /** @type {(() => void)|null} */ let _unsubscribeCacheMsgs = null;
 /** @type {string[]} */ let _availableScanlators = [];
 let _allSelected = false;
+let _downloadedIds = /** @type {Set<number>} */ (new Set());
+
+const _isDownloaded = (/** @type {number} */ id) => _chapters.find(ch => ch.id === id)?.downloaded ?? _downloadedIds.has(id);
+
+const _listFilters = () => ({
+  filterDownloaded: _filterDownloaded ? true : null,
+  filterUnread: _filterUnread ? true : null,
+  filterScanlator: _filterScanlator,
+});
+
+/** @param {any} filters @param {(ch: any) => boolean} loadedMatch @returns {Promise<number[]>} */
+async function _idsMatching(filters, loadedMatch) {
+  const loaded = () => _chapters.filter(loadedMatch).map(ch => ch.id);
+  if (!_isLocal) return loaded();
+  try {
+    const [matching, downloaded, kept] = await Promise.all([
+      api.getChapterIds(_dbId, { ...filters, sortOrder: _sortOrder }),
+      api.getChapterIds(_dbId, { filterDownloaded: true }),
+      api.getChapterIds(_dbId, { filterDownloaded: true, filterOrphaned: true }),
+    ]);
+    _downloadedIds = new Set([...downloaded.ids, ...kept.ids]);
+    return matching.ids;
+  } catch (err) {
+    showApiError(err);
+    return loaded();
+  }
+}
 let _fromSourceId = /** @type {string|null} */ (null);
 
 /** @type {Array<{id:string,name:string}>|null} */ let _remoteChapterSorts = null;
@@ -156,6 +183,8 @@ let _manageMounted = false;
 let _chapters = /** @type {any[]} */ ([]);
 let _chaptersHasMore = false;
 let _chaptersLoading = false;
+/** Identifies the newest chapter fetch; an older one must not touch the list. */
+let _chapterFetch = 0;
 /** @type {Set<number>} */         let _notedChapterIds = new Set();
 /** @type {Array<{chapter_id:number,chapter_number:number,note:string}>} */
 let _chapterNotes = [];
@@ -403,22 +432,14 @@ export async function init(container, params) {
     onDownloadAll: async () => {
       const { job_id } = await api.downloadAll(_dbId);
       showToast(t('manga.download_all.queued'));
-      const refreshChapters = () => {
-        _page = 1;
-        if (_activeTab !== 'chapters') {
-          /** @type {HTMLElement|null} */ (document.querySelector('[data-tab="chapters"]'))?.click();
-        } else if (_contentSection) {
-          _fetchChapters(_contentSection);
-        }
-      };
       if (job_id) {
         subscribeJob(job_id, {
-          onComplete: () => { showToast(t('manga.download_all.done')); refreshChapters(); },
-          onFailed: (/** @type {any} */ e) => { showApiError(e); refreshChapters(); },
-          onCancelled: () => refreshChapters(),
+          onComplete: () => { showToast(t('manga.download_all.done')); _refreshChapters(); },
+          onFailed: (/** @type {any} */ e) => { showApiError(e); _refreshChapters(); },
+          onCancelled: () => _refreshChapters(),
         });
       } else {
-        refreshChapters();
+        _refreshChapters();
       }
       return { jobId: job_id ?? null };
     },
@@ -433,7 +454,20 @@ export async function init(container, params) {
       }
     },
     onScan: async () => {
-      return await api.scanManga(_dbId);
+      const dbId = _dbId;
+      let found = 0;
+      const count = (/** @type {any} */ { detail }) => {
+        if (detail.type === 'new_chapters' && Number(detail.manga_id) === dbId) found += Number(detail.count);
+      };
+      window.addEventListener('kani:sse', count);
+      try {
+        const { job_id } = await api.scanManga(dbId);
+        await jobFinished(job_id);
+      } finally {
+        window.removeEventListener('kani:sse', count);
+      }
+      if (found > 0 && _dbId === dbId) _refreshChapters();
+      return { new_chapters: found };
     },
     onAddedToLibrary: (newDbId) => { _addedDbId = newDbId; },
     onSwitchToChapters: () => {
@@ -491,8 +525,7 @@ export async function init(container, params) {
       _notedChapterIds = new Set(_chapterNotes.map(n => n.chapter_id));
       _renderChapterList();
     }).catch(() => {});
-    _renderTabs(rightCol);
-    await _fetchChapters(/** @type {HTMLElement} */(_contentSection));
+    await _renderTabs(rightCol);
   } else {
     const chapterSection = document.createElement('div');
     rightCol.appendChild(chapterSection);
@@ -568,6 +601,7 @@ function _renderTabs(wrap) {
 
   function switchTab(/** @type {string} */ tab) {
     _activeTab = tab;
+    _chapterFetch++;
     tabsHandle.update(tab);
     if (_listContainerEl) { render(null, _listContainerEl); _listContainerEl = null; }
     _destroyPagination?.();
@@ -580,14 +614,14 @@ function _renderTabs(wrap) {
 
     if (tab === 'chapters') {
       _manageMounted = false;
-      _fetchChapters(tabContent);
+      return _fetchChapters(tabContent);
     } else {
       _manageMounted = false;
-      _renderManageTab(tabContent);
+      return _renderManageTab(tabContent);
     }
   }
 
-  switchTab(_activeTab);
+  return switchTab(_activeTab);
 }
 
 
@@ -898,6 +932,7 @@ function _mapChapter(ch) {
     is_orphaned: ch.is_orphaned ?? false,
     download_error: ch.download_error ?? null,
     upgrade_available: ch.upgrade_available ?? null,
+    has_earlier_copy: ch.has_earlier_copy ?? false,
   };
 }
 
@@ -1104,6 +1139,15 @@ function _openChapterNotesModal() {
 }
 
 
+function _refreshChapters() {
+  _page = 1;
+  if (_activeTab !== 'chapters') {
+    /** @type {HTMLElement|null} */ (document.querySelector('[data-tab="chapters"]'))?.click();
+  } else if (_contentSection) {
+    _fetchChapters(_contentSection);
+  }
+}
+
 /** @param {HTMLElement} sectionEl */
 async function _fetchChapters(sectionEl) {
   const infinite = prefersInfiniteScroll('kani_chapter_pagination');
@@ -1115,7 +1159,11 @@ async function _fetchChapters(sectionEl) {
   _destroyPagination = null;
   if (_chapterResizeListener) { window.removeEventListener('resize', _chapterResizeListener); _chapterResizeListener = null; }
 
-  if (_page === 1) { _chapters = []; _chaptersHasMore = false; _chaptersLoading = false; }
+  const fetchId = ++_chapterFetch;
+  if (infinite) _page = 1;
+  _chapters = [];
+  _chaptersHasMore = false;
+  _chaptersLoading = false;
 
   sectionEl.className = 'flex flex-col gap-3 page-fill';
   sectionEl.innerHTML = '';
@@ -1307,8 +1355,9 @@ async function _fetchChapters(sectionEl) {
           })
         : await api.getRemoteChapters(_sid, _mangaId, _page, _chapterPageSize, _abort?.signal,
             _remoteChapterSorts?.length ? _remoteSort : null);
+      if (fetchId !== _chapterFetch) return;
     } catch (e) {
-      if (/** @type {any} */(e)?.name === 'AbortError') return;
+      if (/** @type {any} */(e)?.name === 'AbortError' || fetchId !== _chapterFetch) return;
       finishLoading();
       listEl.innerHTML = '';
       const msg = /** @type {any} */ (e)?.code === 'source_disabled'
@@ -1366,7 +1415,7 @@ async function _fetchChapters(sectionEl) {
       _chapters = _allRemoteChapters.slice(0, start + _chapterPageSize);
       _chaptersHasMore = start + _chapterPageSize < _allRemoteChapters.length;
     } else {
-      _chapters = [..._chapters, ...mapped];
+      _chapters = mapped;
       _chaptersHasMore = hasNext;
     }
     _listContainerEl = listEl;
@@ -1428,6 +1477,7 @@ function _renderChapterList() {
     loading=${_chaptersLoading}
     canDownload=${hasPermission('chapter:download')}
     canDelete=${hasPermission('chapter:delete')}
+    onUpgradeApplied=${_refreshChapters}
     allSelectedProp=${_allSelected}
     onLoadMore=${_loadMoreChapters}
     onToggleRead=${(id, isRead) => {
@@ -1446,7 +1496,7 @@ function _renderChapterList() {
     onMarkUpTo=${(chapterNumber, isRead) => {
       _chapters = _chapters.map(ch => {
         if (ch.chapter_number == null) return ch;
-        if (isRead ? ch.chapter_number <= chapterNumber : ch.chapter_number >= chapterNumber) return { ...ch, read: isRead };
+        if (isRead ? ch.chapter_number <= chapterNumber : ch.chapter_number >= chapterNumber) return { ...ch, read: isRead, last_page_read: isRead ? ch.last_page_read : 0 };
         return ch;
       });
       _renderChapterList();
@@ -1457,56 +1507,32 @@ function _renderChapterList() {
       if (_selected.has(id)) { _selected.delete(id); _allSelected = false; } else _selected.add(id);
       _renderChapterList();
     }}
+    isDownloaded=${_isDownloaded}
     onSelectAll=${async () => {
-      let allIds;
-      if (_isLocal) {
-        const res = await api.getChapterIds(_dbId, { filterDownloaded: _filterDownloaded ? true : null, filterUnread: _filterUnread ? true : null, filterScanlator: _filterScanlator, sortOrder: _sortOrder }).catch(() => null);
-        allIds = res?.ids ?? _chapters.map(ch => ch.id);
-      } else {
-        allIds = _chapters.map(ch => ch.id);
-      }
+      const allIds = await _idsMatching(_listFilters(), () => true);
       const allAlreadySelected = allIds.every(id => _selected.has(id));
       if (allAlreadySelected) { _selected.clear(); _allSelected = false; }
       else { for (const id of allIds) _selected.add(id); _allSelected = true; }
       _renderChapterList();
     }}
     onFlipSelection=${async () => {
-      let allIds;
-      if (_isLocal) {
-        const res = await api.getChapterIds(_dbId, { filterDownloaded: _filterDownloaded ? true : null, filterUnread: _filterUnread ? true : null, filterScanlator: _filterScanlator, sortOrder: _sortOrder }).catch(() => null);
-        allIds = res?.ids ?? _chapters.map(ch => ch.id);
-      } else {
-        allIds = _chapters.map(ch => ch.id);
-      }
+      const allIds = await _idsMatching(_listFilters(), () => true);
       _selected = new Set(allIds.filter(id => !_selected.has(id)));
       _allSelected = false;
       _renderChapterList();
     }}
     onSelectUndownloaded=${async () => {
-      let ids;
-      if (_isLocal) {
-        const res = await api.getChapterIds(_dbId, { filterDownloaded: false, sortOrder: _sortOrder }).catch(() => null);
-        ids = res?.ids ?? _chapters.filter(ch => !ch.downloaded).map(ch => ch.id);
-      } else {
-        ids = _chapters.filter(ch => !ch.downloaded).map(ch => ch.id);
-      }
-      _selected = new Set(ids); _allSelected = false; _renderChapterList();
+      _selected = new Set(await _idsMatching({ filterDownloaded: false }, ch => !ch.downloaded));
+      _allSelected = false; _renderChapterList();
     }}
     orphanCount=${_orphanCount}
     onSelectOrphaned=${async () => {
-      const res = await api.getChapterIds(_dbId, { filterOrphaned: true, sortOrder: _sortOrder }).catch(() => null);
-      const ids = res?.ids ?? _chapters.filter(ch => ch.is_orphaned).map(ch => ch.id);
-      _selected = new Set(ids); _allSelected = false; _renderChapterList();
+      _selected = new Set(await _idsMatching({ filterOrphaned: true }, ch => ch.is_orphaned));
+      _allSelected = false; _renderChapterList();
     }}
     onSelectUnread=${async () => {
-      let ids;
-      if (_isLocal) {
-        const res = await api.getChapterIds(_dbId, { filterUnread: true, sortOrder: _sortOrder }).catch(() => null);
-        ids = res?.ids ?? _chapters.filter(ch => !ch.read).map(ch => ch.id);
-      } else {
-        ids = _chapters.filter(ch => !ch.read).map(ch => ch.id);
-      }
-      _selected = new Set(ids); _allSelected = false; _renderChapterList();
+      _selected = new Set(await _idsMatching({ filterUnread: true }, ch => !ch.read));
+      _allSelected = false; _renderChapterList();
     }}
     onBulkRead=${async (isRead) => {
       const ids = [..._selected];
@@ -1520,14 +1546,17 @@ function _renderChapterList() {
       } catch (err) { showApiError(err); }
     }}
     onBulkDownload=${async () => {
-      const ids = [..._selected].filter(id => { const ch = _chapters.find(c => c.id === id); return ch && !ch.downloaded; });
+      const ids = [..._selected].filter(id => !_isDownloaded(id));
       if (!ids.length) return;
-      await Promise.allSettled(ids.map(id => api.downloadChapter(id)));
-      _selected.clear(); _selectMode = false; _allSelected = false; _renderChapterList();
-      showToast(t('manga.details.bulk.download', { count: ids.length, s: ids.length !== 1 ? 's' : '' }));
+      try {
+        const { done, failed } = await api.downloadChapters(ids);
+        _selected.clear(); _selectMode = false; _allSelected = false; _renderChapterList();
+        showToast(t('manga.details.bulk.download', { count: done, s: done !== 1 ? 's' : '' }));
+        if (failed > 0) showToast(t('manga.details.bulk.download.failed', { count: failed, s: failed !== 1 ? 's' : '' }), { type: 'error' });
+      } catch (err) { showApiError(err); }
     }}
     onBulkDelete=${async () => {
-      const ids = [..._selected].filter(id => { const ch = _chapters.find(c => c.id === id); return ch && ch.downloaded; });
+      const ids = [..._selected].filter(_isDownloaded);
       if (!ids.length) return;
       const ok = await showConfirm(t('manga.details.bulk.delete.body'), {
         title: t('manga.details.bulk.delete.confirm', { count: ids.length, s: ids.length !== 1 ? 's' : '' }),
@@ -1535,12 +1564,18 @@ function _renderChapterList() {
         danger: true,
       });
       if (!ok) return;
-      await Promise.allSettled(ids.map(id => api.deleteChapter(id)));
+      let outcome;
+      try { outcome = await api.deleteDownloads(ids); } catch (err) { showApiError(err); return; }
       const idSet = new Set(ids);
+      for (const id of ids) _downloadedIds.delete(id);
       _chapters = _chapters.filter(ch => !(idSet.has(ch.id) && ch.is_orphaned)).map(ch => idSet.has(ch.id) ? { ...ch, download_status: 0, page_count: null, downloaded: false } : ch);
       _selected.clear(); _selectMode = false; _allSelected = false; _renderChapterList();
       _refreshOrphanCount().then(_renderChapterList);
-      showToast(t('manga.details.bulk.deleted', { count: ids.length, s: ids.length !== 1 ? 's' : '' }));
+      showToast(t('manga.details.bulk.deleted', { count: outcome.done, s: outcome.done !== 1 ? 's' : '' }));
+      if (outcome.failed > 0) {
+        showToast(t('manga.details.bulk.delete.failed', { count: outcome.failed, s: outcome.failed !== 1 ? 's' : '' }), { type: 'error' });
+        _refreshChapters();
+      }
     }}
     onExitSelect=${() => { _selectMode = false; _selected.clear(); _allSelected = false; _renderChapterList(); }}
     onEnterSelectWithChapter=${(id) => { _selectMode = true; _selected.clear(); _allSelected = false; _selected.add(id); _renderChapterList(); }}
@@ -1565,6 +1600,7 @@ function _renderChapterList() {
 
 async function _loadMoreChapters() {
   if (_chaptersLoading || !_chaptersHasMore || !_listContainerEl) return;
+  const fetchId = _chapterFetch;
   _chaptersLoading = true;
   _renderChapterList();
   _page++;
@@ -1589,11 +1625,13 @@ async function _loadMoreChapters() {
         })
       : await api.getRemoteChapters(_sid, _mangaId, _page, _chapterPageSize, _abort?.signal,
           _remoteChapterSorts?.length ? _remoteSort : null);
+    if (fetchId !== _chapterFetch) return;
     const rawChapters = Array.isArray(result?.chapters) ? result.chapters : Array.isArray(result) ? result : [];
     const mapped = rawChapters.map(_mapChapter);
     _chapters = [..._chapters, ...mapped];
     _chaptersHasMore = hasNextPage(result, rawChapters.length, _chapterPageSize);
   } catch (e) {
+    if (fetchId !== _chapterFetch) return;
     if (/** @type {any} */(e)?.name !== 'AbortError') console.error('Failed to load more chapters:', e);
     _page--;
     _updateUrl();
@@ -1605,6 +1643,7 @@ async function _loadMoreChapters() {
 
 /** @param {HTMLElement} container */
 export function destroy(container) {
+  _chapterFetch++;
   _abort?.abort();
   _abort = null;
   if (_sseListener) { window.removeEventListener('kani:sse', _sseListener); _sseListener = null; }

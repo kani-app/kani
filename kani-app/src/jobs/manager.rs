@@ -5,12 +5,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dashmap::DashMap;
-use tokio::sync::{Mutex, Notify, Semaphore};
+use tokio::sync::{Mutex, Notify, OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{Result, ServiceError};
 use crate::events::AppEvent;
-use crate::jobs::error::JobError;
+use crate::ids::ChapterId;
+use crate::jobs::claim::{self, DownloadClaim};
+use crate::jobs::error::{DownloadErrorKind, JobError};
 use crate::jobs::framework::{
     BackgroundJob, JobConcurrencySnapshot, JobContext, JobId, JobPriority, JobProgressReporter,
 };
@@ -25,7 +27,7 @@ pub(crate) trait ErasedJob: Send + Sync + 'static {
     fn attempt_count(&self) -> u32;
     fn retry_params(&self) -> Option<String>;
     async fn run_erased(self: Box<Self>, ctx: JobContext) -> Result<serde_json::Value, JobError>;
-    async fn on_cancel(&self);
+    fn download_claim(&self) -> Option<DownloadClaim>;
 }
 
 #[async_trait::async_trait]
@@ -58,8 +60,8 @@ where
         let out = BackgroundJob::run(self, ctx).await?;
         serde_json::to_value(out).map_err(|e| JobError::Internal(e.to_string()))
     }
-    async fn on_cancel(&self) {
-        BackgroundJob::on_cancel(self).await
+    fn download_claim(&self) -> Option<DownloadClaim> {
+        BackgroundJob::download_claim(self)
     }
 }
 
@@ -131,6 +133,19 @@ impl Ord for QueuedJob {
 impl PartialOrd for QueuedJob {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
+    }
+}
+
+/// The slots one running job occupies. Releasing them wakes the dispatcher, which can then use them.
+struct JobSlots {
+    permits: Vec<OwnedSemaphorePermit>,
+    notify: Arc<Notify>,
+}
+
+impl Drop for JobSlots {
+    fn drop(&mut self) {
+        self.permits.clear();
+        self.notify.notify_one();
     }
 }
 
@@ -241,6 +256,61 @@ pub struct JobManager {
     circuit_breakers: Arc<DashMap<i64, crate::jobs::circuit_breaker::CircuitBreaker>>,
 }
 
+enum JobEnd<'a> {
+    Completed {
+        result_json: Option<String>,
+    },
+    Failed {
+        error_json: Option<String>,
+        reason: Option<&'a DownloadErrorKind>,
+    },
+    Cancelled,
+}
+
+async fn finish_job(
+    pool: &sqlx::sqlite::SqlitePool,
+    job_id: JobId,
+    claim: Option<DownloadClaim>,
+    end: JobEnd<'_>,
+) -> sqlx::Result<()> {
+    let result = record_end_and_release(pool, job_id, claim, end).await;
+    if let Err(e) = &result {
+        tracing::error!("Failed to record the end of job {job_id}: {e}");
+    }
+    result
+}
+
+async fn record_end_and_release(
+    pool: &sqlx::sqlite::SqlitePool,
+    job_id: JobId,
+    claim: Option<DownloadClaim>,
+    end: JobEnd<'_>,
+) -> sqlx::Result<()> {
+    let (status, result_json, error_json, reason) = match end {
+        JobEnd::Completed { result_json } => ("completed", result_json, None, None),
+        JobEnd::Failed { error_json, reason } => ("failed", None, error_json, reason),
+        JobEnd::Cancelled => ("cancelled", None, None, None),
+    };
+    let now = unix_now();
+    let id = job_id.to_string();
+    let mut tx = pool.begin().await?;
+    sqlx::query!(
+        "UPDATE jobs SET status = ?, completed_at = ?, result_json = ?, error_json = ?, \
+         params_json = NULL WHERE id = ?",
+        status,
+        now,
+        result_json,
+        error_json,
+        id
+    )
+    .execute(&mut *tx)
+    .await?;
+    if let Some(claim) = claim {
+        claim::release(&mut tx, claim, reason).await?;
+    }
+    tx.commit().await
+}
+
 fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -316,6 +386,12 @@ impl JobManager {
                     }
                 }
             }
+        }
+
+        match claim::release_all_without_live_job(&pool).await {
+            Ok(0) => {}
+            Ok(n) => tracing::warn!("Released {n} chapters left in progress with no live download"),
+            Err(e) => tracing::error!("Failed to release chapters left in progress: {e}"),
         }
 
         let circuit_breakers: Arc<DashMap<i64, crate::jobs::circuit_breaker::CircuitBreaker>> =
@@ -428,6 +504,96 @@ impl JobManager {
         });
     }
 
+    /// Takes the first queued job whose global, type, and source slots are all free and whose
+    /// source is not paused after refusing requests.
+    ///
+    /// Jobs that must wait are passed over and keep their place in the queue.
+    #[allow(clippy::too_many_arguments)]
+    async fn take_runnable(
+        pool: &sqlx::sqlite::SqlitePool,
+        queue: &Mutex<BinaryHeap<QueuedJob>>,
+        global_semaphore: &Arc<Semaphore>,
+        type_configs: &HashMap<&'static str, JobTypeConfig>,
+        notify: &Arc<Notify>,
+        concurrency: &ConcurrencyConfig,
+        per_source_semaphores: &DashMap<i64, Arc<Semaphore>>,
+        circuit_breakers: &DashMap<i64, crate::jobs::circuit_breaker::CircuitBreaker>,
+    ) -> Option<(QueuedJob, JobSlots)> {
+        let global = Arc::clone(global_semaphore).try_acquire_owned().ok()?;
+        let mut queue = queue.lock().await;
+        let mut waiting = Vec::new();
+        let mut runnable = None;
+        let now = unix_now();
+        while let Some(queued) = queue.pop() {
+            let paused = queued
+                .source_id
+                .and_then(|sid| circuit_breakers.get_mut(&sid))
+                .is_some_and(|mut breaker| {
+                    breaker.maybe_transition_to_half_open(now);
+                    breaker.is_open_at(now)
+                });
+            if paused {
+                waiting.push(queued);
+                continue;
+            }
+            let mut gates = Vec::with_capacity(2);
+            if let Some(config) = type_configs.get(queued.job.job_type()) {
+                gates.push(Arc::clone(&config.semaphore));
+            }
+            if let Some(sid) = queued.source_id {
+                gates.push(
+                    Self::source_semaphore(pool, sid, concurrency, per_source_semaphores).await,
+                );
+            }
+            let permits: std::result::Result<Vec<_>, _> = gates
+                .into_iter()
+                .map(Semaphore::try_acquire_owned)
+                .collect();
+            match permits {
+                Ok(permits) => {
+                    runnable = Some((queued, permits));
+                    break;
+                }
+                Err(_) => waiting.push(queued),
+            }
+        }
+        queue.extend(waiting);
+        drop(queue);
+
+        let (queued, mut permits) = runnable?;
+        permits.push(global);
+        let slots = JobSlots {
+            permits,
+            notify: Arc::clone(notify),
+        };
+        Some((queued, slots))
+    }
+
+    async fn source_semaphore(
+        pool: &sqlx::sqlite::SqlitePool,
+        source_id: i64,
+        concurrency: &ConcurrencyConfig,
+        per_source_semaphores: &DashMap<i64, Arc<Semaphore>>,
+    ) -> Arc<Semaphore> {
+        if let Some(existing) = per_source_semaphores.get(&source_id) {
+            return Arc::clone(&existing);
+        }
+        let limit = sqlx::query_scalar!(
+            "SELECT download_concurrency FROM sources WHERE id = ?",
+            source_id
+        )
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .flatten()
+        .map(|v| v as usize)
+        .unwrap_or(concurrency.per_source_download_concurrency);
+        let created = Arc::new(Semaphore::new(limit));
+        per_source_semaphores.insert(source_id, Arc::clone(&created));
+        created
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn dispatch_ready_jobs(
         pool: &sqlx::sqlite::SqlitePool,
@@ -445,124 +611,25 @@ impl JobManager {
         per_source_semaphores: &Arc<DashMap<i64, Arc<Semaphore>>>,
         circuit_breakers: &Arc<DashMap<i64, crate::jobs::circuit_breaker::CircuitBreaker>>,
     ) {
-        loop {
-            let permit = match global_semaphore.clone().try_acquire_owned() {
-                Ok(p) => p,
-                Err(_) => break,
-            };
-
-            let queued = {
-                let mut q = queue.lock().await;
-                match q.pop() {
-                    Some(j) => j,
-                    None => {
-                        drop(permit);
-                        break;
-                    }
-                }
-            };
-
+        while let Some((queued, slots)) = Self::take_runnable(
+            pool,
+            queue,
+            global_semaphore,
+            type_configs,
+            notify,
+            concurrency,
+            per_source_semaphores,
+            circuit_breakers,
+        )
+        .await
+        {
             let job_id = queued.job.id();
             let job_type = queued.job.job_type();
             let description = queued.job.description();
-            let priority = queued.job.priority();
             let source_id = queued.source_id;
             let retry_params_opt = queued.job.retry_params();
             let attempt = queued.job.attempt_count();
-
-            let type_permit = if let Some(cfg) = type_configs.get(job_type) {
-                match cfg.semaphore.clone().try_acquire_owned() {
-                    Ok(p) => Some(p),
-                    Err(_) => {
-                        queue.lock().await.push(QueuedJob {
-                            priority,
-                            created_at: Instant::now(),
-                            source_id,
-                            job: queued.job,
-                        });
-                        drop(permit);
-                        break;
-                    }
-                }
-            } else {
-                None
-            };
-
-            if let Some(sid) = source_id {
-                let now = unix_now();
-                let is_open = {
-                    let mut entry = circuit_breakers.entry(sid).or_default();
-                    entry.maybe_transition_to_half_open(now);
-                    entry.is_open_at(now)
-                };
-                if is_open {
-                    let job_id_str = job_id.to_string();
-                    let msg = format!("Circuit breaker open for source {sid}");
-                    let error_json = serde_json::json!({
-                        "kind": "circuit_open",
-                        "message": msg
-                    })
-                    .to_string();
-                    let _ = sqlx::query!(
-                        "UPDATE jobs SET status = 'failed', completed_at = ?, \
-                         error_json = ?, params_json = NULL WHERE id = ?",
-                        now,
-                        error_json,
-                        job_id_str
-                    )
-                    .execute(pool)
-                    .await;
-                    let _ = sse_tx.send(AppEvent::JobFailed {
-                        job_id,
-                        job_type: job_type.to_string(),
-                        message: msg,
-                        retryable: false,
-                    });
-                    drop(type_permit);
-                    drop(permit);
-                    notify.notify_one();
-                    continue;
-                }
-            }
-
-            let src_permit = if let Some(sid) = source_id {
-                let sem = {
-                    if let Some(s) = per_source_semaphores.get(&sid) {
-                        Arc::clone(&*s)
-                    } else {
-                        let n = sqlx::query_scalar!(
-                            "SELECT download_concurrency FROM sources WHERE id = ?",
-                            sid
-                        )
-                        .fetch_optional(pool)
-                        .await
-                        .ok()
-                        .flatten()
-                        .flatten()
-                        .map(|v| v as usize)
-                        .unwrap_or(concurrency.per_source_download_concurrency);
-                        let new_sem = Arc::new(Semaphore::new(n));
-                        per_source_semaphores.insert(sid, Arc::clone(&new_sem));
-                        new_sem
-                    }
-                };
-                match sem.clone().try_acquire_owned() {
-                    Ok(p) => Some(p),
-                    Err(_) => {
-                        queue.lock().await.push(QueuedJob {
-                            priority,
-                            created_at: Instant::now(),
-                            source_id,
-                            job: queued.job,
-                        });
-                        drop(type_permit);
-                        drop(permit);
-                        break;
-                    }
-                }
-            } else {
-                None
-            };
+            let download_claim = queued.job.download_claim();
 
             let job_cancel = CancellationToken::new();
             let progress = JobProgressReporter::new(job_id, job_type, sse_tx.clone());
@@ -616,13 +683,8 @@ impl JobManager {
             let cb_t = Arc::clone(circuit_breakers);
 
             tokio::spawn(async move {
-                let _permit = permit;
-                let _type_permit = type_permit;
-                let _src_permit = src_permit;
-
                 let result = queued.job.run_erased(ctx).await;
                 let now = unix_now();
-                let job_id_str = job_id.to_string();
 
                 match result {
                     Ok(value) => {
@@ -653,14 +715,12 @@ impl JobManager {
                             .await;
                         }
                         let result_json = serde_json::to_string(&value).ok();
-                        let _ = sqlx::query!(
-                            "UPDATE jobs SET status = 'completed', completed_at = ?, \
-                             result_json = ?, params_json = NULL WHERE id = ?",
-                            now,
-                            result_json,
-                            job_id_str
+                        let _ = finish_job(
+                            &pool_t,
+                            job_id,
+                            download_claim,
+                            JobEnd::Completed { result_json },
                         )
-                        .execute(&pool_t)
                         .await;
                         let _ = sse_t.send(AppEvent::JobCompleted {
                             job_id,
@@ -669,14 +729,8 @@ impl JobManager {
                         });
                     }
                     Err(JobError::Cancelled) => {
-                        let _ = sqlx::query!(
-                            "UPDATE jobs SET status = 'cancelled', completed_at = ?, \
-                             params_json = NULL WHERE id = ?",
-                            now,
-                            job_id_str
-                        )
-                        .execute(&pool_t)
-                        .await;
+                        let _ =
+                            finish_job(&pool_t, job_id, download_claim, JobEnd::Cancelled).await;
                         let _ = sse_t.send(AppEvent::JobCancelled {
                             job_id,
                             job_type: job_type.to_string(),
@@ -721,19 +775,8 @@ impl JobManager {
                                     let queue_r = Arc::clone(&queue_t);
                                     let notify_r = Arc::clone(&notify_t);
                                     let registry_r = Arc::clone(&registry_t);
-                                    let cb_r = Arc::clone(&cb_t);
                                     tokio::spawn(async move {
                                         tokio::time::sleep(delay).await;
-                                        // Skip retry if circuit opened while we were waiting.
-                                        if let Some(sid) = source_id {
-                                            let is_open = cb_r
-                                                .get(&sid)
-                                                .map(|cb| cb.is_open_at(unix_now()))
-                                                .unwrap_or(false);
-                                            if is_open {
-                                                return;
-                                            }
-                                        }
                                         match registry_r.deserialise(job_type, &params) {
                                             Ok(new_job) => {
                                                 let new_id = new_job.id();
@@ -785,14 +828,15 @@ impl JobManager {
                         metrics::counter!("kani_jobs_failed_total", "kind" => job_type)
                             .increment(1);
                         let error_json = serde_json::to_string(&e).ok();
-                        let _ = sqlx::query!(
-                            "UPDATE jobs SET status = 'failed', completed_at = ?, \
-                             error_json = ?, params_json = NULL WHERE id = ?",
-                            now,
-                            error_json,
-                            job_id_str
+                        let _ = finish_job(
+                            &pool_t,
+                            job_id,
+                            download_claim,
+                            JobEnd::Failed {
+                                error_json,
+                                reason: None,
+                            },
                         )
-                        .execute(&pool_t)
                         .await;
                         let _ = sse_t.send(AppEvent::JobFailed {
                             job_id,
@@ -806,7 +850,7 @@ impl JobManager {
                 active_t.remove(&job_id);
                 metrics::gauge!("kani_jobs_running").set(active_t.len() as f64);
                 let _ = completion_t.send(job_id);
-                notify_t.notify_one();
+                drop(slots);
 
                 let _ = Self::prune_history(&pool_t, max_history).await;
             });
@@ -972,6 +1016,35 @@ impl JobManager {
         Ok(())
     }
 
+    /// Moves a chapter's waiting download to the front of the queue, because someone is waiting for it.
+    pub async fn expedite_chapter(&self, chapter_id: ChapterId) -> Result<()> {
+        let mut q = self.queue.lock().await;
+        let mut moved = None;
+        *q = std::mem::take(&mut *q)
+            .into_iter()
+            .map(|mut item| {
+                if item.job.download_claim() == Some(DownloadClaim::Chapter(chapter_id.0)) {
+                    item.priority = JobPriority::Urgent;
+                    moved = Some(item.job.id());
+                }
+                item
+            })
+            .collect();
+        drop(q);
+
+        if let Some(id) = moved {
+            let id = id.to_string();
+            sqlx::query!(
+                "UPDATE jobs SET priority = ? WHERE id = ?",
+                JobPriority::Urgent as i64,
+                id
+            )
+            .execute(&self.pool)
+            .await?;
+        }
+        Ok(())
+    }
+
     pub async fn cancel(&self, job_id: JobId) -> Result<()> {
         if let Some(handle) = self.active.get(&job_id) {
             handle.cancel.cancel();
@@ -993,16 +1066,7 @@ impl JobManager {
         let job_id_str = job_id.to_string();
 
         if let Some(job) = cancelled_job {
-            job.on_cancel().await;
-            let now = unix_now();
-            sqlx::query!(
-                "UPDATE jobs SET status = 'cancelled', completed_at = ?, params_json = NULL \
-                 WHERE id = ?",
-                now,
-                job_id_str
-            )
-            .execute(&self.pool)
-            .await?;
+            finish_job(&self.pool, job_id, job.download_claim(), JobEnd::Cancelled).await?;
             let _ = self.sse_tx.send(AppEvent::JobCancelled {
                 job_id,
                 job_type: String::new(),
@@ -1010,9 +1074,12 @@ impl JobManager {
             return Ok(());
         }
 
-        let row = sqlx::query!("SELECT status FROM jobs WHERE id = ?", job_id_str)
-            .fetch_optional(&self.pool)
-            .await?;
+        let row = sqlx::query!(
+            "SELECT status, job_type, params_json FROM jobs WHERE id = ?",
+            job_id_str
+        )
+        .fetch_optional(&self.pool)
+        .await?;
 
         match row {
             None => Err(ServiceError::NotFound(format!("Job {job_id} not found"))),
@@ -1022,16 +1089,12 @@ impl JobManager {
                     r.status
                 )))
             }
-            _ => {
-                let now = unix_now();
-                sqlx::query!(
-                    "UPDATE jobs SET status = 'cancelled', completed_at = ?, params_json = NULL \
-                     WHERE id = ?",
-                    now,
-                    job_id_str
-                )
-                .execute(&self.pool)
-                .await?;
+            Some(r) => {
+                let claim = r
+                    .params_json
+                    .and_then(|params| self.registry.deserialise(&r.job_type, &params).ok())
+                    .and_then(|job| job.download_claim());
+                finish_job(&self.pool, job_id, claim, JobEnd::Cancelled).await?;
                 Ok(())
             }
         }
@@ -1198,6 +1261,23 @@ impl JobManager {
         self.per_source_semaphores.remove(&source_id);
     }
 
+    pub(crate) fn forget_source(&self, source_id: i64) {
+        self.per_source_semaphores.remove(&source_id);
+        self.circuit_breakers.remove(&source_id);
+    }
+
+    pub(crate) async fn lift_block(&self, source_id: i64) -> crate::error::Result<()> {
+        self.circuit_breakers.remove(&source_id);
+        sqlx::query!(
+            "DELETE FROM source_circuit_breakers WHERE source_id = ?",
+            source_id
+        )
+        .execute(&self.pool)
+        .await?;
+        self.new_job_notify.notify_one();
+        Ok(())
+    }
+
     pub(crate) fn invalidate_all_source_semaphores(&self) {
         self.per_source_semaphores.clear();
     }
@@ -1287,7 +1367,6 @@ mod tests {
         }
     }
 
-    #[async_trait::async_trait]
     impl BackgroundJob for NoopJob {
         const JOB_TYPE: &'static str = "test_noop";
         type Output = ();

@@ -1,6 +1,4 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
+use crate::common;
 use axum::http::StatusCode;
 use common::{authed_get, authed_post, body_json};
 use serde_json::json;

@@ -4,8 +4,8 @@ use kani_shared::ast::{BlueprintBuilder, Expr, OffsetType};
 use kani_shared::bindings::exports::kani::extension::manga_provider::Guest;
 use kani_shared::host_abi::{extract, HttpRequest};
 use kani_shared::{
-    bindings, filter_list, to_shared_filters, types::ActiveFilter, wit_types, ExtensionMetadata,
-    ExtensionResult, FilterState, MangaExtension,
+    bindings, filter_list, preference_list, to_shared_filters, types::ActiveFilter, wit_types,
+    ExtensionMetadata, ExtensionResult, FilterState, MangaExtension,
 };
 use std::sync::OnceLock;
 use wit_types::{Chapter, ChapterInfo, ChapterList, MangaInfo, MangaList, PreferenceSpec};
@@ -73,7 +73,23 @@ impl MangaExtension for FixtureGen {
         page_size: i32,
         filters: &[ActiveFilter],
     ) -> ExtensionResult<MangaList> {
-        let req = HttpRequest::get(format!("{}/popular", self.base_url)).endpoint_id("popular");
+        let req = HttpRequest::get(format!(
+            "{}/popular{}",
+            self.base_url,
+            kani_shared::request::encode_path_value(&kani_shared::host_abi::prefs::get_str(
+                "path-suffix"
+            ))
+        ))
+        .endpoint_id("popular")
+        .header(
+            "X-Order",
+            format!("by {}", kani_shared::host_abi::prefs::get_str("order")),
+        )
+        .query("order", kani_shared::host_abi::prefs::get_str("order"))
+        .query(
+            "sorted",
+            format!("by-{}", kani_shared::host_abi::prefs::get_str("order")),
+        );
         let bp = BlueprintBuilder::new(".item")
             .request(req)
             .field("id", Expr::self_ref().attr("data-id"))
@@ -115,20 +131,16 @@ impl MangaExtension for FixtureGen {
         }
         let body_args: std::collections::HashMap<String, String> = [
             ("page".to_string(), page.to_string()),
+            (
+                "pref:order".to_string(),
+                kani_shared::host_abi::prefs::get_str("order").to_string(),
+            ),
             ("query".to_string(), query.to_string()),
         ]
         .into_iter()
         .collect();
-        let (body_type, body_bytes) = kani_shared::request::render_body(
-            &kani_shared::request::BodyTemplate::Json(
-                kani_shared::serde_json::from_str(
-                    "{\"label\":\"p$page$\",\"page\":\"$page$\",\"q\":\"$query$\"}",
-                )
-                .map_err(|e| kani_shared::ExtensionError::internal(e.to_string()))?,
-            ),
-            &body_args,
-        )
-        .map_err(kani_shared::ExtensionError::invalid_input)?;
+        let (body_type, body_bytes) = kani_shared::request::render_body(&kani_shared::request::BodyTemplate::Json(kani_shared::serde_json::from_str("{\"label\":\"p$page$\",\"order\":\"$pref:order$\",\"page\":\"$page$\",\"q\":\"$query$\"}").map_err(|e| kani_shared::ExtensionError::internal(e.to_string()))?), &body_args)
+    .map_err(kani_shared::ExtensionError::invalid_input)?;
         let req = req.header("Content-Type", body_type).body(body_bytes);
         let bp = BlueprintBuilder::new(".item")
             .request(req)
@@ -247,7 +259,10 @@ impl MangaExtension for FixtureGen {
     }
 
     fn get_preferences(&self) -> ExtensionResult<Vec<PreferenceSpec>> {
-        Ok(vec![])
+        Ok(preference_list![
+            "order", "Order", Text, default: "newest";
+            "path-suffix", "Path suffix", Text, default: ""
+        ])
     }
 }
 

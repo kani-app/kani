@@ -1,11 +1,9 @@
-#![allow(clippy::unwrap_used)]
-
 //! Cover download behavior across `save_to_library` and
 //! `download_and_store_cover`). A cover fetch failure is swallowed (the library
 //! entry is still saved and a retry scheduled), so the observable is that
 //! `local_cover_path` stays NULL — the bad bytes are never stored.
 
-mod common;
+use crate::common;
 use common::{insert_source, test_service};
 
 use std::collections::HashMap;

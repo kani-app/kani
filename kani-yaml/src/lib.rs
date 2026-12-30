@@ -245,6 +245,80 @@ pub fn build_queries(
     kani_shared::request::build_queries(&specs, args)
 }
 
+pub fn effective_preferences<'a>(
+    declared: impl IntoIterator<Item = (&'a str, &'a str)>,
+    mut saved: std::collections::HashMap<String, String>,
+) -> std::collections::HashMap<String, String> {
+    for (key, default) in declared {
+        if !default.is_empty() && !saved.contains_key(key) {
+            saved.insert(key.to_string(), default.to_string());
+        }
+    }
+    saved
+}
+
+pub fn template_args(
+    ep: &yaml::model::ValidatedEndpoint,
+    ext: &yaml::model::ValidatedExtension,
+    args: &std::collections::HashMap<String, String>,
+    preferences: &std::collections::HashMap<String, String>,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    let mut resolved = args.clone();
+    resolve_composite_ids(ep, &mut resolved)?;
+    for declared in &ext.preferences {
+        resolved.insert(
+            format!("{}{}", kani_shared::request::PREF_PREFIX, declared.key),
+            preferences.get(&declared.key).cloned().unwrap_or_default(),
+        );
+    }
+    Ok(resolved)
+}
+
+pub fn build_request(
+    ep: &yaml::model::ValidatedEndpoint,
+    ext: &yaml::model::ValidatedExtension,
+    endpoint_name: &str,
+    resolved: &std::collections::HashMap<String, String>,
+    filters: &[kani_shared::types::ActiveFilter],
+) -> Result<kani_shared::ast::RequestDef, String> {
+    let url = match (&ep.via, &ep.page_url) {
+        (Some(_), Some(page_url)) => build_url_with_args("", page_url, resolved)?,
+        _ => build_url_with_args(&ext.base_url, &ep.route, resolved)?,
+    };
+    let mut queries = build_queries(&ep.queries, resolved);
+    queries.extend(apply_filters(
+        &ep.filter_mapping,
+        ep.filter_format.as_ref(),
+        filters,
+    ));
+    let body = ep
+        .body
+        .as_ref()
+        .map(|template| kani_shared::request::render_body(template, resolved))
+        .transpose()?
+        .map(|(content_type, bytes)| kani_shared::ast::RequestBody {
+            content_type,
+            bytes,
+        });
+    let headers = ep
+        .headers
+        .iter()
+        .map(|(k, v)| {
+            kani_shared::request::interpolate(v, resolved)
+                .map(|value| (k.clone(), value))
+                .ok_or_else(|| format!("header {k}: unresolved placeholder in {v:?}"))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(kani_shared::ast::RequestDef {
+        body,
+        url,
+        method: ep.method.clone(),
+        headers,
+        queries,
+        endpoint_id: Some(endpoint_name.to_string()),
+    })
+}
+
 /// Decode a single composite id `arg_name` in `args` against `entry`, inserting each
 /// decoded sub-field back into `args` as `<role>_<field>`. A no-op when `arg_name`
 /// isn't present, or when decoding fails (a malformed id is left for the caller's

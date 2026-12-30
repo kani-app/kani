@@ -10,7 +10,7 @@ import { getState, subscribe } from '../cache.js';
 import { formatDate, isChapterDownloaded } from '../utils.js';
 import { useBusy } from '../hooks/use-busy.js';
 import { navigate } from '../router.js';
-import { downloadChapter, deleteChapter, cancelDownload, setChapterReadStatus, markChaptersUpTo, retryChapterDownload } from '../api.js';
+import { downloadChapter, deleteChapter, cancelDownload, setChapterReadStatus, markChaptersFrom, markChaptersUpTo, retryChapterDownload } from '../api.js';
 import * as api from '../api.js';
 import { Modal } from './modal.js';
 import { iconCheck, iconDownload, iconCloud, iconCloudCheck, iconPencil, iconEllipsisVertical } from '../icons.js';
@@ -20,6 +20,7 @@ import { BulkBar } from './bulk-bar.js';
 import { cacheChapter, evictChapter } from '../offline.js';
 import { showApiError, showToast } from './toast.js';
 import { t } from '../i18n.js';
+import { upgradeReasonText } from '../upgrade-reason.js';
 const html = htm.bind(h);
 
 /** @typedef {import('../cache.js').ChapterProgress} ChapterProgress */
@@ -72,9 +73,10 @@ const OVERSCAN = 5;
  *   onEnterSelectWithChapter?: (id: number) => void,
  *   onDelete?: (id: number) => void,
  *   onCacheChange?: (id: number, cached: boolean) => void,
+ *   onUpgradeApplied?: () => void,
  * }} props
  */
-function ChapterRowInner({ chapter, readerHref, inLibrary, mangaId, onAssignVolume, selectMode, selected, isCached, kccAvailable, hasNote, showScanlator, isKeyboardActive, menuTick, onToggleRead, onMarkUpTo, onToggleSelect, onEnterSelectWithChapter, onDelete, onCacheChange, onUpgradeClick }) {
+function ChapterRowInner({ chapter, readerHref, inLibrary, mangaId, onAssignVolume, selectMode, selected, isCached, kccAvailable, hasNote, showScanlator, isKeyboardActive, menuTick, onToggleRead, onMarkUpTo, onToggleSelect, onEnterSelectWithChapter, onDelete, onCacheChange, onUpgradeClick, onUpgradeApplied }) {
   const upgradeCandidate = chapter.upgrade_available?.candidates?.[0] ?? null;
   const upgradeIsReassurance = upgradeCandidate?.kind === 'source_downgraded';
 
@@ -130,6 +132,7 @@ function ChapterRowInner({ chapter, readerHref, inLibrary, mangaId, onAssignVolu
 
   const canDownload = hasPermission('chapter:download');
   const canDelete = hasPermission('chapter:delete');
+  const canManage = hasPermission('library:manage');
   // Left-edge status stripe (a short centred segment via .chapter-row::before,
   // not a full-height border).
   const rowIndicator = downloaded ? 'downloaded' : (isRead ? 'read' : '');
@@ -179,7 +182,7 @@ function ChapterRowInner({ chapter, readerHref, inLibrary, mangaId, onAssignVolu
   async function handleMarkUpTo(markRead) {
     if (!mangaId || chapter.chapter_number == null) return;
     try {
-      await markChaptersUpTo(mangaId, chapter.chapter_number, markRead);
+      await (markRead ? markChaptersUpTo : markChaptersFrom)(mangaId, chapter.chapter_number, markRead);
       if (onMarkUpTo) onMarkUpTo(chapter.chapter_number, markRead);
     } catch (err) {
       showApiError(err);
@@ -202,8 +205,7 @@ function ChapterRowInner({ chapter, readerHref, inLibrary, mangaId, onAssignVolu
       evictChapter(chapter.id);
       onCacheChange?.(chapter.id, false);
     } else {
-      const pageCount = Number(/** @type {any} */ (chapter).page_count ?? 0);
-      cacheChapter(chapter.id, pageCount);
+      cacheChapter(chapter.id);
       onCacheChange?.(chapter.id, true);
     }
   }
@@ -216,6 +218,14 @@ function ChapterRowInner({ chapter, readerHref, inLibrary, mangaId, onAssignVolu
     a.click();
     document.body.removeChild(a);
     setMenuOpen(false);
+  }
+
+  async function handlePutBack() {
+    try {
+      await api.putBackChapter(chapter.id);
+      showToast(t('chapter.put_back.done'), { type: 'success' });
+      onUpgradeApplied?.();
+    } catch (err) { showApiError(err); }
   }
 
   async function handleCancel() {
@@ -240,6 +250,7 @@ function ChapterRowInner({ chapter, readerHref, inLibrary, mangaId, onAssignVolu
     ...((isFailed || chapter.download_error) && canDownload ? [{ label: t('chapter.action.retry'), action: handleRetry }] : []),
     ...(!isActive && !isFailed && !downloaded && canDownload ? [{ label: t('chapter.menu.download'), action: handleDownload }] : []),
     ...(!isActive && downloaded && !isCancelled && canDelete ? [{ label: t('chapter.menu.delete_download'), action: handleDelete, danger: true }] : []),
+    ...(!isActive && canManage && chapter.has_earlier_copy ? [{ label: t('chapter.menu.put_back'), action: handlePutBack }] : []),
     ...(!isActive && downloaded && !isCancelled && ('caches' in window) ? [
       { divider: /** @type {true} */ (true) },
       ...(isCached
@@ -339,7 +350,7 @@ function ChapterRowInner({ chapter, readerHref, inLibrary, mangaId, onAssignVolu
               type="button"
               class=${'inline-flex items-center px-1.5 py-0.5 text-xs font-medium rounded-sm ' +
                 (upgradeIsReassurance ? 'bg-success/20 text-success' : 'bg-accent/15 text-accent')}
-              title=${t(upgradeCandidate.reason_key)}
+              title=${upgradeReasonText(upgradeCandidate)}
               onClick=${(/** @type {any} */ e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -408,6 +419,7 @@ const ChapterRow = memo(ChapterRowInner);
  *   onToggleRead?: (id: number, isRead: boolean) => void,
  *   onMarkUpTo?: (chapterNumber: number, isRead: boolean) => void,
  *   onToggleSelect?: (id: number) => void,
+ *   isDownloaded?: (id: number) => boolean,
  *   onSelectAll?: () => void,
  *   onFlipSelection?: () => void,
  *   onSelectUndownloaded?: () => void,
@@ -493,7 +505,7 @@ function VolumePicker({ chapter, mangaId, onClose, onAssigned }) {
   `;
 }
 
-export function VirtualChapterList({ chapters, readerHrefFn, inLibrary, mangaId, height, hasMore, loading, selectMode, selected, canDownload, canDelete, allSelectedProp, onLoadMore, onToggleRead, onMarkUpTo, onToggleSelect, onSelectAll, onFlipSelection, onSelectUndownloaded, onSelectUnread, onSelectOrphaned, orphanCount = 0, onBulkRead, onBulkDownload, onBulkDelete, onExitSelect, onEnterSelectWithChapter, onDelete, cachedChapterIds, kccAvailable, onCacheChange, notedChapterIds, onUpgradeApplied }) {
+export function VirtualChapterList({ chapters, readerHrefFn, inLibrary, mangaId, height, hasMore, loading, selectMode, selected, canDownload, canDelete, allSelectedProp, onLoadMore, onToggleRead, onMarkUpTo, onToggleSelect, isDownloaded, onSelectAll, onFlipSelection, onSelectUndownloaded, onSelectUnread, onSelectOrphaned, orphanCount = 0, onBulkRead, onBulkDownload, onBulkDelete, onExitSelect, onEnterSelectWithChapter, onDelete, cachedChapterIds, kccAvailable, onCacheChange, notedChapterIds, onUpgradeApplied }) {
   const [upgrade, setUpgrade] = useState(/** @type {any} */ (null));
   const [volumeFor, setVolumeFor] = useState(/** @type {any} */ (null));
   const openAssignVolume = useCallback((/** @type {any} */ ch) => setVolumeFor(ch), []);
@@ -540,13 +552,6 @@ export function VirtualChapterList({ chapters, readerHrefFn, inLibrary, mangaId,
       setActiveIndex(chapters.length - 1);
     }
   }, [chapters.length]);
-
-  // Non-windowed: scroll the active row into view when it changes via keyboard
-  useEffect(() => {
-    if (height) return;
-    document.getElementById('chapter-opt-' + chapters[activeIndex]?.id)
-      ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }, [activeIndex, height]);
 
   const visibleCount = height ? Math.ceil(height / ROW_H) : chapters.length;
 
@@ -611,6 +616,10 @@ export function VirtualChapterList({ chapters, readerHrefFn, inLibrary, mangaId,
     setActiveIndex(newIndex);
     setKeyboardCursor(true);
 
+    if (!height) {
+      document.getElementById('chapter-opt-' + chapters[newIndex].id)
+        ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
     if (height && scrollRef.current) {
       const top = newIndex * ROW_H;
       const bot = top + ROW_H;
@@ -633,7 +642,7 @@ export function VirtualChapterList({ chapters, readerHrefFn, inLibrary, mangaId,
     : (selectedCount === chapters.length && chapters.length > 0);
 
   const selectedDownloadedCount = selected
-    ? chapters.filter(ch => selected.has(ch.id) && ch.downloaded).length
+    ? (isDownloaded ? [...selected].filter(isDownloaded) : chapters.filter(ch => selected.has(ch.id) && ch.downloaded)).length
     : 0;
   const selectedUndownloadedCount = selectedCount - selectedDownloadedCount;
 
@@ -687,6 +696,49 @@ export function VirtualChapterList({ chapters, readerHrefFn, inLibrary, mangaId,
   const activeOptId = chapters[activeIndex] ? 'chapter-opt-' + chapters[activeIndex].id : undefined;
   const activeDescendant = (activeOptId && activeIndex >= startIdx && activeIndex < endIdx) ? activeOptId : undefined;
 
+  const row = (/** @type {any} */ ch, /** @type {number} */ index) => html`
+    <${ChapterRow}
+      key=${ch.id}
+      chapter=${ch}
+      readerHref=${readerHrefFn(ch)}
+      inLibrary=${inLibrary}
+      mangaId=${mangaId}
+      selectMode=${!!selectMode}
+      selected=${selected ? selected.has(ch.id) : false}
+      isKeyboardActive=${keyboardCursor && index === activeIndex}
+      menuTick=${menuSignal.id === ch.id ? menuSignal.tick : 0}
+      showScanlator=${showScanlator}
+      onToggleRead=${onToggleRead}
+      onMarkUpTo=${onMarkUpTo}
+      onToggleSelect=${onToggleSelect}
+      onEnterSelectWithChapter=${onEnterSelectWithChapter}
+      onDelete=${onDelete}
+      isCached=${cachedChapterIds ? cachedChapterIds.has(ch.id) : false}
+      kccAvailable=${!!kccAvailable}
+      onCacheChange=${onCacheChange}
+      onUpgradeClick=${openUpgrade}
+      onUpgradeApplied=${onUpgradeApplied}
+      onAssignVolume=${openAssignVolume}
+      hasNote=${notedChapterIds ? notedChapterIds.has(ch.id) : false}
+    />
+  `;
+
+  const dialogs = html`
+    <${VolumePicker}
+      chapter=${volumeFor}
+      mangaId=${mangaId}
+      onClose=${() => setVolumeFor(null)}
+      onAssigned=${() => onUpgradeApplied?.()}
+    />
+    <${UpgradeCompare}
+      open=${!!upgrade}
+      candidate=${upgrade?.candidate}
+      chapterTitle=${upgrade?.title ?? ''}
+      onClose=${() => setUpgrade(null)}
+      onChanged=${() => onUpgradeApplied?.()}
+    />
+  `;
+
   if (!height) {
     return html`
       <div
@@ -705,35 +757,12 @@ export function VirtualChapterList({ chapters, readerHrefFn, inLibrary, mangaId,
         onBlur=${() => { setFocused(false); setKeyboardCursor(false); }}
       >
         <div class="flex flex-col divide-y divide-border-subtle">
-          ${chapters.map((ch, i) => html`
-            <${ChapterRow}
-              key=${ch.id}
-              chapter=${ch}
-              readerHref=${readerHrefFn(ch)}
-              inLibrary=${inLibrary}
-              mangaId=${mangaId}
-              selectMode=${!!selectMode}
-              selected=${selected ? selected.has(ch.id) : false}
-              isKeyboardActive=${keyboardCursor && i === activeIndex}
-              menuTick=${menuSignal.id === ch.id ? menuSignal.tick : 0}
-              showScanlator=${showScanlator}
-              onToggleRead=${onToggleRead}
-              onMarkUpTo=${onMarkUpTo}
-              onToggleSelect=${onToggleSelect}
-              onEnterSelectWithChapter=${onEnterSelectWithChapter}
-              onDelete=${onDelete}
-              isCached=${cachedChapterIds ? cachedChapterIds.has(ch.id) : false}
-              kccAvailable=${!!kccAvailable}
-              onCacheChange=${onCacheChange}
-              onUpgradeClick=${openUpgrade}
-            onAssignVolume=${openAssignVolume}
-              hasNote=${notedChapterIds ? notedChapterIds.has(ch.id) : false}
-            />
-          `)}
+          ${chapters.map((ch, i) => row(ch, i))}
           ${loading ? skeletonRow : (hasMore && html`<div ref=${sentinelRef} class="h-px" />`)}
         </div>
         ${bulkBar}
       </div>
+      ${dialogs}
     `;
   }
 
@@ -778,25 +807,7 @@ export function VirtualChapterList({ chapters, readerHrefFn, inLibrary, mangaId,
               key=${ch.id}
               style=${{ position: 'absolute', top: (startIdx + i) * ROW_H + 'px', width: '100%' }}
             >
-              <${ChapterRow}
-                chapter=${ch}
-                readerHref=${readerHrefFn(ch)}
-                inLibrary=${inLibrary}
-                mangaId=${mangaId}
-                selectMode=${!!selectMode}
-                selected=${selected ? selected.has(ch.id) : false}
-                isKeyboardActive=${keyboardCursor && startIdx + i === activeIndex}
-                menuTick=${menuSignal.id === ch.id ? menuSignal.tick : 0}
-              showScanlator=${showScanlator}
-                onToggleRead=${onToggleRead}
-                onMarkUpTo=${onMarkUpTo}
-                onToggleSelect=${onToggleSelect}
-                onEnterSelectWithChapter=${onEnterSelectWithChapter}
-                onDelete=${onDelete}
-                onUpgradeClick=${openUpgrade}
-            onAssignVolume=${openAssignVolume}
-                hasNote=${notedChapterIds ? notedChapterIds.has(ch.id) : false}
-              />
+              ${row(ch, startIdx + i)}
             </div>
           `)}
         </div>
@@ -804,18 +815,6 @@ export function VirtualChapterList({ chapters, readerHrefFn, inLibrary, mangaId,
       </div>
       ${bulkBar}
     </div>
-    <${VolumePicker}
-      chapter=${volumeFor}
-      mangaId=${mangaId}
-      onClose=${() => setVolumeFor(null)}
-      onAssigned=${() => onUpgradeApplied?.()}
-    />
-    <${UpgradeCompare}
-      open=${!!upgrade}
-      candidate=${upgrade?.candidate}
-      chapterTitle=${upgrade?.title ?? ''}
-      onClose=${() => setUpgrade(null)}
-      onChanged=${() => onUpgradeApplied?.()}
-    />
+    ${dialogs}
   `;
 }

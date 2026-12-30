@@ -14,8 +14,10 @@ fn validate_https_url(value: &str, _: &()) -> garde::Result {
 #[derive(garde::Validate, Deserialize, Debug, utoipa::ToSchema)]
 pub(crate) struct UpdateSource {
     #[garde(inner(length(min = 1, max = 100)))]
+    #[schema(deprecated)]
     pub name: Option<String>,
     #[garde(inner(length(min = 1, max = 50)))]
+    #[schema(deprecated)]
     pub version: Option<String>,
 }
 
@@ -129,6 +131,10 @@ pub(crate) struct LibraryQuery {
     pub hide_completed_status: bool,
     #[garde(skip)]
     pub source_id: Option<i64>,
+    /// `true` = only series whose source was removed
+    #[garde(skip)]
+    #[serde(default)]
+    pub orphaned: bool,
     #[garde(skip)]
     pub collection_id: Option<i64>,
     #[garde(skip)]
@@ -419,11 +425,33 @@ pub(crate) struct ChangePasswordRequest {
 pub(crate) struct LoginRequest {
     pub username: String,
     pub password: String,
+    /// Authenticator or backup code, needed when the account uses two-factor authentication.
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 #[derive(serde::Deserialize, Debug, utoipa::ToSchema)]
 pub(crate) struct SetChapterProgressRequest {
     pub page: i64,
+}
+
+const MAX_CHAPTERS_PER_REQUEST: usize = 20_000;
+
+#[derive(serde::Deserialize, Debug, utoipa::ToSchema)]
+pub(crate) struct ChapterIdsRequest {
+    #[schema(value_type = Vec<i64>)]
+    pub chapter_ids: Vec<ChapterId>,
+}
+
+impl ChapterIdsRequest {
+    pub(crate) fn checked(&self) -> Result<&[ChapterId], crate::error::AppError> {
+        if self.chapter_ids.len() > MAX_CHAPTERS_PER_REQUEST {
+            return Err(crate::error::AppError::ValidationError(format!(
+                "at most {MAX_CHAPTERS_PER_REQUEST} chapters can be sent in one request"
+            )));
+        }
+        Ok(&self.chapter_ids)
+    }
 }
 
 #[derive(serde::Deserialize, Debug, utoipa::ToSchema)]

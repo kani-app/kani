@@ -101,5 +101,5 @@ supported way to depend on a newer host without breaking older ones.
 3. Remove only in 2.0, and list every removal in the migration notes.
 
 Extensions in the official repository are rebuilt against the new world before a 2.0 tag, so the
-`kani-fixture-source` conformance suite (`kani-core/tests/wasm_conformance_tests.rs`) is the gate
+`kani-fixture-source` conformance suite (`kani-app/tests/wasm_conformance_tests.rs`) is the gate
 that proves a change is really additive.

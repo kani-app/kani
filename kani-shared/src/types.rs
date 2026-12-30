@@ -698,6 +698,8 @@ pub struct Chapter {
     /// Upgrade candidates found for this chapter, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upgrade_available: Option<serde_json::Value>,
+    #[serde(default)]
+    pub has_earlier_copy: bool,
 }
 
 #[cfg(feature = "host")]
@@ -914,7 +916,6 @@ pub struct Source {
     pub version: String,
     pub base_url: String,
     pub enabled: bool,
-    pub favourited: bool,
     pub unrestricted_http: bool,
     #[serde(default = "default_true")]
     #[cfg_attr(feature = "ssr", sqlx(default))]
@@ -925,6 +926,12 @@ pub struct Source {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ssr", sqlx(default))]
     pub circuit_state: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ssr", sqlx(default))]
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ssr", sqlx(default))]
+    pub load_error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ssr", sqlx(default))]
     pub icon: Option<String>,
@@ -940,6 +947,18 @@ pub struct Source {
     #[serde(default)]
     #[cfg_attr(feature = "ssr", sqlx(default))]
     pub schema_version: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ssr", sqlx(default))]
+    pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ssr", sqlx(default))]
+    pub author_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ssr", sqlx(default))]
+    pub available_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ssr", sqlx(default))]
+    pub available_repo_id: Option<i64>,
 }
 
 #[cfg(feature = "host")]
@@ -1107,6 +1126,8 @@ pub struct BrowserStats {
 pub struct AppSettings {
     pub flaresolverr_url: String,
     pub library_path: String,
+    #[serde(default)]
+    pub library_path_fixed: bool,
     pub wasm_storage_path: String,
     pub concurrent_page_downloads: i64,
     pub max_retries: i64,
@@ -1678,6 +1699,7 @@ mod tests {
             last_page_read: Some(10),
             download_error: None,
             upgrade_available: None,
+            has_earlier_copy: false,
         });
     }
 
@@ -1908,15 +1930,20 @@ mod tests {
             version: "1.0.0".into(),
             base_url: "https://example.com".into(),
             enabled: true,
-            favourited: false,
             unrestricted_http: false,
             browser_enabled: true,
             download_concurrency: None,
             circuit_state: None,
+            status: "on".into(),
+            load_error: None,
             icon: Some("aWNvbg==".into()),
             description: Some("A manga source".into()),
             languages: Some(r#"["en","ja"]"#.into()),
             schema_version: 1,
+            origin: Some("Kani extensions".into()),
+            author_key: Some("a2V5".into()),
+            available_version: Some("1.1.0".into()),
+            available_repo_id: Some(1),
         });
     }
 

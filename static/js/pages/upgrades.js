@@ -6,13 +6,14 @@ import htm from 'htm';
 import * as api from '../api.js';
 import { t } from '../i18n.js';
 import { hasPermission } from '../session.js';
-import { UpgradeCompare } from '../components/upgrade-compare.js';
+import { UpgradeCompare, replaceChapter } from '../components/upgrade-compare.js';
 import { EmptyState } from '../components/empty-state.js';
 import { showConfirm } from '../components/modal.js';
-import { showToast } from '../components/toast.js';
+import { showApiError, showToast } from '../components/toast.js';
 import { setPageHeader, clearPageHeader } from '../components/app-header.js';
 import { useBusy } from '../hooks/use-busy.js';
 import { formatChapterTitle } from '../utils.js';
+import { upgradeReasonText } from '../upgrade-reason.js';
 
 const html = htm.bind(h);
 
@@ -38,7 +39,7 @@ function UpgradeRow({ entry, canManage, onOpen }) {
       <span class="flex-1 min-w-0">
         <span class="block text-sm text-text truncate">${entry.manga_title}</span>
         <span class="block text-xs text-text-muted truncate">
-          ${chapterLabel(entry)} · ${t(entry.candidate.reason_key)}
+          ${chapterLabel(entry)} · ${upgradeReasonText(entry.candidate)}
         </span>
       </span>
       <span class="text-xs shrink-0 ${reassurance ? 'text-text-muted' : 'text-accent'}">
@@ -88,13 +89,13 @@ function UpgradesPage() {
       let done = 0;
       for (const entry of bulkable) {
         try {
-          await api.applyChapterUpgrade(entry.candidate.held_chapter_id);
+          await replaceChapter(entry.candidate, load);
           done += 1;
-        } catch {
-          /* one failure must not abandon the rest */
+        } catch (e) {
+          showApiError(e);
         }
       }
-      showToast(t('upgrades.bulk.done', { n: done }), { type: 'success' });
+      if (done > 0) showToast(t('upgrades.bulk.done', { n: done }), { type: 'success' });
       await load();
     });
 

@@ -137,6 +137,23 @@ pub async fn create_regular_user(
     (username, "Password1234!")
 }
 
+/// Switches two-factor authentication on for a user and returns their id and backup codes.
+pub async fn enable_two_factor(
+    state: &AppState,
+    username: &str,
+) -> (kani_app::ids::UserId, Vec<String>) {
+    let id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE username = ?")
+        .bind(username)
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    let id = kani_app::ids::UserId(id);
+    state.begin_totp_setup(id, username).await.unwrap();
+    let code = state.current_totp_code(id).await.unwrap();
+    let backup_codes = state.verify_totp_setup(id, &code).await.unwrap();
+    (id, backup_codes)
+}
+
 /// POST /rest/auth/login and return the session cookie string.
 pub async fn login(app: &Router, username: &str, password: &str) -> String {
     let req = Request::builder()

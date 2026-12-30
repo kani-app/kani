@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT chapter_id AS \"held: ChapterId\", replaced_by AS \"current: ChapterId\", file_path\n               FROM replaced_chapters WHERE chapter_id = ?1 OR replaced_by = ?1\n               ORDER BY replaced_at DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "held: ChapterId",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "current: ChapterId",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "file_path",
+        "ordinal": 2,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c9bb79aecfd6988809dee5fdb2ca023b45899858f6217250171afa0a65045291"
+}

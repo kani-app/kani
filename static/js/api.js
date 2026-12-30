@@ -3,6 +3,26 @@
 // A 401 response redirects to /login automatically.
 
 /** @param {Response} res */
+async function _throwIfFailed(res) {
+  if (res.ok) return;
+  const text = await res.text().catch(() => '');
+  let body;
+  try { body = JSON.parse(text); } catch { body = { error: text || res.statusText }; }
+  if (res.status === 401 && body?.code !== 'source_auth_required') {
+    if (!_onUnauthenticatedPage()) window.location.href = '/login';
+    throw Object.assign(new Error('Unauthorized'), { status: 401 });
+  }
+  throw Object.assign(new Error(body?.error || `HTTP ${res.status}`), {
+    status: res.status,
+    code: body?.code ?? null,
+    hint: body?.hint ?? null,
+    suggestions: body?.suggestions ?? null,
+    traceId: res.headers.get('x-request-id'),
+    body,
+  });
+}
+
+/** @param {Response} res */
 async function _parseBody(res) {
   const ct = res.headers.get('content-type') ?? '';
   if (ct.includes('application/json')) return res.json();
@@ -59,7 +79,7 @@ async function _req(method, path, opts = {}) {
   }
 
   /** @type {RequestInit} */
-  const init = { method, credentials: 'include', headers: {} };
+  const init = { method, credentials: 'include', headers: {}, keepalive: opts.keepalive === true };
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
     const token = _csrfToken();
     // @ts-ignore: RequestInit.headers is a union but this instance is a plain object.
@@ -93,24 +113,7 @@ async function _req(method, path, opts = {}) {
     if (timer) clearTimeout(timer);
   }
 
-  if (res.status === 401) {
-    if (!_onUnauthenticatedPage()) window.location.href = '/login';
-    throw Object.assign(new Error('Unauthorized'), { status: 401 });
-  }
-
-  if (!res.ok) {
-    let body;
-    try { body = await res.json(); } catch { body = { error: await res.text().catch(() => res.statusText) }; }
-    throw Object.assign(new Error(body?.error || `HTTP ${res.status}`), {
-      status: res.status,
-      code: body?.code ?? null,
-      hint: body?.hint ?? null,
-      suggestions: body?.suggestions ?? null,
-      traceId: res.headers.get('x-request-id'),
-      body,
-    });
-  }
-
+  await _throwIfFailed(res);
   return _parseBody(res);
 }
 
@@ -275,6 +278,11 @@ export async function adminTriggerPasswordReset(userId) {
   return _req('POST', `/admin/users/${userId}/password-reset`);
 }
 
+/** @param {number} userId */
+export async function adminResetTotp(userId) {
+  return _req('DELETE', `/admin/users/${userId}/totp`);
+}
+
 
 /** @returns {Promise<{ boot_id: string }>} */
 export async function getBootId() {
@@ -282,8 +290,9 @@ export async function getBootId() {
 }
 
 
-export async function getSources() {
-  return _req('GET', '/sources');
+/** @param {{ includeRemoved?: boolean }} [opts] */
+export async function getSources({ includeRemoved = false } = {}) {
+  return _req('GET', '/sources', { params: { include_removed: includeRemoved || undefined } });
 }
 
 export async function getSourcesHealth() {
@@ -362,6 +371,11 @@ export async function deleteUiTheme(id) {
   return _req('DELETE', `/ui/themes/${id}`);
 }
 
+/** @param {number} id @returns {Promise<{ id: number, status: string }>} */
+export async function approveUnrestricted(id) {
+  return _req('POST', `/sources/${id}/approve_unrestricted`);
+}
+
 export async function reloadSource(id) {
   return _req('POST', `/sources/${id}/reload`);
 }
@@ -369,51 +383,39 @@ export async function reloadSource(id) {
 /**
  * Fetch and install a WASM extension from a URL (find-or-create by its id).
  * @param {string} url
+ * @param {string} [confirmAuthor]
  */
-export async function fetchWasm(url) {
-  return _req('POST', '/sources/wasm/fetch', { body: { url } });
+export async function fetchWasm(url, confirmAuthor) {
+  return _req('POST', '/sources/wasm/fetch', { body: { url }, params: { confirm_author: confirmAuthor } });
 }
 
-/** Install an interpreted-YAML extension from raw YAML text (find-or-create by id). @param {string} content */
-export async function installYaml(content) {
-  return _req('POST', '/sources/yaml', { body: { content } });
+/** Install an interpreted-YAML extension from raw YAML text (find-or-create by id). @param {string} content @param {string} [confirmAuthor] */
+export async function installYaml(content, confirmAuthor) {
+  return _req('POST', '/sources/yaml', { body: { content }, params: { confirm_author: confirmAuthor } });
 }
 
-/** Fetch and install an interpreted-YAML extension from a URL. @param {string} url */
-export async function fetchYaml(url) {
-  return _req('POST', '/sources/yaml/fetch', { body: { url } });
+/** Fetch and install an interpreted-YAML extension from a URL. @param {string} url @param {string} [confirmAuthor] */
+export async function fetchYaml(url, confirmAuthor) {
+  return _req('POST', '/sources/yaml/fetch', { body: { url }, params: { confirm_author: confirmAuthor } });
 }
 
 /**
  * Upload a .wasm file to install an extension.
  * @param {File} file
+ * @param {string} [confirmAuthor]
  */
-export async function uploadWasm(file) {
+export async function uploadWasm(file, confirmAuthor) {
   const body = new FormData();
   body.append('file', file);
-  const res = await fetch('/rest/sources/wasm', {
+  const query = confirmAuthor ? `?confirm_author=${encodeURIComponent(confirmAuthor)}` : '';
+  const res = await fetch(`/rest/sources/wasm${query}`, {
     method: 'POST',
     credentials: 'include',
     headers: { 'X-CSRF-Token': _csrfToken() },
     body,
   });
-  if (res.status === 401) {
-    if (!_onUnauthenticatedPage()) window.location.href = '/login';
-    throw Object.assign(new Error('Unauthorized'), { status: 401 });
-  }
-  if (!res.ok) {
-    let body;
-    try { body = await res.json(); } catch { body = { error: await res.text().catch(() => res.statusText) }; }
-    throw Object.assign(new Error(body?.error || `HTTP ${res.status}`), {
-      status: res.status,
-      code: body?.code ?? null,
-      hint: body?.hint ?? null,
-      suggestions: body?.suggestions ?? null,
-      traceId: res.headers.get('x-request-id'),
-      body,
-    });
-  }
-  return null;
+  await _throwIfFailed(res);
+  return _parseBody(res);
 }
 
 /** @param {number} sid @param {number} page @param {number} size @param {string} [filters] @param {AbortSignal} [signal] */
@@ -490,10 +492,12 @@ export async function getChapterPages(chapterId) {
  * Use directly as an <img src> value — auth cookies are sent automatically.
  * @param {number} chapterId
  * @param {number} pageNum
+ * @param {string} [version]
  * @returns {string}
  */
-export function getChapterPageUrl(chapterId, pageNum) {
-  return `/rest/chapter/${chapterId}/page/${pageNum}`;
+export function getChapterPageUrl(chapterId, pageNum, version) {
+  const url = `/rest/chapter/${chapterId}/page/${pageNum}`;
+  return version ? `${url}?v=${encodeURIComponent(version)}` : url;
 }
 
 /** @param {number} sid @param {string} mangaId @returns {Promise<{ db_id: number | null }>} */
@@ -531,11 +535,6 @@ export async function setSourceBrowserEnabled(sid, enabled) {
   return _req('PUT', `/sources/${sid}/browser-enabled`, { body: { enabled } });
 }
 
-/** @returns {Promise<number[]>} */
-export async function getActiveSourceIds() {
-  return _req('GET', '/sources/active_ids');
-}
-
 
 export async function listRepos() {
   return _req('GET', '/sources/repos');
@@ -570,18 +569,25 @@ export async function listRepoExtensions(id) {
   return _req('GET', `/sources/repos/${id}/extensions`);
 }
 
-/** @param {number} repoId @param {string} extensionId */
-export async function installFromRepo(repoId, extensionId) {
-  return _req('POST', '/sources/install', { body: { repo_id: repoId, extension_id: extensionId } });
+/** @param {number} repoId @param {string} extensionId @param {string} [confirmAuthor] */
+export async function installFromRepo(repoId, extensionId, confirmAuthor) {
+  return _req('POST', '/sources/install', {
+    body: { repo_id: repoId, extension_id: extensionId },
+    params: { confirm_author: confirmAuthor },
+  });
 }
 
 /**
  * @param {number} repoId
  * @param {string} extensionId
  * @param {number} sourceId
+ * @param {string} [confirmAuthor]
  */
-export async function updateFromRepo(repoId, extensionId, sourceId) {
-  return _req('POST', `/sources/${sourceId}/update`, { body: { repo_id: repoId, extension_id: extensionId } });
+export async function updateFromRepo(repoId, extensionId, sourceId, confirmAuthor) {
+  return _req('POST', `/sources/${sourceId}/update`, {
+    body: { repo_id: repoId, extension_id: extensionId },
+    params: { confirm_author: confirmAuthor },
+  });
 }
 
 
@@ -792,15 +798,7 @@ export async function uploadMangaCover(id, file) {
   const body = new FormData();
   body.append('file', file);
   const res = await fetch(`/rest/manga/${id}/cover`, { method: 'POST', credentials: 'include', headers: { 'X-CSRF-Token': _csrfToken() }, body });
-  if (res.status === 401) {
-    if (!_onUnauthenticatedPage()) window.location.href = '/login';
-    throw Object.assign(new Error('Unauthorized'), { status: 401 });
-  }
-  if (!res.ok) {
-    let b;
-    try { b = await res.json(); } catch { b = { error: res.statusText }; }
-    throw Object.assign(new Error(b?.error || `HTTP ${res.status}`), { status: res.status });
-  }
+  await _throwIfFailed(res);
   return res.status === 204 ? null : res.json().catch(() => null);
 }
 
@@ -947,6 +945,16 @@ export async function getChapterLanguages(mangaId) {
 }
 
 
+/** @param {number[]} chapterIds @returns {Promise<{ done: number, skipped: number, failed: number }>} */
+export async function downloadChapters(chapterIds) {
+  return _req('POST', '/chapters/download', { body: { chapter_ids: chapterIds } });
+}
+
+/** @param {number[]} chapterIds @returns {Promise<{ done: number, skipped: number, failed: number }>} */
+export async function deleteDownloads(chapterIds) {
+  return _req('POST', '/chapters/delete_downloads', { body: { chapter_ids: chapterIds } });
+}
+
 /** @param {number} id */
 export async function downloadChapter(id) {
   return _req('POST', `/chapter/${id}/download`);
@@ -965,7 +973,7 @@ export async function cancelDownload(id) {
 
 /** @param {number} chapterId @param {number} page */
 export async function setChapterProgress(chapterId, page) {
-  return _req('PUT', `/chapter/${chapterId}/progress`, { body: { page } });
+  return _req('PUT', `/chapter/${chapterId}/progress`, { body: { page }, keepalive: true });
 }
 
 /** @param {number[]} chapterIds @param {boolean} isRead */
@@ -1163,6 +1171,17 @@ export async function getContinueReading(mangaId) {
 /** @param {number} [limit] */
 export async function getContinueReadingShelf(limit = 12) {
   return _req('GET', '/library/continue_reading', { params: { limit } });
+}
+
+/**
+ * @param {number} mangaId
+ * @param {number} chapterNumber
+ * @param {boolean} isRead
+ */
+export async function markChaptersFrom(mangaId, chapterNumber, isRead) {
+  return _req('POST', `/manga/${mangaId}/chapters/mark_from`, {
+    body: { chapter_number: chapterNumber, is_read: isRead },
+  });
 }
 
 /**
@@ -1496,14 +1515,9 @@ export async function disableTotp(code) {
   return _req('POST', '/auth/totp/disable', { body: { code } });
 }
 
-/** @param {string} code */
-export async function stepUpTotp(code) {
-  return _req('POST', '/auth/totp/step-up', { body: { code } });
-}
-
 /** @param {string} code @returns {Promise<{backup_codes:string[]}>} */
 export async function regenerateBackupCodes(code) {
-  return _req('POST', '/auth/totp/backup-codes', { body: { totp_code: code } });
+  return _req('POST', '/auth/totp/backup-codes', { body: { code } });
 }
 
 
@@ -1707,9 +1721,15 @@ export async function getAllUpgrades() {
   return _req('GET', '/me/upgrades');
 }
 
+/** @param {number|string} chapterId @param {number|null} [candidateId] */
+export async function applyChapterUpgrade(chapterId, candidateId) {
+  const query = candidateId == null ? '' : `?candidate=${candidateId}`;
+  return _req('POST', `/chapters/${chapterId}/upgrade${query}`);
+}
+
 /** @param {number|string} chapterId */
-export async function applyChapterUpgrade(chapterId) {
-  return _req('POST', `/chapters/${chapterId}/upgrade`);
+export async function putBackChapter(chapterId) {
+  return _req('POST', `/chapters/${chapterId}/put_back`);
 }
 
 /** @param {number|string} chapterId */
@@ -1825,7 +1845,8 @@ export async function previewBackupEncrypted(file, passphrase = '') {
  * @param {File} file
  * @param {{ merge?: boolean, import_manga?: boolean, import_categories?: boolean,
  *            import_download_rules?: boolean, import_tracking?: boolean,
- *            import_chapter_progress?: boolean, import_settings?: boolean }} [opts]
+ *            import_chapter_progress?: boolean, import_settings?: boolean,
+ *            import_repos?: boolean }} [opts]
  * @param {string} [passphrase]
  */
 export async function restoreBackupEncrypted(file, opts = {}, passphrase = '') {

@@ -1,6 +1,4 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
+use crate::common;
 use axum::http::StatusCode;
 use axum::{body::Body, http::Request};
 use common::{
@@ -339,7 +337,6 @@ async fn progress_push_updates_last_read() {
         .await
         .unwrap()
         .raw_token;
-    let service = state.service.clone();
     let app = build_test_app_with_opds(state).await;
 
     let res = app
@@ -356,8 +353,6 @@ async fn progress_push_updates_last_read() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
-
-    service.flush_progress_buffer().await;
 
     let res = app
         .clone()
@@ -403,7 +398,6 @@ async fn a_reported_page_is_stored_as_a_zero_based_index() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
-    service.flush_progress_buffer().await;
 
     let stored = service.get_chapter_progress(uid, ch).await.unwrap();
     assert_eq!(

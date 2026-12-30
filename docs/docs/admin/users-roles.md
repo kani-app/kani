@@ -54,9 +54,9 @@ not sufficient if the token owner no longer holds that permission.
 
 ## Registration and password recovery
 
-Registration can be disabled in server settings or seeded with `KANI_ALLOW_REGISTRATION=false`.
-Password reset requires working SMTP configuration. Email verification, password policy, captcha,
-lockout, TOTP, and session controls are configured under the server and security settings.
+Registration can be disabled under **Settings → Advanced** or seeded with `KANI_ALLOW_REGISTRATION=false`.
+Password reset requires working SMTP configuration. Login lockout and session timeout are under
+**Settings → Maintenance**. Each user manages two-factor authentication under **Settings → Security**.
 
 Kani does not currently provide a complete OIDC sign-in flow. Do not configure an issuer variable
 and assume SSO is active merely because a capability field exists.

@@ -149,6 +149,9 @@ These are the starting points for extraction chains:
 
 #### List Methods
 
+Every operation that takes a list, `.map()`, `.filter()`, and `.fold()` included, treats `Null` and a JSON
+`null` as an empty list. `.at(n)` returns `Null` for them. Any other type that is not a list is an error.
+
 | Method | Input Type | Return Type | Description |
 |--------|-----------|-------------|-------------|
 | `.at(n)` | List | Any | Get the element at index `n`. Negative indices count from the end: `-1` is the last element. Returns `Null` if out of bounds, so an absent segment or capture group can be defaulted with `.fallback()`. Works on any `List`, including results from `.split()`, `.select()`, and `.children()`. |
@@ -1168,8 +1171,8 @@ that declares a body, because sub-fetches do not send one.
 
 #### Variable Interpolation
 
-Inside `route`, `queries`, and `headers`, values wrapped in `$...$` are replaced with function
-arguments. Replacement is textual: `id-$manga_id$` sends `id-abc`, and text around a placeholder is
+Inside `route`, `page_url`, `queries`, `headers`, and `body`, values wrapped in `$...$` are replaced with
+function arguments or preferences. Replacement is textual: `id-$manga_id$` sends `id-abc`, and text around a placeholder is
 kept as written. Nothing is evaluated, so arithmetic on the numeric arguments `$page$` and
 `$page_size$` is refused at validation rather than sent as `2+1`: a value whose placeholders are all
 numeric arguments and whose other text is only numbers, operators and parentheses, with a number, a
@@ -1196,7 +1199,7 @@ Encoding is the same in both backends:
 | `$sort$` | chapter_list | The selected `chapter_sort` option id, or empty when none is selected |
 | `$manga_id$` | manga_details, chapter_list, pages | The manga identifier |
 | `$chapter_id$` | pages | The chapter identifier |
-| `$pref:key$` | any | Value of a user preference |
+| `$pref:key$` | any | Value of a user preference: what the user saved, else its declared `default`, else empty. The key may hold letters, digits, `_`, `.` and `-` |
 | `$<role>.<field>$` | manga_details, chapter_list, pages | Subfield of a composite ID declared in `id_encoding.<role>` (see [Composite ID Encoding](#composite-id-encoding) below) |
 
 #### Composite ID Encoding
@@ -1855,6 +1858,10 @@ preferences:
     options_ref: tags    # Resolve options from a top-level `option_sets` entry (see §3.4)
 ```
 
+**`default`** is the value the extension sees until the user saves one, in `pref("key")`, `$pref:key$` and
+`ctx.pref(key)` alike. An empty or omitted default is no value: `pref("key")` is `Null`. A value the user
+saved is used even when it is empty.
+
 **`secret: true`** hides the value in the UI (a password field) and nowhere else. The extension
 reads it like any other preference and may send it to any host it is allowed to contact (§7);
 the settings page says so under the field.
@@ -2192,6 +2199,15 @@ endpoints:
 
 **`route`:** ignored when `via: browser_payload` is set (produces a warning).
 
+**Passing input to a script:** a script receives no arguments, so input has to travel in the page URL.
+Put it in the query string, not the fragment. The solver may load the URL a second time once the script
+is installed, and a second load that differs only by fragment does not reload the page: the script never
+runs, and the capture times out with `solver_capture_empty`.
+
+**Reporting a failure:** a script can only call `passPayload`, so one that fails asynchronously looks
+like a timeout. Catch the failure, pass a recognisable error payload, and `throw` on it in the hook that
+called `ctx.capture_page_payload`.
+
 **Validation rules for `via: browser_payload`:**
 - `page_url` must be present and non-empty.
 - `script` must be present, non-empty, and declared in `browser_scripts`.
@@ -2225,7 +2241,7 @@ The `kani-cli validate` command checks:
    integer is skipped, and each page that skipped rows logs a warning with the count. The
    interpreted and generated backends behave the same way.
 7. **Variable references:** All `$variable$` references in routes and queries must correspond to available function arguments or preference keys.
-8. **Preference references:** All `$pref:key$` references must correspond to a declared preference.
+8. **Preference references:** All `$pref:key$` references in `route`, `page_url`, `queries`, `headers` and `body` must correspond to a declared preference.
 9. **Filter mapping:** every `filter_mapping` key must be a filter id, or the group part (before `:`) of a grouped checkbox id such as `genre:Action`. An unmatched key is an error rather than silently sending nothing.
 10. **No unused bindings:** Warn if a top-level binding is declared but never referenced.
 11. **`filter_format`:** `array_separator` must not be empty.
@@ -2340,7 +2356,7 @@ The body must return a `HookAction` value:
 | `proceed()` | Continue with the (possibly mutated) request/response as-is. |
 | `retry()` | Re-send the request immediately (counts against `max_hook_requests`). |
 | `retry_after(seconds)` | Re-send after a delay (counts against `max_hook_requests`). |
-| `fail(kind, reason)` | Abort with an `ExtensionError` of the named kind. |
+| `fail(kind, reason)` | Abort the request. `kind` is a free-form label; both strings appear in the error message, but `kind` does not select an `ExtensionError` variant. |
 | `refresh_auth(endpoint_id)` | Re-run the named endpoint's auth flow, then retry (counts against `max_hook_requests`). A refresh that names the endpoint being run, or any endpoint already refreshing in the same operation (`A → B → A`), fails at once with an `Auth` error, "auth refresh cycle", instead of looping. A failed refresh is surfaced as that endpoint's error, and an unknown endpoint name is an `Auth` error. Interpreted YAML sources only (§5). |
 
 #### Cache in hook scripts
@@ -2394,6 +2410,19 @@ hooks run. An `on_status` hook therefore receives only the final response. Hook 
 separate limit, `metadata.rate_limit.max_hook_requests` (default: 3), for cases such as refreshing
 credentials after a `401`. Do not retry exhausted `429` or `5xx` responses in hooks.
 
+#### Statuses without a hook
+
+Any status outside `2xx` fails the request unless a hook returns `proceed()`. A `404` or `410` is
+reported as "not found". There is one exception: a `404` on a later page of a listing or chapter list
+is the end of that list. A site that answers `404` for "no results" on the first page needs a hook:
+
+```yaml
+endpoints:
+  search:
+    on_status:
+      "404": proceed()
+```
+
 #### Sandbox limits
 
 | Limit | Default | Override (env var) |
@@ -2404,7 +2433,13 @@ credentials after a `401`. Do not retry exhausted `429` or `5xx` responses in ho
 | Max expression depth | 64 / 32 | — |
 | Max call levels | 16 | — |
 
-`eval` and module `import`/`export` are disabled. Closures and `FnPtr` are not available to scripts.
+`eval` and module `import`/`export` are disabled. Anonymous functions are available, including ones
+that use variables from the surrounding script, so `list.sort(|a, b| a - b)` and `list.map(|x| x * k)`
+both work. So do function pointers (`Fn("name")`) and `try`/`catch`.
+
+The string limit applies to `resp.body` as well. The request pipeline accepts responses up to 15 MB, but
+a hook that reads `resp.body` fails with `Length of string too large` when the response is longer than
+`KANI_RHAI_MAX_STRING`. A hook that does not read the body is unaffected.
 
 `RefreshAuth { endpoint_id }` dispatch invokes a named YAML endpoint (one of `popular`, `search`, `manga_details`, `chapter_list`, `pages`) from within a hook via `ValidatedExtension::endpoint_by_name`, then retries the original request. Scripts can also refresh auth imperatively via `ctx.cache_put` and return `retry()` when a dedicated endpoint isn't needed.
 
@@ -2475,7 +2510,8 @@ declared name. Fetched option sets (§3.4) are cached under the host namespace
 **A version change clears the cache.** When an install, an update, a reload, or the startup scan
 records a version different from the stored one, the host deletes every namespace beginning with
 `"<id>:"` (the extension's own and its hooks') and the source's `fetched_opts:{source_id}`
-namespace. Reinstalling the same version keeps the cache.
+namespace. So does an install whose file differs from the installed one, even under the same
+version. Reinstalling an identical file keeps the cache.
 
 ### 4.3 Capacity limits
 
@@ -2543,7 +2579,7 @@ backend. Both backends share `build_blueprint` and `build_blueprint_core` in `ka
 
 ### 5.2 Evaluator resource limits
 
-The evaluator (`kani-core/src/evaluator/shared.rs`) enforces host-side caps (not author-overridable): `MAX_EVAL_ITERATIONS` (100 000), `MAX_EVAL_DEPTH` (50), `MAX_LIST_SIZE` (10 000), `MAX_STRING_LENGTH` (1 000 000). Exceeding a cap aborts evaluation with a limit error.
+The evaluator (`kani-core/src/evaluator/shared.rs`) enforces host-side caps (not author-overridable): `MAX_EVAL_ITERATIONS` (100 000 steps for one extraction, plus 200 for each container row), `MAX_EVAL_DEPTH` (50), `MAX_LIST_SIZE` (10 000), `MAX_STRING_LENGTH` (1 000 000). Exceeding a cap aborts evaluation with a limit error.
 
 **Operation budget.** Every top-level operation (one popular, search, details, chapter-list or pages
 call, or one WASM guest call) has one budget, shared by everything that operation causes: the main
@@ -2656,7 +2692,7 @@ index the same way:
 
 ### 6.3 Install pipeline
 
-`install_or_update_from_repo` (serialized per extension id by an install lock): re-verify the cached signed index against the pinned key (§6.2) → locate the manifest entry → check `min_kani_version` → download the artifact through the SSRF-protected client with size caps (`MAX_INDEX_BYTES` 1 MiB, `MAX_ARTIFACT_BYTES` 10 MiB) → verify `sha256` → verify the author Ed25519 signature → check that the artifact's own `id` equals the index entry's `id` (and, on update, the updated source's name) → **only then** stage the file and its journal, move it into place and delete the other format (§5.3; path-traversal guarded) → upsert the `sources` row (`name` is UNIQUE) → delete the journal → `registry.insert` (new) or `registry.hot_swap` (update). A verification failure writes no file and makes no DB change.
+`install_or_update_from_repo`: re-verify the cached signed index against the pinned key (§6.2) → locate the manifest entry → check `min_kani_version` → download the artifact through the SSRF-protected client with size caps (`MAX_INDEX_BYTES` 1 MiB, `MAX_ARTIFACT_BYTES` 10 MiB) → verify `sha256` → verify the author Ed25519 signature → check that the artifact's own `id` equals the index entry's `id` (and, on update, the updated source's name) → take the source's lock → **only then** stage the file and its journal, move it into place and delete the other format (§5.3; path-traversal guarded) → upsert the `sources` row (`name` is UNIQUE) → delete the journal → `registry.hot_swap`. A verification failure writes no file and makes no DB change.
 
 Every fallible step that has no side effects (verification, YAML validation, WASM compilation and
 instantiation, capability checks) runs before anything is written. Artifacts are written to a
@@ -2664,7 +2700,8 @@ staging file and renamed into place, so a crash cannot leave a truncated artifac
 existing artifacts are read before the write; if writing the file, removing the other format, or
 the row upsert then fails, they are put back exactly as they were and the install returns the
 error. The registry is only touched after the row is committed, and `hot_swap` cannot fail: it
-waits up to 30 s for in-flight calls (§5.4) and then swaps. Repo add/trust/install/update/remove and block/unblock are audit-logged.
+waits up to 30 s for in-flight calls (§5.4) and then swaps. Repo add/trust/remove, block/unblock and every install or update, manual ones included, are
+audit-logged.
 
 **The file and the row are not one transaction.** The rename and the row upsert are separate
 steps, so a crash between them leaves the new artifact on disk under the old row. The artifact
@@ -2674,6 +2711,31 @@ the extension's cache is cleared as it would be on an update (§4). Reloading a 
 same rule. A file whose declared id differs from the source it is stored under is not loaded
 under that source and is reported as a `source_load` degradation.
 
+**Every path makes a source live the same way.** Startup, install, update, enable, approval and
+reload share one routine: check the artifact, write everything it declares to the row, then swap it
+in with its rate limit, client identity, preferences and fresh caches. They hold one lock per
+source, as do disable and delete. Only an install asks the solver what it supports, so a source
+still loads while its solver is unreachable. If several running sources declare a rate limit for the
+same domain, the one with the lowest `rps` applies, and it stops applying when that source stops.
+
+**Whether a source runs is decided in one place.** The `source_status` view gives every source one
+status: `removed`, `off`, `needs_approval`, `failed` or `on`. An extension that declares
+`unrestricted_http: true` stays in `needs_approval`, and is not run, until a user calls
+`POST /rest/sources/{id}/approve_unrestricted`. This covers an update that adds the declaration.
+Install, update, reload and enable never change whether the user has the source switched on. A
+source that fails to load stays switched on with its reason in `load_error`, and is retried at the
+next start.
+
+**A source belongs to its author.** Each row records the repository it came from (`origin_repo`) and
+the author key that signed it (`author_key`); both are empty after a manual install. Under the
+source's lock, an install that would replace a source signed by a different key, or replace a signed
+one with an unsigned file, is refused with `428` and `code: "author_changed"`. If only the
+repository is known, another repository or a manual file is refused the same way. The response names
+the `current_author` and `offered_author` fingerprints (`"unsigned"` for a manual file), and
+repeating the request with `?confirm_author=<offered_author>` allows it. A source installed before
+this was recorded takes its author from its repository's index at the next refresh; if its
+repository is unknown too, only when the file on disk has the entry's `sha256`.
+
 **Every install path runs this pipeline.** A manual install (`POST /rest/sources/yaml`,
 `/yaml/fetch`, `/wasm`, `/wasm/fetch`) skips only the repository steps (index lookup, hash and
 signature) and finds or creates the source row by the artifact's own id. Replacing a specific
@@ -2681,9 +2743,9 @@ source (`POST /rest/sources/{id}/wasm`, `/{id}/wasm/fetch`) requires the artifac
 source's id. Reserved ids (`example`, `test-abi`), the artifact's own `min_kani_version`, id form
 (§3.9), blueprint schema version (§2.4) and capability checks apply on every path; an artifact that fails any of them, or does not
 compile, is a `400` and changes nothing. Its scripts must also compile on the engines they run on,
-the shared `scripts:` prepended to each hook, as they are at run time. Reload applies the same
-rule, and the startup scan records a failure as the source's load error and disables it, so a
-source never runs with its hooks silently missing.
+the shared `scripts:` prepended to each hook, as they are at run time. Enable, reload and
+startup apply the same checks and record a failure as the source's `load_error`, so a source never
+runs with its hooks silently missing.
 
 `kani-cli check <file>` runs the same checks without a server, so a repository can refuse an
 artifact before publishing it. It also compiles hooks on the engine they run on and reports any
@@ -2693,7 +2755,10 @@ declaring it in `cache:` (§3.2), which the runtime refuses on the first call.
 
 ### 6.4 SSE events
 
-`SourceInstalled`, `RepoRefreshed`, `UpdateAvailable` (emitted by `refresh_repo` when a repo version exceeds the installed version, by semver compare), and `SourceUpdating` (emitted at the start of an update) are broadcast for live frontend indicators.
+`SourceInstalled`, `RepoRefreshed`, `UpdateAvailable` (emitted once per new version, when a refresh finds that the source's own repository has a version above the installed one, by semver compare), and `SourceUpdating` (emitted at the start of an update) are broadcast for live frontend indicators.
+
+The daily update check refreshes every repository, unless `update_check_enabled` is off. It stores
+what it finds as the source's `available_version` and `available_repo_id`, and never installs.
 
 ### 6.5 Environment variables
 
@@ -2705,7 +2770,7 @@ declaring it in `cache:` (§3.2), which the runtime refuses on the first call.
 
 ### 6.6 Author tooling (`kani-cli`)
 
-- `kani-cli keygen` — generate an author keypair (`author.pub` / passphrase-encrypted `author.key`).
+- `kani-cli keygen` — generate an author keypair (`author.pub` / `author.key`); the private key is not encrypted, and an existing key is never replaced.
 - `kani-cli publish` — validate, hash, sign an extension and upsert its `index.json` entry.
 - `kani-cli repo init|add|list|verify` — manage a local repo; `verify` recomputes hashes + checks signatures (non-zero exit on failure, for CI).
 - `kani-cli new <name>` scaffolds a YAML extension; `--rust` scaffolds a Rust/WASM crate instead.

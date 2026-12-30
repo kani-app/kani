@@ -238,7 +238,14 @@ async fn opds_chapter_page(
         Some(image::ImageFormat::WebP) => "webp",
         _ => "jpeg",
     };
-    let etag = format!("\"{}-{}-{}-{}\"", chapter_id.0, q.page, q.width, fmt_tag);
+    let version = match state.chapter_cbz_path(chapter_id).await {
+        Ok(info) => kani_app::service::chapters::file_version(&info.path).await,
+        Err(e) => return error_response(e),
+    };
+    let etag = format!(
+        "\"{chapter_id}-{version}-{}-{}-{fmt_tag}\"",
+        q.page, q.width
+    );
     if let Some(inm) = headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
@@ -453,7 +460,7 @@ async fn opds_authenticate(
         password: secrecy::Secret::new(password.to_owned()),
     };
     let user = backend.authenticate(creds).await.ok()??;
-    if !user.is_active {
+    if !user.is_active || state.service.is_totp_enabled(user.id).await.unwrap_or(true) {
         return None;
     }
     Some(OpdsIdentity {

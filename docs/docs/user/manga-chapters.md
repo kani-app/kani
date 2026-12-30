@@ -39,6 +39,12 @@ When several releases represent the same chapter, Kani can offer an upgrade to a
 release. Review the candidate before replacing downloaded data, or enable automatic replacement
 for that title where appropriate.
 
+Replacing a chapter downloads the offered version first. You can keep reading your copy until the new
+one is complete, and nothing changes if the download fails. Your copy is then set aside, and your
+reading position moves to the new one. To switch, open the chapter's menu and choose **Put back the
+earlier copy**. You can switch back and forth until the trash is purged, which deletes the copy that was
+set aside.
+
 ## Download rules
 
 Download rules are ordered conditions evaluated against newly discovered chapters. Rules can use
@@ -51,8 +57,8 @@ user's permissions and server limits.
 
 ## Refresh, scan, and migration
 
-Refresh retrieves source metadata and chapters. Scan is background work used by scheduled and
-multi-title workflows. The manga page exposes job progress rather than keeping the request open.
+Refresh retrieves a title's details. Scan looks for new chapters, and downloads them when automatic
+download is on. The manga page exposes job progress rather than keeping the request open.
 
 Migration maps the library entry to a result from another installed source. Use the preview to
 check title and chapter matching. Kani preserves local metadata and progress where it can; the

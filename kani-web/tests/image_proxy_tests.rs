@@ -1,10 +1,8 @@
-#![allow(clippy::unwrap_used)]
-
 //! Image-proxy fetch behavior, driven end-to-end through a signed
 //! token against a real upstream `TestOrigin`. Tests shorten retry, timeout, and
 //! size limits through `AppState::proxy_config`.
 
-mod common;
+use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use common::{authed_get, build_test_app_with_proxy, create_admin, login, test_state};

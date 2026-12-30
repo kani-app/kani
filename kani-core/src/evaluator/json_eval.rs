@@ -129,6 +129,7 @@ async fn extract_json_with_doc(
     if items.len() > max_rows {
         return Err(format!("limit:max_list_size:{max_rows}"));
     }
+    state.eval_budget.allow_rows(items.len());
 
     let mut scalars = serde_json::Map::new();
     for scalar in &blueprint.scalars {
@@ -422,6 +423,7 @@ pub async fn deduplicate_rows(result: &mut serde_json::Value, key: &Expr) -> Res
     }
 
     let budget = Arc::new(EvalBudget::new());
+    budget.allow_rows(rows.len());
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut keep = Vec::with_capacity(rows.len());
 
@@ -642,6 +644,7 @@ async fn extract_json_cursor_paginated(
             req.queries.retain(|(k, _)| k != offset_param);
             req.queries.push((offset_param.to_string(), c.clone()));
         }
+        state.past_first_page |= cursor.is_some();
         let chunk = extract_json(state, None, &chunk_bp).await?;
         if let Some(map) = chunk["scalars"].as_object() {
             last_scalars = map.clone();
@@ -739,6 +742,7 @@ pub async fn extract_json_paginated(
             }
         }
 
+        state.past_first_page |= current_chunk_offset > 0;
         let chunk_result = extract_json(state, None, &chunk_bp).await?;
         if let Some(map) = chunk_result["scalars"].as_object() {
             last_scalars = map.clone();

@@ -20,7 +20,6 @@ impl Default for AuditPruneJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for AuditPruneJob {
     const JOB_TYPE: &'static str = "audit_prune";
     type Output = ();

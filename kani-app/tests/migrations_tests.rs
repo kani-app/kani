@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 use sqlx::SqlitePool;
 
 async fn fresh_pool() -> SqlitePool {

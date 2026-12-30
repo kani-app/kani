@@ -26,6 +26,7 @@ use kani_shared::types::{
 /// Source installation, configuration, discovery, and provider-call boundary.
 pub trait SourceDomain: Send + Sync {
     async fn list_sources(&self) -> Result<Vec<Source>>;
+    async fn list_sources_including_removed(&self) -> Result<Vec<Source>>;
     async fn get_source(&self, id: i64) -> Result<Source>;
     async fn update_source(
         &self,
@@ -36,7 +37,14 @@ pub trait SourceDomain: Send + Sync {
     async fn get_source_health(&self) -> Result<Vec<SourceHealthRow>>;
     async fn get_metadata(&self, id: i64) -> Result<String>;
     async fn toggle_source_enabled(&self, id: i64, enabled: bool) -> Result<()>;
-    async fn toggle_source_favourite(&self, id: i64, favourited: bool) -> Result<()>;
+    async fn toggle_source_favourite(
+        &self,
+        user_id: UserId,
+        id: i64,
+        favourited: bool,
+    ) -> Result<()>;
+    async fn favourite_source_ids(&self, user_id: UserId)
+    -> Result<std::collections::HashSet<i64>>;
     async fn get_filter_list(&self, id: i64) -> Result<kani_core::WitFilterList>;
     async fn get_all_preferences(&self, source_id: i64) -> Result<Vec<(String, String)>>;
     async fn set_preference(&self, source_id: i64, key: &str, value: &str) -> Result<()>;
@@ -79,6 +87,10 @@ impl SourceDomain for AppService {
         self.list_sources().await
     }
 
+    async fn list_sources_including_removed(&self) -> Result<Vec<Source>> {
+        self.list_sources_including_removed().await
+    }
+
     async fn get_source(&self, id: i64) -> Result<Source> {
         self.get_source(id).await
     }
@@ -104,8 +116,20 @@ impl SourceDomain for AppService {
         self.toggle_source_enabled(id, enabled).await
     }
 
-    async fn toggle_source_favourite(&self, id: i64, favourited: bool) -> Result<()> {
-        self.toggle_source_favourite(id, favourited).await
+    async fn toggle_source_favourite(
+        &self,
+        user_id: UserId,
+        id: i64,
+        favourited: bool,
+    ) -> Result<()> {
+        self.toggle_source_favourite(user_id, id, favourited).await
+    }
+
+    async fn favourite_source_ids(
+        &self,
+        user_id: UserId,
+    ) -> Result<std::collections::HashSet<i64>> {
+        self.favourite_source_ids(user_id).await
     }
 
     async fn get_filter_list(&self, id: i64) -> Result<kani_core::WitFilterList> {
@@ -191,6 +215,8 @@ impl SourceDomain for AppService {
 /// Chapter download submission, cancellation, history, and local-file boundary.
 pub trait DownloadDomain: Send + Sync {
     async fn download_chapter(&self, chapter_id: ChapterId) -> Result<uuid::Uuid>;
+    async fn download_chapters(&self, chapter_ids: &[ChapterId]) -> BulkOutcome;
+    async fn delete_downloads(&self, chapter_ids: &[ChapterId]) -> Result<BulkOutcome>;
     async fn retry_chapter_download(&self, chapter_id: ChapterId) -> Result<uuid::Uuid>;
     async fn delete_downloaded(&self, chapter_id: ChapterId) -> Result<()>;
     async fn cancel_download(&self, chapter_id: ChapterId) -> Result<()>;
@@ -203,6 +229,14 @@ pub trait DownloadDomain: Send + Sync {
 impl DownloadDomain for AppService {
     async fn download_chapter(&self, chapter_id: ChapterId) -> Result<uuid::Uuid> {
         self.download_chapter(chapter_id).await
+    }
+
+    async fn download_chapters(&self, chapter_ids: &[ChapterId]) -> BulkOutcome {
+        self.download_chapters(chapter_ids).await
+    }
+
+    async fn delete_downloads(&self, chapter_ids: &[ChapterId]) -> Result<BulkOutcome> {
+        self.delete_downloads(chapter_ids).await
     }
 
     async fn retry_chapter_download(&self, chapter_id: ChapterId) -> Result<uuid::Uuid> {
@@ -230,6 +264,7 @@ impl DownloadDomain for AppService {
     }
 }
 
+pub use super::downloads::BulkOutcome;
 pub use crate::jobs::manager::{JobListFilter, JobListPage, JobStatus, JobSummary};
 
 #[async_trait::async_trait]
@@ -323,6 +358,11 @@ pub trait ChapterDomain: Send + Sync {
         manga_id: MangaId,
         chapter_number: f64,
     ) -> Result<Vec<ChapterId>>;
+    async fn get_chapters_from(
+        &self,
+        manga_id: MangaId,
+        chapter_number: f64,
+    ) -> Result<Vec<ChapterId>>;
 }
 
 #[async_trait::async_trait]
@@ -407,6 +447,14 @@ impl ChapterDomain for AppService {
         chapter_number: f64,
     ) -> Result<Vec<ChapterId>> {
         self.get_chapters_up_to(manga_id, chapter_number).await
+    }
+
+    async fn get_chapters_from(
+        &self,
+        manga_id: MangaId,
+        chapter_number: f64,
+    ) -> Result<Vec<ChapterId>> {
+        self.get_chapters_from(manga_id, chapter_number).await
     }
 }
 
@@ -1296,6 +1344,9 @@ mod tests {
         async fn list_sources(&self) -> Result<Vec<Source>> {
             Ok(self.list.clone())
         }
+        async fn list_sources_including_removed(&self) -> Result<Vec<Source>> {
+            unimplemented!()
+        }
         async fn get_source(&self, _id: i64) -> Result<Source> {
             unimplemented!()
         }
@@ -1316,7 +1367,15 @@ mod tests {
         async fn toggle_source_enabled(&self, _id: i64, _enabled: bool) -> Result<()> {
             unimplemented!()
         }
-        async fn toggle_source_favourite(&self, _id: i64, _favourited: bool) -> Result<()> {
+        async fn favourite_source_ids(&self, _: UserId) -> Result<std::collections::HashSet<i64>> {
+            unimplemented!()
+        }
+        async fn toggle_source_favourite(
+            &self,
+            _: UserId,
+            _id: i64,
+            _favourited: bool,
+        ) -> Result<()> {
             unimplemented!()
         }
         async fn get_filter_list(&self, _id: i64) -> Result<kani_core::WitFilterList> {
@@ -1401,15 +1460,20 @@ mod tests {
             version: "0.1".into(),
             base_url: "https://example.com".into(),
             enabled: true,
-            favourited: false,
             unrestricted_http: false,
             browser_enabled: true,
             download_concurrency: None,
             circuit_state: None,
+            status: "on".into(),
+            load_error: None,
             icon: None,
             description: None,
             languages: None,
             schema_version: 1,
+            origin: None,
+            author_key: None,
+            available_version: None,
+            available_repo_id: None,
         };
         let svc: Arc<dyn SourceDomain> = Arc::new(FixedSources { list: vec![source] });
         let result = svc.list_sources().await.unwrap();
@@ -1427,6 +1491,12 @@ mod tests {
             Ok(self.history.clone())
         }
         async fn download_chapter(&self, _: ChapterId) -> Result<uuid::Uuid> {
+            unimplemented!()
+        }
+        async fn download_chapters(&self, _: &[ChapterId]) -> BulkOutcome {
+            unimplemented!()
+        }
+        async fn delete_downloads(&self, _: &[ChapterId]) -> Result<BulkOutcome> {
             unimplemented!()
         }
         async fn retry_chapter_download(&self, _: ChapterId) -> Result<uuid::Uuid> {
@@ -1529,6 +1599,13 @@ mod tests {
             unimplemented!()
         }
         async fn get_chapters_up_to(
+            &self,
+            _manga_id: MangaId,
+            _chapter_number: f64,
+        ) -> Result<Vec<ChapterId>> {
+            unimplemented!()
+        }
+        async fn get_chapters_from(
             &self,
             _manga_id: MangaId,
             _chapter_number: f64,

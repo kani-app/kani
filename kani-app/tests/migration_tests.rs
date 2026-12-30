@@ -1,4 +1,3 @@
-#![allow(clippy::unwrap_used)]
 //! Verifies the migration set applies cleanly from an empty schema and that
 //! re-running it is a no-op (idempotent).
 

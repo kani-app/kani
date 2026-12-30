@@ -25,13 +25,16 @@ library, but it is not automatically a byte-for-byte copy of every downloaded ch
 An optional passphrase encrypts supported backup archives with ChaCha20-Poly1305. Store the
 passphrase separately; Kani cannot recover it.
 
-Before restoring, Kani previews archive metadata and available data groups. Choose merge and
-component options deliberately. Missing sources are reported so they can be installed or resolved
-later.
+Before restoring, Kani previews archive metadata and available data groups. Missing sources are
+reported so they can be installed or resolved later.
+
+A restore merges by default: it adds what is missing, and never marks a read chapter as unread. Only
+an administrator can restore settings or extension repositories, or switch merging off. Without
+merging, every series and everyone's reading history is deleted before the backup is restored.
 
 ## Scheduled backups
 
-**Settings → Storage** configures daily or weekly backup jobs, UTC execution time, destination,
+**Settings → Library** configures daily or weekly backup jobs, UTC execution time, destination,
 retention count, and optional encryption. The destination must be writable by the server process.
 
 In Docker, mount the destination as a persistent volume. A path inside the container's disposable

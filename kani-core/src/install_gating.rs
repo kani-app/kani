@@ -145,8 +145,19 @@ pub fn check_artifact(
     host_version: &str,
     solver: SolverCapability,
 ) -> Vec<String> {
+    check_extension_id(facts.id)
+        .err()
+        .into_iter()
+        .chain(check_loadable(facts, host_version, solver))
+        .collect()
+}
+
+pub fn check_loadable(
+    facts: &ArtifactFacts<'_>,
+    host_version: &str,
+    solver: SolverCapability,
+) -> Vec<String> {
     [
-        check_extension_id(facts.id),
         check_min_kani_version(facts.min_kani_version, host_version),
         check_dsl_schema_version(facts.dsl_schema_version),
         check_required_capabilities(facts.requires_capabilities, solver),

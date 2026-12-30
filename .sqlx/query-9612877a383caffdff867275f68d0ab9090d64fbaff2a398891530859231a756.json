@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT url, name, maintainer_key, trusted_level FROM repo_trust ORDER BY url",
+  "describe": {
+    "columns": [
+      {
+        "name": "url",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "maintainer_key",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "trusted_level",
+        "ordinal": 3,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9612877a383caffdff867275f68d0ab9090d64fbaff2a398891530859231a756"
+}

@@ -16,6 +16,7 @@ fn compute_filter_hash(f: &LibraryFilter) -> u64 {
     f.hide_no_unread.hash(&mut h);
     f.hide_completed_status.hash(&mut h);
     f.source_id.hash(&mut h);
+    f.orphaned.hash(&mut h);
     f.sort_by.to_sql_order().hash(&mut h);
     f.include_trashed.hash(&mut h);
     f.manga_id_filter.hash(&mut h);
@@ -24,7 +25,7 @@ fn compute_filter_hash(f: &LibraryFilter) -> u64 {
 
 impl AppService {
     pub async fn get_manga_by_id(&self, id: MangaId) -> Result<crate::models::Manga> {
-        sqlx::query_as!(crate::models::Manga, "SELECT * FROM manga WHERE id = ?", id)
+        sqlx::query_as!(crate::models::Manga, r#"SELECT *, id IN (SELECT id FROM orphaned_manga) AS "is_orphaned!: bool" FROM manga WHERE id = ?"#, id)
             .fetch_optional(&self.db_read)
             .await?
             .ok_or_else(|| ServiceError::NotFound(format!("Manga {id} not found")))
@@ -48,7 +49,10 @@ impl AppService {
         let order_sql = if order == 1 { "id DESC" } else { "id ASC" };
         let offset = (page - 1).max(0) * 20;
         // sqlx macro can't bind ORDER BY; use query_as with a runtime-built SQL.
-        let sql = format!("SELECT * FROM manga ORDER BY {order_sql} LIMIT 20 OFFSET {offset}");
+        let sql = format!(
+            "SELECT *, id IN (SELECT id FROM orphaned_manga) AS is_orphaned \
+             FROM manga ORDER BY {order_sql} LIMIT 20 OFFSET {offset}"
+        );
         sqlx::query_as::<_, crate::models::Manga>(&sql)
             .fetch_all(&self.db_read)
             .await
@@ -134,7 +138,7 @@ impl AppService {
 
         let mut qb = sqlx::QueryBuilder::new(
             "SELECT m.id, m.source_id, COALESCE(m.local_name, m.name) AS name, m.cover_url, m.local_cover_path, m.cover_hash, s.base_url, \
-             m.is_orphaned, \
+             m.id IN (SELECT id FROM orphaned_manga) AS is_orphaned, \
              (SELECT il.status FROM manga_import_links il WHERE il.manga_id = m.id) \
                AS import_link_status, \
              COUNT(*) OVER() AS total_count, \
@@ -244,6 +248,9 @@ impl AppService {
         if let Some(v) = f.source_id {
             qb.push(" AND m.source_id = ");
             qb.push_bind(v);
+        }
+        if f.orphaned {
+            qb.push(" AND m.id IN (SELECT id FROM orphaned_manga)");
         }
 
         let limit = page_size + 1;
@@ -359,18 +366,23 @@ impl AppService {
     ) -> Result<crate::models::LocalMangaDetails> {
         use kani_shared::types::NamedItem;
 
-        let manga = sqlx::query_as!(crate::models::Manga, "SELECT * FROM manga WHERE id = ?", id)
+        let manga = sqlx::query_as!(crate::models::Manga, r#"SELECT *, id IN (SELECT id FROM orphaned_manga) AS "is_orphaned!: bool" FROM manga WHERE id = ?"#, id)
             .fetch_optional(&self.db_read)
             .await?
             .ok_or_else(|| ServiceError::NotFound(format!("Manga {id} not found")))?;
 
         let source = sqlx::query_as!(
             kani_shared::types::Source,
-            "SELECT s.id, s.name, s.version, s.base_url, s.enabled, s.favourited, \
+            "SELECT s.id, s.name, s.version, s.base_url, s.enabled, \
              s.unrestricted_http, s.browser_enabled, s.download_concurrency, \
              s.icon, s.description, s.languages, s.schema_version, \
-             scb.state as circuit_state \
+             s.load_error, st.status AS \"status!: String\", \
+             scb.state as circuit_state, \
+             rt.name AS \"origin?: String\", s.author_key, \
+             s.available_version, s.available_repo_id \
              FROM sources s \
+             JOIN source_status st ON st.id = s.id \
+             LEFT JOIN repo_trust rt ON rt.url = s.origin_repo \
              LEFT JOIN source_circuit_breakers scb ON scb.source_id = s.id \
              WHERE s.id = ?",
             manga.source_id
@@ -521,7 +533,7 @@ impl AppService {
              FROM chapters c
              JOIN manga m ON c.manga_id = m.id
              JOIN sources s ON m.source_id = s.id
-             WHERE c.discovered_at IS NOT NULL
+             WHERE c.discovered_at IS NOT NULL AND m.deleted_at IS NULL
              ORDER BY DATE(c.discovered_at) DESC, c.chapter_number DESC LIMIT 51 OFFSET ?",
             offset
         )
@@ -534,7 +546,8 @@ impl AppService {
         }
 
         let total_count = sqlx::query_scalar!(
-            "SELECT COUNT(*) FROM chapters c WHERE c.discovered_at IS NOT NULL"
+            "SELECT COUNT(*) FROM chapters c JOIN manga m ON m.id = c.manga_id \
+             WHERE c.discovered_at IS NOT NULL AND m.deleted_at IS NULL"
         )
         .fetch_one(&self.db_read)
         .await?;
@@ -683,7 +696,7 @@ impl AppService {
     pub async fn list_trash(&self) -> Result<Vec<crate::models::Manga>> {
         sqlx::query_as!(
             crate::models::Manga,
-            "SELECT * FROM manga WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC"
+            r#"SELECT *, id IN (SELECT id FROM orphaned_manga) AS "is_orphaned!: bool" FROM manga WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC"#
         )
         .fetch_all(&self.db_read)
         .await

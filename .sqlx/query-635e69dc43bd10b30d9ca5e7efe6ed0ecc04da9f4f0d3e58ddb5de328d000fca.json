@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM source_circuit_breakers WHERE source_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "635e69dc43bd10b30d9ca5e7efe6ed0ecc04da9f4f0d3e58ddb5de328d000fca"
+}

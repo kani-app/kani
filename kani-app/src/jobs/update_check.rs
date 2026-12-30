@@ -20,7 +20,6 @@ impl Default for UpdateCheckJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for UpdateCheckJob {
     const JOB_TYPE: &'static str = "update_check";
     type Output = ();
@@ -30,7 +29,7 @@ impl BackgroundJob for UpdateCheckJob {
     }
 
     fn description(&self) -> String {
-        "Check for a newer Kani release".to_string()
+        "Check for Kani and extension updates".to_string()
     }
 
     fn priority(&self) -> JobPriority {

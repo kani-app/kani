@@ -82,7 +82,7 @@ self.addEventListener('fetch', e => {
 
   // Page images — cache-first, persistent.
   if (path.match(/^\/rest\/chapter\/\d+\/page\/\d+/)) {
-    e.respondWith(_cacheFirst(PAGE_CACHE, request));
+    e.respondWith(_page(request));
     return;
   }
 
@@ -114,8 +114,8 @@ self.addEventListener('message', e => {
   }
 
   if (e.data.type === 'CACHE_CHAPTER') {
-    const { chapterId, pageCount, maxBytes } = e.data;
-    e.waitUntil(_cacheChapter(chapterId, pageCount, maxBytes));
+    const { chapterId, maxBytes } = e.data;
+    e.waitUntil(_cacheChapter(chapterId, maxBytes));
     return;
   }
 
@@ -182,7 +182,26 @@ async function _cacheFirst(cacheName, request) {
   }
 }
 
-async function _cacheChapter(chapterId, pageCount, maxBytes) {
+async function _page(request) {
+  const cache = await caches.open(PAGE_CACHE);
+  const cached = await cache.match(request);
+  if (cached) return cached;
+  try {
+    const response = await fetch(request);
+    if (response.ok) await _storePage(cache, request, response.clone());
+    return response;
+  } catch {
+    return (await cache.match(request, { ignoreSearch: true }))
+      ?? new Response('Offline', { status: 503 });
+  }
+}
+
+async function _storePage(cache, request, response) {
+  await cache.delete(request, { ignoreSearch: true });
+  await cache.put(request, response);
+}
+
+async function _cacheChapter(chapterId, maxBytes) {
   const cache = await caches.open(PAGE_CACHE);
 
   if (maxBytes) {
@@ -190,12 +209,21 @@ async function _cacheChapter(chapterId, pageCount, maxBytes) {
     if (est?.usage != null && est.usage >= maxBytes) return;
   }
 
-  for (let i = 0; i < pageCount; i++) {
-    const url = `/rest/chapter/${chapterId}/page/${i}`;
+  let chapter;
+  try {
+    const resp = await fetch(`/rest/chapter/${chapterId}/pages`);
+    if (!resp.ok) return;
+    chapter = await resp.json();
+  } catch {
+    return;
+  }
+
+  for (const { index } of chapter.pages) {
+    const url = `/rest/chapter/${chapterId}/page/${index}?v=${encodeURIComponent(chapter.version)}`;
     if (await cache.match(url)) continue;
     try {
       const resp = await fetch(url);
-      if (resp.ok) await cache.put(url, resp);
+      if (resp.ok) await _storePage(cache, url, resp);
     } catch { }
   }
 

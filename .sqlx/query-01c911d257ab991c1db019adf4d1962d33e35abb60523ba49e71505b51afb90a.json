@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS (\n                 SELECT 1 FROM jobs j JOIN json_each(?1) asked\n                 WHERE j.job_type = 'chapter_download'\n                   AND j.status IN ('pending', 'running', 'paused')\n                   AND asked.value IN (json_extract(j.params_json, '$.chapter_id'),\n                                       json_extract(j.params_json, '$.replacement.held'))\n                 UNION ALL\n                 SELECT 1 FROM chapters\n                 WHERE id IN (SELECT value FROM json_each(?1)) AND download_status = 1\n               ) AS \"busy!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "busy!: bool",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "01c911d257ab991c1db019adf4d1962d33e35abb60523ba49e71505b51afb90a"
+}

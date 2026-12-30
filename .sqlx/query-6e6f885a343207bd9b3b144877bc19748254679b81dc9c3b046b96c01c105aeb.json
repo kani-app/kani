@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT upgrade_available FROM chapters WHERE id = ? AND download_status = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "upgrade_available",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "6e6f885a343207bd9b3b144877bc19748254679b81dc9c3b046b96c01c105aeb"
+}

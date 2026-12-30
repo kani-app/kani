@@ -27,7 +27,9 @@ jobs:
     name: Detect changes
     runs-on: ubuntu-latest
     outputs:
-      rust: ${{ steps.filter.outputs.rust }}
+      code: ${{ steps.code.outputs.hash }}
+      lint: ${{ steps.filter.outputs.rust == 'true' && steps.linted.outputs.cache-hit != 'true' }}
+      test: ${{ steps.filter.outputs.tested == 'true' && steps.tested.outputs.cache-hit != 'true' }}
       js: ${{ steps.filter.outputs.js }}
       docs: ${{ steps.filter.outputs.docs }}
     steps:
@@ -36,14 +38,29 @@ jobs:
         id: filter
         with:
           filters: |
-            rust:
-              - '**/*.rs'
-              - '**/Cargo.toml'
+            rust: &rust
+              - 'kani-*/**'
+              - 'workspace-hack/**'
+              - 'Cargo.toml'
               - 'Cargo.lock'
               - '.cargo/**'
-              - '.config/hakari.toml'
-              - 'kani-core/wit/**'
+              - '.config/**'
+              - '.sqlx/**'
+              - 'migrations/**'
+              - 'dist-workspace.toml'
+              - 'fixture-gen.yaml'
+              - 'rustfmt.toml'
+              - 'scripts/fast-linker.sh'
+              - 'scripts/code-fingerprint.sh'
+              - 'scripts/check-test-assertions.mjs'
+              - 'scripts/weak-test-baseline.txt'
+              - 'SPECIFICATION.md'
               - '.github/workflows/ci.yml'
+            # The browser tests and two contract tests in kani-web run or read the frontend.
+            tested:
+              - *rust
+              - 'static/**'
+              - 'browser-tests/**'
             js:
               - 'static/js/**'
               - '!static/js/dist/**'
@@ -57,22 +74,50 @@ jobs:
               - '!static/js/vendor/**'
               - '.github/workflows/ci.yml'
 
+      # A pull request that adds only prose after a full pass need not repeat it. The hash covers
+      # the merge result, so new code on the base branch changes it.
+      - name: Fingerprint the code
+        id: code
+        run: echo "hash=$(scripts/code-fingerprint.sh)" >> "$GITHUB_OUTPUT"
+
+      - name: Look for an earlier lint pass on this code
+        uses: actions/cache/restore@v6
+        id: linted
+        with:
+          path: .ci-pass
+          key: pass-lint-${{ steps.code.outputs.hash }}
+          lookup-only: true
+
+      - name: Look for an earlier test pass on this code
+        uses: actions/cache/restore@v6
+        id: tested
+        with:
+          path: .ci-pass
+          key: pass-test-${{ steps.code.outputs.hash }}
+          lookup-only: true
+
   lint:
     name: Lint
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.lint == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
 
-      - name: Free disk space
+      - name: Free disk space when it is short
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
-          sudo docker image prune --all --force
-          df -h
+          df -h /
+          if [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -lt 40 ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
+            sudo docker image prune --all --force
+            df -h /
+          fi
 
       - name: Install mold linker
-        run: sudo apt-get update && sudo apt-get install -y mold
+        uses: taiki-e/install-action@v2
+        with:
+          tool: mold
 
       # Kept identical to the test job and cache-warmer.yml so all three resolve one cache key.
       - uses: dtolnay/rust-toolchain@stable
@@ -100,7 +145,7 @@ jobs:
 
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-hakari
+          tool: cargo-hakari@0.9.38, cargo-binstall
 
       - name: Workspace-hack is current
         run: |
@@ -166,22 +211,49 @@ jobs:
             https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh | sh
           dist generate --check
 
+      - name: Install sqlx-cli
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: test -f "$HOME/.cargo/bin/cargo-sqlx" || cargo binstall sqlx-cli --no-confirm --no-symlinks --force
+
+      - name: Check sqlx offline data
+        env:
+          DATABASE_URL: sqlite:///tmp/kani-ci-check.db?mode=rwc
+          SQLX_OFFLINE: "false"
+        run: |
+          cargo sqlx migrate run
+          cargo sqlx prepare --check --workspace -- --all-targets --tests
+
+      - name: Record this pass
+        run: mkdir -p .ci-pass && echo "$GITHUB_RUN_ID" > .ci-pass/run
+
+      - uses: actions/cache/save@v6
+        with:
+          path: .ci-pass
+          key: pass-lint-${{ needs.changes.outputs.code }}
+
   test:
     name: Test
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.test == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v6
 
-      - name: Free disk space
+      - name: Free disk space when it is short
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
-          sudo docker image prune --all --force
-          df -h
+          df -h /
+          if [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -lt 40 ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
+            sudo docker image prune --all --force
+            df -h /
+          fi
 
       - name: Install mold linker
-        run: sudo apt-get update && sudo apt-get install -y mold
+        uses: taiki-e/install-action@v2
+        with:
+          tool: mold
 
       # Kept identical to the lint job and cache-warmer.yml so all three resolve one cache key.
       - uses: dtolnay/rust-toolchain@stable
@@ -196,12 +268,7 @@ jobs:
 
       - uses: taiki-e/install-action@v2
         with:
-          tool: wasm-tools, wasm-opt, nextest, cargo-binstall
-
-      - name: Install sqlx-cli
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: test -f "$HOME/.cargo/bin/cargo-sqlx" || cargo binstall sqlx-cli --no-confirm --no-symlinks --force
+          tool: wasm-tools, wasm-opt, nextest
 
       - name: Restore kani-cli binary
         uses: actions/cache/restore@v6
@@ -242,13 +309,44 @@ jobs:
       - name: Test
         run: cargo nextest run --locked --profile ci
 
-      - name: Check sqlx offline data
-        env:
-          DATABASE_URL: sqlite:///tmp/kani-ci-check.db?mode=rwc
-          SQLX_OFFLINE: "false"
+      - name: Restore asset toolchain
+        uses: actions/cache/restore@v6
+        id: tools-cache
+        with:
+          path: |
+            tools
+            static/js/vendor
+            static/fonts
+          key: kani-tools-${{ runner.os }}-${{ hashFiles('kani-cli/src/commands/setup.rs') }}
+
+      - name: Download the asset toolchain
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        run: ./target/release/kani-cli setup --vendors --esbuild --tailwind
+
+      # Uses the debug kani-web that the test step has just built.
+      - name: Browser tests
         run: |
-          cargo sqlx migrate run
-          cargo sqlx prepare --check --workspace -- --all-targets --tests
+          ./target/release/kani-cli css --prod
+          cd browser-tests
+          npm ci
+          npx playwright install --with-deps --only-shell chromium
+          npx playwright test
+
+      - name: Keep the traces of failed browser tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-test-results
+          path: browser-tests/test-results
+          if-no-files-found: ignore
+
+      - name: Record this pass
+        run: mkdir -p .ci-pass && echo "$GITHUB_RUN_ID" > .ci-pass/run
+
+      - uses: actions/cache/save@v6
+        with:
+          path: .ci-pass
+          key: pass-test-${{ needs.changes.outputs.code }}
 
   js:
     name: JS

@@ -1,5 +1,5 @@
 use crate::error::CliError;
-use crate::repl::har;
+use crate::repl::{har, resolve};
 use crate::yaml::{
     model::{ValidatedEndpoint, ValidatedExtension, ValidatedPopular},
     schema::{ResponseType, YamlExtension},
@@ -122,21 +122,9 @@ pub fn load_endpoint(
 
 /// The literal parts of a route, in order, with `$placeholder$` spans removed.
 /// `/manga/$manga_id$/chapters` yields `["/manga/", "/chapters"]`.
-fn route_literals(route: &str) -> Vec<&str> {
-    let mut literals = Vec::new();
-    let mut rest = route;
-    while let Some(open) = rest.find('$') {
-        if !rest[..open].is_empty() {
-            literals.push(&rest[..open]);
-        }
-        let Some(close) = rest[open + 1..].find('$') else {
-            return literals;
-        };
-        rest = &rest[open + 1 + close + 1..];
-    }
-    if !rest.is_empty() {
-        literals.push(rest);
-    }
+fn route_literals(route: &str) -> Vec<String> {
+    let mut literals = kani_shared::request::template_parts(route).0;
+    literals.retain(|text| !text.is_empty());
     literals
 }
 
@@ -144,7 +132,7 @@ fn route_literals(route: &str) -> Vec<&str> {
 fn matches_route(url: &str, route: &str) -> bool {
     let mut cursor = 0;
     for literal in route_literals(route) {
-        match url[cursor..].find(literal) {
+        match url[cursor..].find(&literal) {
             Some(at) => cursor += at + literal.len(),
             None => return false,
         }
@@ -198,12 +186,24 @@ fn find_response_body(
 /// exercises the same request and extraction path the server would.
 pub(crate) fn host_state_for(
     ext: &ValidatedExtension,
+    preferences: std::collections::HashMap<String, String>,
 ) -> Result<kani_core::wasm::HostState, CliError> {
+    host_state_with(ext, preferences, http_client()?)
+}
+
+pub(crate) fn http_client() -> Result<kani_core::http::SmartClient, CliError> {
     let solver = std::env::var("KANI_SOLVER_URL")
         .ok()
         .filter(|v| !v.is_empty());
-    let http = kani_core::http::SmartClient::new(solver)
-        .map_err(|e| CliError::Other(format!("http client: {e}")))?;
+    kani_core::http::SmartClient::new(solver)
+        .map_err(|e| CliError::Other(format!("http client: {e}")))
+}
+
+pub(crate) fn host_state_with(
+    ext: &ValidatedExtension,
+    preferences: std::collections::HashMap<String, String>,
+    http: kani_core::http::SmartClient,
+) -> Result<kani_core::wasm::HostState, CliError> {
     let mut state = kani_core::wasm::HostState::new(
         http,
         kani_core::wasm::AllowedHost::Unrestricted,
@@ -212,6 +212,7 @@ pub(crate) fn host_state_for(
         kani_core::v8_process::new_handle(),
     )
     .map_err(|e| CliError::Other(format!("host state: {e}")))?;
+    state.preferences = preferences;
 
     let hooks = kani_core::scripting::HookScripts {
         shared: ext.pure_scripts.clone(),
@@ -255,7 +256,7 @@ fn extract_rows(
         .map_err(|e| CliError::Other(format!("runtime: {e}")))?;
 
     let output = runtime.block_on(async {
-        let mut state = host_state_for(ext)?;
+        let mut state = host_state_for(ext, resolve::default_preferences(ext))?;
 
         match ep.response_type {
             ResponseType::Json => json_eval::extract_json_str(&mut state, body, &blueprint).await,
@@ -320,7 +321,7 @@ mod tests {
             vec!["/manga/", "/chapters"]
         );
         assert_eq!(route_literals("/popular"), vec!["/popular"]);
-        assert_eq!(route_literals("$id$"), Vec::<&str>::new());
+        assert_eq!(route_literals("$id$"), Vec::<String>::new());
     }
 
     #[test]

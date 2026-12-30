@@ -4,8 +4,10 @@ import { h } from 'preact';
 import htm from 'htm';
 import * as api from '../api.js';
 import { t } from '../i18n.js';
-import { Modal, showConfirm } from './modal.js';
+import { Modal } from './modal.js';
 import { showApiError, showToast } from './toast.js';
+import { subscribeJob } from '../sse.js';
+import { upgradeReasonText } from '../upgrade-reason.js';
 import { useBusy } from '../hooks/use-busy.js';
 
 const html = htm.bind(h);
@@ -13,6 +15,17 @@ const html = htm.bind(h);
 /** @param {any} c */
 function isReassurance(c) {
   return c.kind === 'source_downgraded';
+}
+
+/** @param {any} candidate @param {() => void} onChanged */
+export async function replaceChapter(candidate, onChanged) {
+  const { job_id } = await api.applyChapterUpgrade(
+    candidate.held_chapter_id, candidate.candidate_chapter_id,
+  );
+  subscribeJob(job_id, {
+    onComplete: () => { showToast(t('upgrade.replace.done'), { type: 'success' }); onChanged(); },
+    onFailed: () => showToast(t('upgrade.replace.failed'), { type: 'error' }),
+  });
 }
 
 /** @param {number|null|undefined} px */
@@ -93,15 +106,9 @@ export function UpgradeCompare({ open, candidate, chapterTitle, onClose, onChang
 
   const apply = () =>
     run(async () => {
-      const ok = await showConfirm(t('upgrade.replace.confirm'), {
-        title: t('upgrade.replace'),
-        confirmLabel: t('upgrade.replace'),
-      });
-      if (!ok) return;
       try {
-        await api.applyChapterUpgrade(candidate.held_chapter_id);
+        await replaceChapter(candidate, onChanged);
         showToast(t('upgrade.replace.started'), { type: 'success' });
-        onChanged();
         onClose();
       } catch (e) {
         showApiError(e);
@@ -121,7 +128,6 @@ export function UpgradeCompare({ open, candidate, chapterTitle, onClose, onChang
 
   const held = candidate.held_score ?? {};
   const cand = candidate.candidate_score ?? {};
-  const candidateMeasured = candidate.candidate_score != null;
 
   // Only rows where at least one side measured something. A comparison of two
   // dashes tells the reader nothing and makes the panel look broken.
@@ -183,7 +189,7 @@ export function UpgradeCompare({ open, candidate, chapterTitle, onClose, onChang
     >
       <div class="flex flex-col gap-3 px-1">
         <p class="text-sm ${reassurance ? 'text-success' : 'text-text-muted'}">
-          ${t(candidate.reason_key)}
+          ${upgradeReasonText(candidate)}
         </p>
         <p class="text-xs text-text-muted">${chapterTitle}</p>
 
@@ -216,13 +222,6 @@ export function UpgradeCompare({ open, candidate, chapterTitle, onClose, onChang
             candidate=${candidate.candidate_scanlator ?? '—'}
           />
         </div>
-
-        ${candidateMeasured
-          ? html`<p class="text-xs text-text-muted">${t('upgrade.measured_note')}</p>`
-          : html`<p class="text-xs text-text-muted">${t('upgrade.unprobed')}</p>`}
-        ${reassurance
-          ? html`<p class="text-xs text-text-muted">${t('upgrade.downgrade.note')}</p>`
-          : html`<p class="text-xs text-text-muted">${t('upgrade.replace.note')}</p>`}
       </div>
     <//>
   `;

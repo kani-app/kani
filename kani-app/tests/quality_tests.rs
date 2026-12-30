@@ -1,6 +1,4 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
+use crate::common;
 use common::{insert_chapter, insert_manga, insert_source, test_service};
 use kani_app::ids::{ChapterId, MangaId};
 use kani_app::service::quality::UpgradeKind;
@@ -278,64 +276,6 @@ async fn detection_can_be_turned_off_entirely() {
 }
 
 #[tokio::test]
-async fn applying_an_upgrade_keeps_the_old_file() {
-    let svc = test_service().await;
-    let manga = seed_manga(&svc, "Applied").await;
-    let chapter = held_chapter(&svc, manga, "Applied", 1.0, 3).await;
-    let old_path = svc.chapter_cbz_path(chapter).await.unwrap().path;
-    let library = { svc.settings.read().await.library_path.clone() };
-
-    let _ = svc
-        .apply_upgrade(chapter, Some(kani_app::ids::UserId(1)))
-        .await;
-
-    assert!(!old_path.exists(), "the held file is moved out of the way");
-    let replaced: Vec<_> = std::fs::read_dir(library.join(".replaced"))
-        .unwrap()
-        .filter_map(|e| e.ok())
-        .collect();
-    assert_eq!(
-        replaced.len(),
-        1,
-        "the old copy must survive in .replaced — this is the only thing \
-         making an upgrade reversible"
-    );
-    assert!(
-        replaced[0]
-            .file_name()
-            .to_string_lossy()
-            .starts_with(&format!("{}-", chapter.0)),
-        "the holding file must name the chapter it came from"
-    );
-}
-
-#[tokio::test]
-async fn applying_an_upgrade_clears_the_stale_hashes() {
-    let svc = test_service().await;
-    let manga = seed_manga(&svc, "Cleared").await;
-    let chapter = held_chapter(&svc, manga, "Cleared", 1.0, 3).await;
-
-    let _ = svc
-        .apply_upgrade(chapter, Some(kani_app::ids::UserId(1)))
-        .await;
-
-    let (status, hash, flag): (i64, Option<String>, Option<String>) = sqlx::query_as(
-        "SELECT download_status, content_hash, upgrade_available FROM chapters WHERE id = ?",
-    )
-    .bind(chapter.0)
-    .fetch_one(&svc.db)
-    .await
-    .unwrap();
-
-    assert_ne!(status, 2, "the chapter is no longer downloaded");
-    assert!(
-        hash.is_none(),
-        "the old hash would make the next scrub call the new file corrupt"
-    );
-    assert!(flag.is_none(), "the acted-on flag must clear");
-}
-
-#[tokio::test]
 async fn the_replaced_sweep_respects_the_retention_window() {
     let svc = test_service().await;
     let library = { svc.settings.read().await.library_path.clone() };
@@ -556,23 +496,21 @@ async fn auto_replace_acts_on_a_preferred_scanlator_when_the_series_opts_in() {
 
     svc.evaluate_upgrades(manga).await.unwrap();
 
-    let status: i64 = sqlx::query_scalar("SELECT download_status FROM chapters WHERE id = ?")
-        .bind(held.0)
-        .fetch_one(&svc.db)
-        .await
-        .unwrap();
-    assert_ne!(
-        status, 2,
-        "the held chapter should no longer count as downloaded — apply_upgrade \
-         clears it and re-queues, so this is 0 (pending) or 1 (queued)"
-    );
-
-    let library = { svc.settings.read().await.library_path.clone() };
-    let replaced = library.join(".replaced");
-    let kept = std::fs::read_dir(&replaced).map(|d| d.count()).unwrap_or(0);
+    let asked_for: Vec<i64> = sqlx::query_scalar(
+        "SELECT json_extract(params_json, '$.chapter_id') FROM jobs \
+         WHERE job_type = 'chapter_download'",
+    )
+    .fetch_all(&svc.db)
+    .await
+    .unwrap();
     assert_eq!(
-        kept, 1,
-        "the old file must be preserved, or automatic replacement is destructive"
+        asked_for,
+        [rival.0],
+        "the preferred group's version is the one to fetch"
+    );
+    assert!(
+        svc.chapter_cbz_path(held).await.unwrap().path.exists(),
+        "the held copy stays until the new one has arrived"
     );
 }
 

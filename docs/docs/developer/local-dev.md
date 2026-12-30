@@ -66,7 +66,7 @@ condition whose invariant is clear from context.
 After a schema or checked-query change:
 
 ```bash
-cargo sqlx prepare --workspace -- --all-targets
+cargo sqlx prepare --workspace -- --all-targets --tests
 ```
 
 Commit `.sqlx` changes. Build without a live database with `SQLX_OFFLINE=true`.
@@ -77,7 +77,7 @@ After adding, removing, or changing the features of a dependency, or adding a na
 crate:
 
 ```bash
-cargo install cargo-hakari --locked
+cargo install cargo-hakari --version 0.9.38 --locked
 cargo hakari generate
 cargo hakari manage-deps
 ```

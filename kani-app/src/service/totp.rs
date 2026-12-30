@@ -136,39 +136,62 @@ impl AppService {
         }
 
         if let Some(id) = matched_id {
-            sqlx::query("UPDATE user_backup_codes SET used_at = unixepoch() WHERE id = ?")
-                .bind(&id)
-                .execute(&self.db)
-                .await?;
-            Ok(true)
+            let consumed = sqlx::query(
+                "UPDATE user_backup_codes SET used_at = unixepoch() \
+                 WHERE id = ? AND used_at IS NULL",
+            )
+            .bind(&id)
+            .execute(&self.db)
+            .await?;
+            Ok(consumed.rows_affected() == 1)
         } else {
             Ok(false)
         }
     }
 
-    /// Disable TOTP after confirming the current TOTP code.
-    pub async fn disable_totp(&self, user_id: UserId, totp_code: &str) -> Result<()> {
-        if !self.verify_totp_code(user_id, totp_code).await? {
+    pub async fn verify_second_factor(&self, user_id: UserId, code: &str) -> Result<bool> {
+        let code: String = code
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '-')
+            .collect::<String>()
+            .to_uppercase();
+        if code.len() == BACKUP_CODE_LEN {
+            return self.verify_totp_backup_code(user_id, &code).await;
+        }
+        self.verify_totp_code(user_id, &code).await
+    }
+
+    #[cfg(any(test, feature = "test-util"))]
+    pub async fn current_totp_code(&self, user_id: UserId) -> Result<String> {
+        let stored: String = sqlx::query_scalar("SELECT secret FROM user_totp WHERE user_id = ?")
+            .bind(user_id)
+            .fetch_one(&self.db_read)
+            .await?;
+        build_totp_anonymous(&self.maybe_decrypt(&stored)?)?
+            .generate_current()
+            .map_err(|_| ServiceError::Internal("TOTP clock error".into()))
+    }
+
+    pub async fn reset_totp(&self, user_id: UserId) -> Result<bool> {
+        clear_totp(&self.db, user_id).await
+    }
+
+    /// Disable TOTP after confirming a current TOTP code or an unused backup code.
+    pub async fn disable_totp(&self, user_id: UserId, code: &str) -> Result<()> {
+        if !self.verify_second_factor(user_id, code).await? {
             return Err(ServiceError::Validation("Incorrect TOTP code".into()));
         }
-        sqlx::query("DELETE FROM user_totp WHERE user_id = ?")
-            .bind(user_id)
-            .execute(&self.db)
-            .await?;
-        sqlx::query("DELETE FROM user_backup_codes WHERE user_id = ?")
-            .bind(user_id)
-            .execute(&self.db)
-            .await?;
+        clear_totp(&self.db, user_id).await?;
         Ok(())
     }
 
-    /// Regenerate backup codes (invalidates all existing ones). Requires a valid TOTP code.
+    /// Regenerate backup codes (invalidates all existing ones). Requires a valid TOTP or backup code.
     pub async fn regenerate_backup_codes(
         &self,
         user_id: UserId,
         totp_code: &str,
     ) -> Result<Vec<String>> {
-        if !self.verify_totp_code(user_id, totp_code).await? {
+        if !self.verify_second_factor(user_id, totp_code).await? {
             return Err(ServiceError::Validation("Incorrect TOTP code".into()));
         }
         let codes = generate_backup_codes();
@@ -240,6 +263,48 @@ impl AppService {
             Ok(stored.to_string())
         }
     }
+}
+
+pub async fn clear_totp(db: &sqlx::SqlitePool, user_id: UserId) -> Result<bool> {
+    let mut tx = db.begin().await?;
+    let removed = sqlx::query("DELETE FROM user_totp WHERE user_id = ?")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    sqlx::query("DELETE FROM user_backup_codes WHERE user_id = ?")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(removed > 0)
+}
+
+pub async fn reset_totp_by_username(data_dir: &std::path::Path, username: &str) -> Result<bool> {
+    let path = data_dir.join("kani.db");
+    if !path.is_file() {
+        return Err(ServiceError::NotFound(format!(
+            "No database at {}. Set KANI_DATA_DIR to Kani's data directory.",
+            path.display()
+        )));
+    }
+    let db = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&path)
+                .busy_timeout(std::time::Duration::from_secs(5)),
+        )
+        .await?;
+    let user_id: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE username = ?")
+        .bind(username)
+        .fetch_optional(&db)
+        .await?;
+    let user_id =
+        user_id.ok_or_else(|| ServiceError::NotFound(format!("No user named '{username}'")))?;
+    let removed = clear_totp(&db, UserId(user_id)).await?;
+    db.close().await;
+    Ok(removed)
 }
 
 fn build_totp(secret_b32: &str, username: &str) -> Result<TOTP> {

@@ -4,6 +4,7 @@ import { h } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import htm from 'htm';
 import * as api from '../../api.js';
+import { hasPermission } from '../../session.js';
 import { showToast, showApiError } from '../../components/toast.js';
 import { iconPencil, iconX } from '../../icons.js';
 import { Modal, showConfirm } from '../../components/modal.js';
@@ -261,15 +262,18 @@ function CheckboxList({ defs, opts, setOpts }) {
 }
 
 function RestoreModal({ file, preview, passphrase = '', onClose }) {
+  const canReplace = hasPermission('server:manage');
+  const canRestoreSettings = !!preview.has_settings && hasPermission('settings:edit_advanced');
+  const canRestoreRepos = !!preview.repo_count && hasPermission('repo:add') && hasPermission('repo:trust');
   const [opts, setOpts] = useState({
-    merge: false,
+    merge: true,
     import_manga: true,
     import_categories: !!preview.category_count,
     import_download_rules: !!preview.download_rule_count,
     import_tracking: !!preview.has_tracking,
-    import_chapter_progress: false,
-    import_settings: !!preview.has_settings,
-    import_repos: !!preview.repo_count,
+    import_chapter_progress: !!preview.has_chapter_progress,
+    import_settings: canRestoreSettings,
+    import_repos: canRestoreRepos,
   });
   const [loading, setLoading] = useState(false);
   const [progress] = useImportProgress(loading, 'kani_backup');
@@ -281,11 +285,20 @@ function RestoreModal({ file, preview, passphrase = '', onClose }) {
     [t('library.restore.import_download_rules'), 'import_download_rules', !!preview.download_rule_count],
     [t('library.restore.import_tracking'), 'import_tracking', !!preview.has_tracking],
     [t('library.restore.import_chapter_progress'), 'import_chapter_progress', !!preview.has_chapter_progress],
-    [t('library.restore.import_settings'), 'import_settings', !!preview.has_settings],
-    [t('library.restore.import_repos', { count: preview.repo_count || 0 }), 'import_repos', !!preview.repo_count],
+    [t('library.restore.import_settings'), 'import_settings', canRestoreSettings],
+    [t('library.restore.import_repos', { count: preview.repo_count || 0 }), 'import_repos', canRestoreRepos],
   ];
 
   const doImport = async () => {
+    if (
+      !opts.merge &&
+      !(await showConfirm(t('library.restore.replace_confirm'), {
+        title: t('library.restore.replace_title'),
+        confirmLabel: t('library.restore.replace_btn'),
+        danger: true,
+      }))
+    )
+      return;
     setLoading(true);
     try {
       const r = await api.restoreBackupEncrypted(file, opts, passphrase);
@@ -335,10 +348,11 @@ function RestoreModal({ file, preview, passphrase = '', onClose }) {
           : null}
         <div class="flex flex-col gap-1.5 text-sm">
           <${CheckboxList} defs=${checkDefs} opts=${opts} setOpts=${setOpts} />
-          <label class="flex items-center gap-2 cursor-pointer mt-1">
-            <input type="checkbox" checked=${opts.merge} onChange=${(e) => setOpts((o) => ({ ...o, merge: e.target.checked }))} />
+          <label class=${'flex items-center gap-2 mt-1 ' + (canReplace ? 'cursor-pointer' : 'opacity-40 pointer-events-none')}>
+            <input type="checkbox" checked=${opts.merge} disabled=${!canReplace} onChange=${(e) => setOpts((o) => ({ ...o, merge: e.target.checked }))} />
             ${t('library.restore.merge_option')}
           </label>
+          ${opts.merge ? null : html`<p class="text-xs text-danger">${t('library.restore.replace_warning')}</p>`}
         </div>
         ${loading && progress ? html`<${ProgressBar} progress=${progress} />` : null}
       </div>

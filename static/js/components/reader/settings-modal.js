@@ -36,7 +36,7 @@ export function ReaderSettingsModal({ open, tab, onClose, onTab, ctx }) {
           ${TABS().map(tb => html`
             <button aria-pressed=${tb.id === tab} title=${tb.name}
                     class=${'flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm transition-colors justify-center sm:justify-start '
-                      + (tb.id === tab ? 'bg-accent-dim text-accent font-medium' : 'text-muted hover:bg-surface-2 hover:text-text')}
+                      + (tb.id === tab ? 'bg-accent-dim text-accent font-medium' : 'text-text-muted hover:bg-surface-2 hover:text-text')}
                     onClick=${() => onTab(tb.id)}>
               <${Icon} svg=${tb.icon} />
               <span class="hidden sm:inline">${tb.name}</span>

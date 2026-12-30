@@ -20,7 +20,6 @@ impl Default for StorageMonitorJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for StorageMonitorJob {
     const JOB_TYPE: &'static str = "storage_monitor";
     type Output = ();

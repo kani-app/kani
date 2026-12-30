@@ -17,7 +17,6 @@ impl ThumbnailGenerationJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for ThumbnailGenerationJob {
     const JOB_TYPE: &'static str = "thumbnail_generation";
     type Output = ();

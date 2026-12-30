@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM user_favourite_sources WHERE source_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "72541ac5d9fe4d9c718dae06b254b51a3e242dfd58e9d1a4768f213fb660fee9"
+}

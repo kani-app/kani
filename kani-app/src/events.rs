@@ -93,7 +93,8 @@ pub enum AppEvent {
     SourceInstalled {
         source_id: i64,
         source_name: String,
-        from_repo: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        from_repo: Option<String>,
     },
     RepoRefreshed {
         repo_id: i64,

@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use serde::{Deserialize, Serialize};
 
 use kani_core::http::SmartResponse;
@@ -7,10 +5,40 @@ use kani_core::http::SmartResponse;
 use crate::{
     events::AppEvent,
     models::{BlockedRepo, RepoRow},
-    source::{loader, signing},
+    source::signing,
 };
 
+use super::activation::Origin;
 use super::{AppService, Result, ServiceError};
+use crate::ids::UserId;
+use kani_core::file_storage::ArtifactFormat;
+
+#[derive(Debug, Clone, Default)]
+pub struct Installer {
+    pub user_id: Option<UserId>,
+    pub confirm_author: Option<String>,
+}
+
+impl From<Option<UserId>> for Installer {
+    fn from(user_id: Option<UserId>) -> Self {
+        Self {
+            user_id,
+            confirm_author: None,
+        }
+    }
+}
+
+#[derive(Default)]
+struct InstallRequest<'a> {
+    existing_id: Option<i64>,
+    expected_id: Option<&'a str>,
+    updating: Option<&'a str>,
+    repo_url: Option<String>,
+    author_key: Option<String>,
+    by: Installer,
+}
+
+const UNSIGNED: &str = "unsigned";
 
 const MAX_INDEX_BYTES: usize = 1024 * 1024;
 const MAX_ARTIFACT_BYTES: usize = 10 * 1024 * 1024;
@@ -101,9 +129,10 @@ impl AppService {
         .await?;
 
         if let Some(row) = existing {
-            if row.maintainer_key != new_key {
-                let old_fp =
-                    fingerprint_from_b64(&row.maintainer_key).map_err(ServiceError::Validation)?;
+            let key_changed = row.maintainer_key != new_key;
+            let old_fp =
+                fingerprint_from_b64(&row.maintainer_key).map_err(ServiceError::Validation)?;
+            if key_changed && confirm_fingerprint != Some(new_fp.as_str()) {
                 return Ok(RepoAddResult::KeyChanged {
                     old_fingerprint: old_fp,
                     new_fingerprint: new_fp,
@@ -112,16 +141,25 @@ impl AppService {
             }
             let name = index.name.clone();
             sqlx::query!(
-                "UPDATE repo_trust SET name = ?, last_refreshed_at = datetime('now'), \
-                 index_cache = ?, index_sig = ? WHERE id = ?",
+                "UPDATE repo_trust SET name = ?, maintainer_key = ?, \
+                 last_refreshed_at = datetime('now'), index_cache = ?, index_sig = ? WHERE id = ?",
                 name,
+                new_key,
                 index_text,
                 index_sig,
                 row.id
             )
             .execute(&self.db)
             .await?;
-            self.audit(user_id, "repo.refresh", Some(url), None).await;
+            if key_changed {
+                let details =
+                    serde_json::json!({ "old_fingerprint": old_fp, "new_fingerprint": new_fp });
+                self.audit(user_id, "repo.key_change", Some(url), Some(details))
+                    .await;
+            } else {
+                self.audit(user_id, "repo.refresh", Some(url), None).await;
+            }
+            self.relate_installed(row.id, url, &index).await?;
             return Ok(RepoAddResult::Added { id: row.id, name });
         }
 
@@ -151,6 +189,7 @@ impl AppService {
                 Some(serde_json::json!({ "fingerprint": new_fp })),
             )
             .await;
+            self.relate_installed(id, url, &index).await?;
             Ok(RepoAddResult::Added { id, name })
         } else {
             Ok(RepoAddResult::ConfirmationRequired {
@@ -167,7 +206,7 @@ impl AppService {
         let base = repo.url.trim_end_matches('/');
         let index_url = format!("{base}/index.json");
 
-        let index_resp = if repo.index_sig.is_some() {
+        let index_resp = if verified_index(&repo).is_ok() {
             self.proxy_client
                 .safe_get_conditional(&index_url, None)
                 .await
@@ -231,40 +270,124 @@ impl AppService {
             parsed
         };
 
-        self.audit(user_id, "repo.refresh", Some(&repo.url), None)
-            .await;
+        if user_id.is_some() {
+            self.audit(user_id, "repo.refresh", Some(&repo.url), None)
+                .await;
+        }
+        self.relate_installed(id, &repo.url, &index).await?;
         let _ = self.refresh_tx.send(AppEvent::RepoRefreshed {
             repo_id: id,
             repo_name: index.name.clone(),
         });
 
-        for entry in &index.extensions {
-            let installed = sqlx::query!(
-                "SELECT id as \"id!\", version FROM sources WHERE name = ? AND deleted_at IS NULL",
-                entry.id
-            )
-            .fetch_optional(&self.db_read)
-            .await?;
-            if let Some(row) = installed
-                && is_newer_version(&entry.version, &row.version)
+        Ok(())
+    }
+
+    pub async fn refresh_all_repos(&self) -> Result<Vec<String>> {
+        let mut failures = Vec::new();
+        for repo in self.list_repos().await? {
+            match self.refresh_repo(repo.id, None).await {
+                Ok(()) | Err(ServiceError::Forbidden(_)) => {}
+                Err(e) => {
+                    tracing::warn!("Could not check repository {}: {e}", repo.url);
+                    failures.push(format!("{}: {e}", repo.name));
+                }
+            }
+        }
+        Ok(failures)
+    }
+
+    async fn relate_installed(&self, repo_id: i64, url: &str, index: &RepoIndex) -> Result<()> {
+        let installed = sqlx::query!(
+            "SELECT id AS \"id!\", name, version, origin_repo, author_key, available_version, \
+             available_repo_id FROM sources WHERE deleted_at IS NULL AND (origin_repo = ? OR origin_repo IS NULL)",
+            url
+        )
+        .fetch_all(&self.db)
+        .await?;
+        for source in installed {
+            let entry = index.extensions.iter().find(|e| e.id == source.name);
+            if let Some(entry) = entry
+                && source.author_key.is_none()
             {
+                let _guard = self.lock_source(&source.name).await;
+                if source.origin_repo.is_some() || self.is_installed_artifact(entry).await {
+                    sqlx::query!(
+                        "UPDATE sources SET origin_repo = ?, author_key = ? \
+                         WHERE id = ? AND author_key IS NULL AND origin_repo IS ? \
+                         AND deleted_at IS NULL",
+                        url,
+                        entry.author_key,
+                        source.id,
+                        source.origin_repo
+                    )
+                    .execute(&self.db)
+                    .await?;
+                }
+            }
+
+            let Some(update) = entry.filter(|e| is_newer_version(&e.version, &source.version))
+            else {
+                sqlx::query!(
+                    "UPDATE sources SET available_version = NULL, available_repo_id = NULL \
+                     WHERE id = ? AND available_repo_id = ?",
+                    source.id,
+                    repo_id
+                )
+                .execute(&self.db)
+                .await?;
+                continue;
+            };
+            let known = source.available_version.as_deref();
+            if source.available_repo_id != Some(repo_id)
+                && known.is_some_and(|known| !is_newer_version(&update.version, known))
+            {
+                continue;
+            }
+            sqlx::query!(
+                "UPDATE sources SET available_version = ?, available_repo_id = ? \
+                 WHERE id = ? AND version = ?",
+                update.version,
+                repo_id,
+                source.id,
+                source.version
+            )
+            .execute(&self.db)
+            .await?;
+            if known != Some(update.version.as_str()) {
                 let _ = self.refresh_tx.send(AppEvent::UpdateAvailable {
-                    source_id: row.id,
-                    source_name: entry.name.clone(),
-                    installed_version: row.version,
-                    available_version: entry.version.clone(),
-                    repo_id: id,
+                    source_id: source.id,
+                    source_name: update.name.clone(),
+                    installed_version: source.version,
+                    available_version: update.version.clone(),
+                    repo_id,
                 });
             }
         }
         Ok(())
     }
 
+    async fn is_installed_artifact(&self, entry: &RepoExtensionEntry) -> bool {
+        let dir = self.settings.read().await.wasm_storage_path.clone();
+        tokio::fs::read(dir.join(format!("{}.{}", entry.id, entry.format)))
+            .await
+            .is_ok_and(|bytes| signing::verify_sha256(&bytes, &entry.sha256).is_ok())
+    }
+
     pub async fn remove_repo(&self, id: i64, user_id: Option<crate::ids::UserId>) -> Result<()> {
         let repo = self.get_repo(id).await?;
+        let mut tx = self.db.begin().await?;
         sqlx::query!("DELETE FROM repo_trust WHERE id = ?", id)
-            .execute(&self.db)
+            .execute(&mut *tx)
             .await?;
+        sqlx::query!(
+            "UPDATE sources SET available_version = NULL, available_repo_id = NULL \
+             WHERE available_repo_id = ?",
+            id
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
         self.audit(user_id, "repo.remove", Some(&repo.url), None)
             .await;
         Ok(())
@@ -289,9 +412,9 @@ impl AppService {
         &self,
         repo_id: i64,
         extension_id: &str,
-        user_id: Option<crate::ids::UserId>,
+        by: impl Into<Installer>,
     ) -> Result<i64> {
-        self.install_or_update_from_repo(repo_id, extension_id, None, user_id)
+        self.install_or_update_from_repo(repo_id, extension_id, None, by.into())
             .await
     }
 
@@ -300,10 +423,15 @@ impl AppService {
         repo_id: i64,
         extension_id: &str,
         existing_source_id: i64,
-        user_id: Option<crate::ids::UserId>,
+        by: impl Into<Installer>,
     ) -> Result<()> {
-        self.install_or_update_from_repo(repo_id, extension_id, Some(existing_source_id), user_id)
-            .await?;
+        self.install_or_update_from_repo(
+            repo_id,
+            extension_id,
+            Some(existing_source_id),
+            by.into(),
+        )
+        .await?;
         Ok(())
     }
 
@@ -460,15 +588,8 @@ impl AppService {
         repo_id: i64,
         extension_id: &str,
         existing_source_id: Option<i64>,
-        user_id: Option<crate::ids::UserId>,
+        by: Installer,
     ) -> Result<i64> {
-        let lock = self
-            .install_locks
-            .entry(extension_id.to_string())
-            .or_default()
-            .clone();
-        let _install_guard = lock.lock().await;
-
         let repo = self.get_repo(repo_id).await?;
         self.check_repo_blocked(&repo.url).await?;
 
@@ -489,13 +610,6 @@ impl AppService {
             env!("CARGO_PKG_VERSION"),
         )
         .map_err(ServiceError::Validation)?;
-
-        if let Some(sid) = existing_source_id {
-            let _ = self.refresh_tx.send(AppEvent::SourceUpdating {
-                source_id: sid,
-                source_name: entry.name.clone(),
-            });
-        }
 
         let artifact_url = resolve_url(&repo.url, &entry.url);
         // The repo is the trust anchor; its artifacts must live on its own host.
@@ -521,331 +635,197 @@ impl AppService {
         signing::verify_artifact(&artifact_bytes, &entry.author_key, &entry.signature)
             .map_err(|e| ServiceError::Validation(format!("Signature verification failed: {e}")))?;
 
-        let settings = self.settings.read().await;
-        let storage_path = settings
-            .wasm_storage_path
-            .to_str()
-            .ok_or_else(|| ServiceError::Internal("Failed to convert storage path".to_string()))?
-            .to_string();
-        drop(settings);
-
-        let source_id = match entry.format.as_str() {
-            "yaml" => {
-                self.install_yaml_artifact(
-                    &artifact_bytes,
-                    &storage_path,
-                    existing_source_id,
-                    Some(extension_id),
-                )
-                .await?
-            }
-            "wasm" => {
-                self.install_wasm_artifact(
-                    &artifact_bytes,
-                    &storage_path,
-                    existing_source_id,
-                    Some(extension_id),
-                )
-                .await?
-            }
+        let format = match entry.format.as_str() {
+            "yaml" => ArtifactFormat::Yaml,
+            "wasm" => ArtifactFormat::Wasm,
             fmt => {
                 return Err(ServiceError::Validation(format!(
                     "Unknown extension format: {fmt}"
                 )));
             }
         };
-
-        let action = if existing_source_id.is_some() {
-            "source.update"
-        } else {
-            "source.install"
-        };
-        self.audit(
-            user_id,
-            action,
-            Some(extension_id),
-            Some(serde_json::json!({ "repo": repo.url, "version": entry.version })),
+        self.install_artifact(
+            format,
+            artifact_bytes,
+            InstallRequest {
+                existing_id: existing_source_id,
+                expected_id: Some(extension_id),
+                updating: Some(&entry.name),
+                repo_url: Some(repo.url),
+                author_key: Some(entry.author_key),
+                by,
+            },
         )
-        .await;
-        let _ = self.refresh_tx.send(AppEvent::SourceInstalled {
-            source_id,
-            source_name: extension_id.to_string(),
-            from_repo: repo.url,
-        });
-
-        Ok(source_id)
+        .await
     }
 
     /// Install a compiled WASM extension from raw bytes: the manual counterpart to
     /// [`Self::install_yaml_source`], finding or creating the source row by the
     /// artifact's own id. Runs the same pipeline as a repository install.
-    pub async fn install_wasm_source(&self, bytes: &[u8]) -> Result<i64> {
-        let storage_path = self.storage_path_string().await?;
-        self.install_wasm_artifact(bytes, &storage_path, None, None)
+    pub async fn install_wasm_source(&self, bytes: &[u8], by: impl Into<Installer>) -> Result<i64> {
+        let request = InstallRequest {
+            by: by.into(),
+            ..Default::default()
+        };
+        self.install_artifact(ArtifactFormat::Wasm, bytes.to_vec(), request)
             .await
     }
 
     /// Replace the artifact of an existing source with compiled WASM bytes. The
     /// artifact must declare the source's own id, exactly as a repository update must.
-    pub async fn update_wasm_source(&self, source_id: i64, bytes: &[u8]) -> Result<i64> {
-        let storage_path = self.storage_path_string().await?;
-        self.install_wasm_artifact(bytes, &storage_path, Some(source_id), None)
-            .await
-    }
-
-    async fn storage_path_string(&self) -> Result<String> {
-        let settings = self.settings.read().await;
-        settings
-            .wasm_storage_path
-            .to_str()
-            .map(str::to_string)
-            .ok_or_else(|| ServiceError::Internal("Failed to convert storage path".to_string()))
-    }
-
-    /// Install an interpreted-YAML extension from raw YAML bytes — the manual
-    /// add-source counterpart to [`Self::install_wasm_source`]. Validates, saves to
-    /// storage, upserts the source row (find-or-create/revive by the YAML's own
-    /// id, so reinstalling a previously-removed source works), and hot-loads the
-    /// backend. Returns the source id.
-    pub async fn install_yaml_source(&self, bytes: &[u8]) -> Result<i64> {
-        let settings = self.settings.read().await;
-        let storage_path = settings
-            .wasm_storage_path
-            .to_str()
-            .ok_or_else(|| ServiceError::Internal("Failed to convert storage path".to_string()))?
-            .to_string();
-        drop(settings);
-        self.install_yaml_artifact(bytes, &storage_path, None, None)
-            .await
-    }
-
-    async fn install_yaml_artifact(
+    pub async fn update_wasm_source(
         &self,
+        source_id: i64,
         bytes: &[u8],
-        storage_path: &str,
-        existing_id: Option<i64>,
-        expected_id: Option<&str>,
+        by: impl Into<Installer>,
     ) -> Result<i64> {
-        let text = std::str::from_utf8(bytes).map_err(|_| {
-            ServiceError::Validation("YAML artifact is not valid UTF-8".to_string())
-        })?;
-        let text_owned = text.to_owned();
-        let validated = tokio::task::spawn_blocking(move || {
-            stacker::grow(16 * 1024 * 1024, || {
-                kani_yaml::parse_and_validate(&text_owned, std::path::Path::new("extension.yaml"))
-            })
-        })
-        .await
-        .map_err(|e| ServiceError::Internal(format!("YAML validation task panicked: {e}")))?
-        .map_err(|errs| {
-            let msg = errs
-                .iter()
-                .map(|e| e.to_string())
-                .collect::<Vec<_>>()
-                .join("; ");
-            ServiceError::Validation(format!("Invalid YAML extension: {msg}"))
-        })?;
+        let request = InstallRequest {
+            existing_id: Some(source_id),
+            by: by.into(),
+            ..Default::default()
+        };
+        self.install_artifact(ArtifactFormat::Wasm, bytes.to_vec(), request)
+            .await
+    }
 
-        self.check_artifact_identity(&validated.id, expected_id, existing_id)
+    /// Install an interpreted-YAML extension from raw YAML bytes: the manual counterpart to
+    /// [`Self::install_wasm_source`]. Runs the same pipeline as a repository install.
+    pub async fn install_yaml_source(&self, bytes: &[u8], by: impl Into<Installer>) -> Result<i64> {
+        let request = InstallRequest {
+            by: by.into(),
+            ..Default::default()
+        };
+        self.install_artifact(ArtifactFormat::Yaml, bytes.to_vec(), request)
+            .await
+    }
+
+    async fn install_artifact(
+        &self,
+        format: ArtifactFormat,
+        bytes: Vec<u8>,
+        request: InstallRequest<'_>,
+    ) -> Result<i64> {
+        let host = self.source_host();
+        let prepared = host.prepare(format, bytes.clone(), Origin::Install).await?;
+        let name = prepared.metadata.id.clone();
+        let version = prepared.metadata.version.clone();
+        let _guard = self.lock_source(&name).await;
+        self.check_artifact_identity(&name, request.expected_id, request.existing_id)
             .await?;
-        self.check_artifact(&crate::install_gating::ArtifactFacts {
-            id: &validated.id,
-            min_kani_version: validated.min_kani_version.as_deref(),
-            dsl_schema_version: None,
-            requires_capabilities: &validated.requires_capabilities,
-            scripts: &crate::source::yaml_source::yaml_hook_scripts(&validated),
-            icon: validated.metadata.icon.as_deref(),
-            base_url: &validated.base_url,
-        })
-        .await?;
+        let author = request
+            .author_key
+            .as_deref()
+            .map(fingerprint_from_b64)
+            .transpose()
+            .map_err(ServiceError::Validation)?
+            .unwrap_or_else(|| UNSIGNED.to_string());
+        let replaces = self.check_author(&name, &author, &request).await?;
+        if let (Some(source_id), Some(source_name)) = (request.existing_id, request.updating) {
+            let _ = self.refresh_tx.send(AppEvent::SourceUpdating {
+                source_id,
+                source_name: source_name.to_string(),
+            });
+        }
 
-        let previous_version = self.stored_version(existing_id, &validated.id).await?;
-        let previous = kani_core::file_storage::snapshot_artifacts(storage_path, &validated.id)
+        let storage = self.settings.read().await.wasm_storage_path.clone();
+        let storage = storage
+            .to_str()
+            .ok_or_else(|| ServiceError::Internal("Failed to convert storage path".to_string()))?;
+        let previous = kani_core::file_storage::snapshot_artifacts(storage, &name)
             .await
             .map_err(ServiceError::Core)?;
-        let staged = kani_core::file_storage::stage_install(
-            storage_path,
-            &validated.id,
-            kani_core::file_storage::ArtifactFormat::Yaml,
-            &validated.version,
-            text.as_bytes(),
-        )
-        .await
-        .map_err(ServiceError::Core)?;
-        let written = async {
-            staged.commit_files().await.map_err(ServiceError::Core)?;
-            self.upsert_yaml_source_row(&validated, existing_id).await
-        }
-        .await;
-        let sid = match written {
-            Ok(sid) => sid,
-            Err(e) => {
-                restore_after_failed_install(storage_path, &validated.id, previous).await;
-                if let Err(cleanup) = staged.abandon().await {
-                    tracing::warn!("{}: staged install cleanup failed: {cleanup}", validated.id);
-                }
-                return Err(e);
-            }
-        };
-        staged.finish().await.map_err(ServiceError::Core)?;
-        if previous_version.is_some_and(|v| v != validated.version) {
-            crate::cache::invalidate_extension_cache(self.ext_cache.as_ref(), &validated.id, sid)
-                .await;
-        }
-
-        let prefs = self.load_pref_map(sid).await.unwrap_or_default();
-        let ns = format!("{}:", validated.id);
-        let browser_enabled = self.browser_enabled_flag(sid).await;
-        let backend = loader::build_yaml_source(
-            Arc::new(validated),
-            crate::service::local_network::client_for(&self.db, sid, &self.smart_client).await,
-            Arc::clone(&self.ext_cache),
-            ns,
-            prefs,
-            browser_enabled,
-        );
-        if existing_id.is_some() {
-            self.sources.hot_swap(sid, backend).await;
-        } else {
-            self.sources.insert(sid, backend);
-        }
-        self.cache.invalidate_source(sid);
-        Ok(sid)
-    }
-
-    async fn install_wasm_artifact(
-        &self,
-        bytes: &[u8],
-        storage_path: &str,
-        existing_id: Option<i64>,
-        expected_id: Option<&str>,
-    ) -> Result<i64> {
-        let bytes_owned = bytes.to_vec();
-        let runtime_clone = self.wasm_runtime.clone();
-        let component =
-            tokio::task::spawn_blocking(move || runtime_clone.compile_component(&bytes_owned))
+        let changed = !previous.holds(&bytes);
+        let staged =
+            kani_core::file_storage::stage_install(storage, &name, format, &version, &bytes)
                 .await
-                .map_err(|e| ServiceError::Internal(format!("Compile task panicked: {e}")))?
-                .map_err(|e| {
-                    ServiceError::Validation(format!("Not a loadable WASM extension: {e}"))
-                })?;
-
-        let (metadata, raw_schema) = {
-            let mut inst =
-                kani_core::sources::SourceInstance::new(self.smart_client.clone(), None, false);
-            inst.load(
-                self.wasm_runtime.engine(),
-                &component,
-                self.wasm_runtime.linker(),
-            )
-            .await
-            .map_err(ServiceError::Core)?;
-            let raw = inst.get_metadata().await.map_err(ServiceError::Core)?;
-            let schema = inst.get_preferences().await.ok();
-            let meta: kani_shared::ExtensionMetadata = serde_json::from_str(&raw).map_err(|e| {
-                ServiceError::Validation(format!("Invalid extension metadata: {e}"))
-            })?;
-            (meta, schema)
-        };
-
-        crate::install_gating::check_extension_id(&metadata.id)
-            .map_err(ServiceError::Validation)?;
-        self.check_artifact_identity(&metadata.id, expected_id, existing_id)
-            .await?;
-        self.check_artifact(&crate::install_gating::ArtifactFacts {
-            id: &metadata.id,
-            min_kani_version: metadata.min_kani_version.as_deref(),
-            dsl_schema_version: metadata.dsl_schema_version,
-            requires_capabilities: &metadata.requires_capabilities,
-            scripts: &kani_core::scripting::HookScripts::from_metadata(&metadata),
-            icon: metadata.icon.as_deref(),
-            base_url: &metadata.base_url,
-        })
-        .await?;
-        let instance_pre = self
-            .wasm_runtime
-            .instantiate_pre(&component)
-            .map_err(ServiceError::Core)?;
-
-        let previous_version = self.stored_version(existing_id, &metadata.id).await?;
-        let previous = kani_core::file_storage::snapshot_artifacts(storage_path, &metadata.id)
-            .await
-            .map_err(ServiceError::Core)?;
-        let staged = kani_core::file_storage::stage_install(
-            storage_path,
-            &metadata.id,
-            kani_core::file_storage::ArtifactFormat::Wasm,
-            &metadata.version,
-            bytes,
-        )
-        .await
-        .map_err(ServiceError::Core)?;
+                .map_err(ServiceError::Core)?;
         let written = async {
             staged.commit_files().await.map_err(ServiceError::Core)?;
-            self.upsert_wasm_source_row(&metadata, existing_id).await
+            let id = host
+                .record(&prepared.metadata, request.existing_id, None)
+                .await?;
+            sqlx::query!(
+                "UPDATE sources SET origin_repo = ?, author_key = ? WHERE id = ?",
+                request.repo_url,
+                request.author_key,
+                id
+            )
+            .execute(&self.db)
+            .await?;
+            Ok(id)
         }
         .await;
-        let sid = match written {
-            Ok(sid) => sid,
+        let id = match written {
+            Ok(id) => id,
             Err(e) => {
-                restore_after_failed_install(storage_path, &metadata.id, previous).await;
+                restore_after_failed_install(storage, &name, previous).await;
                 if let Err(cleanup) = staged.abandon().await {
-                    tracing::warn!("{}: staged install cleanup failed: {cleanup}", metadata.id);
+                    tracing::warn!("{name}: staged install cleanup failed: {cleanup}");
                 }
                 return Err(e);
             }
         };
         staged.finish().await.map_err(ServiceError::Core)?;
-        if previous_version.is_some_and(|v| v != metadata.version) {
-            crate::cache::invalidate_extension_cache(self.ext_cache.as_ref(), &metadata.id, sid)
-                .await;
+        if changed {
+            crate::cache::invalidate_extension_cache(self.ext_cache.as_ref(), &name, id).await;
         }
+        self.go_live(id, prepared).await?;
+        self.invalidate_library();
 
-        super::sources::register_client_identity(&self.smart_client, &metadata);
-        let prefs = self.load_pref_map(sid).await.unwrap_or_default();
-        let ns = format!("{}:", metadata.id);
-        let pure_reg = super::sources::compile_pure_registry(&metadata);
-        let hook_reg = super::sources::compile_hook_registry(&metadata);
-        let max_hk = kani_core::budget::SourceLimits::from_rate_limit(metadata.rate_limit.as_ref());
-        let backend = loader::build_wasm_source(
-            self.wasm_runtime.engine().clone(),
-            instance_pre,
-            crate::service::local_network::client_for(&self.db, sid, &self.smart_client).await,
-            Some(metadata.base_url),
-            metadata.unrestricted_http,
-            self.browser_enabled_flag(sid).await,
-            prefs,
-            Arc::clone(&self.ext_cache),
-            ns,
-            pure_reg,
-            hook_reg,
-            max_hk,
-        );
-        if existing_id.is_some() {
-            self.sources.hot_swap(sid, backend).await;
+        let action = if replaces {
+            "source.update"
         } else {
-            self.sources.insert(sid, backend);
-        }
-        if let Some(schema) = raw_schema {
-            self.cache.insert_preference_schema(sid, schema);
-        }
-        self.cache.invalidate_source(sid);
-        Ok(sid)
+            "source.install"
+        };
+        self.audit(
+            request.by.user_id,
+            action,
+            Some(&name),
+            Some(serde_json::json!({
+                "repo": request.repo_url,
+                "version": version,
+                "author": author,
+            })),
+        )
+        .await;
+        let _ = self.refresh_tx.send(AppEvent::SourceInstalled {
+            source_id: id,
+            source_name: name,
+            from_repo: request.repo_url,
+        });
+        Ok(id)
     }
 
-    /// Refuses an artifact that fails any check every install path applies to the artifact
-    /// itself, whichever way it arrived.
-    async fn check_artifact(&self, facts: &crate::install_gating::ArtifactFacts<'_>) -> Result<()> {
-        let solver =
-            crate::install_gating::solver_for(facts.requires_capabilities, &self.smart_client)
-                .await;
-        match crate::install_gating::check_artifact(facts, env!("CARGO_PKG_VERSION"), solver)
-            .into_iter()
-            .next()
-        {
-            Some(problem) => Err(ServiceError::Validation(problem)),
-            None => Ok(()),
+    async fn check_author(
+        &self,
+        name: &str,
+        author: &str,
+        request: &InstallRequest<'_>,
+    ) -> Result<bool> {
+        let Some(installed) = sqlx::query!(
+            "SELECT origin_repo, author_key FROM sources WHERE name = ? AND deleted_at IS NULL",
+            name
+        )
+        .fetch_optional(&self.db)
+        .await?
+        else {
+            return Ok(false);
+        };
+        let changed = match (&installed.author_key, &installed.origin_repo) {
+            (Some(key), _) => request.author_key.as_ref() != Some(key),
+            (None, Some(origin)) => request.repo_url.as_ref() != Some(origin),
+            (None, None) => false,
+        };
+        if changed && request.by.confirm_author.as_deref() != Some(author) {
+            return Err(ServiceError::AuthorChanged {
+                source_name: name.to_string(),
+                current: installed
+                    .author_key
+                    .and_then(|key| fingerprint_from_b64(&key).ok()),
+                offered: author.to_string(),
+            });
         }
+        Ok(true)
     }
 
     /// Refuses an artifact whose own id differs from the repository entry it was installed
@@ -877,169 +857,6 @@ impl AppService {
             }
         }
         Ok(())
-    }
-
-    async fn stored_version(
-        &self,
-        existing_id: Option<i64>,
-        extension_id: &str,
-    ) -> Result<Option<String>> {
-        let version: Option<String> = match existing_id {
-            Some(id) => {
-                sqlx::query_scalar("SELECT version FROM sources WHERE id = ?")
-                    .bind(id)
-                    .fetch_optional(&self.db_read)
-                    .await?
-            }
-            None => {
-                sqlx::query_scalar("SELECT version FROM sources WHERE name = ?")
-                    .bind(extension_id)
-                    .fetch_optional(&self.db_read)
-                    .await?
-            }
-        };
-        Ok(version)
-    }
-
-    async fn upsert_yaml_source_row(
-        &self,
-        ext: &kani_yaml::ValidatedExtension,
-        existing_id: Option<i64>,
-    ) -> Result<i64> {
-        let languages_json = serde_json::to_string(&ext.metadata.languages)
-            .map_err(|e| ServiceError::Internal(e.to_string()))?;
-        let schema_version = ext.schema_version as i64;
-
-        if let Some(id) = existing_id {
-            sqlx::query!(
-                "UPDATE sources SET name = ?, version = ?, base_url = ?, unrestricted_http = ?, \
-                 schema_version = ?, languages = ?, description = ?, icon = ?, \
-                 load_error = NULL, enabled = 1, deleted_at = NULL WHERE id = ?",
-                ext.id,
-                ext.version,
-                ext.base_url,
-                ext.unrestricted_http,
-                schema_version,
-                languages_json,
-                ext.metadata.description,
-                ext.metadata.icon,
-                id
-            )
-            .execute(&self.db)
-            .await?;
-            return Ok(id);
-        }
-
-        let existing = sqlx::query_scalar!("SELECT id FROM sources WHERE name = ?", ext.id)
-            .fetch_optional(&self.db_read)
-            .await?;
-
-        if let Some(id) = existing {
-            sqlx::query!(
-                "UPDATE sources SET version = ?, base_url = ?, unrestricted_http = ?, \
-                 schema_version = ?, languages = ?, description = ?, icon = ?, \
-                 load_error = NULL, enabled = 1, deleted_at = NULL WHERE id = ?",
-                ext.version,
-                ext.base_url,
-                ext.unrestricted_http,
-                schema_version,
-                languages_json,
-                ext.metadata.description,
-                ext.metadata.icon,
-                id
-            )
-            .execute(&self.db)
-            .await?;
-            return Ok(id);
-        }
-
-        let id = sqlx::query_scalar!(
-            "INSERT INTO sources (name, version, base_url, enabled, unrestricted_http, \
-             schema_version, languages, description, icon) \
-             VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?) RETURNING id",
-            ext.id,
-            ext.version,
-            ext.base_url,
-            ext.unrestricted_http,
-            schema_version,
-            languages_json,
-            ext.metadata.description,
-            ext.metadata.icon
-        )
-        .fetch_one(&self.db)
-        .await?;
-        Ok(id)
-    }
-
-    async fn upsert_wasm_source_row(
-        &self,
-        meta: &kani_shared::ExtensionMetadata,
-        existing_id: Option<i64>,
-    ) -> Result<i64> {
-        let languages_json = serde_json::to_string(&meta.languages)
-            .map_err(|e| ServiceError::Internal(e.to_string()))?;
-        let schema_version = meta.schema_version as i64;
-
-        if let Some(id) = existing_id {
-            sqlx::query!(
-                "UPDATE sources SET name = ?, version = ?, base_url = ?, unrestricted_http = ?, \
-                 icon = ?, description = ?, languages = ?, schema_version = ?, \
-                 load_error = NULL, enabled = 1, deleted_at = NULL WHERE id = ?",
-                meta.id,
-                meta.version,
-                meta.base_url,
-                meta.unrestricted_http,
-                meta.icon,
-                meta.description,
-                languages_json,
-                schema_version,
-                id
-            )
-            .execute(&self.db)
-            .await?;
-            return Ok(id);
-        }
-
-        let existing = sqlx::query_scalar!("SELECT id FROM sources WHERE name = ?", meta.id)
-            .fetch_optional(&self.db_read)
-            .await?;
-
-        let id = if let Some(id) = existing {
-            sqlx::query!(
-                "UPDATE sources SET version = ?, base_url = ?, unrestricted_http = ?, \
-                 icon = ?, description = ?, languages = ?, schema_version = ?, \
-                 load_error = NULL, enabled = 1, deleted_at = NULL WHERE id = ?",
-                meta.version,
-                meta.base_url,
-                meta.unrestricted_http,
-                meta.icon,
-                meta.description,
-                languages_json,
-                schema_version,
-                id
-            )
-            .execute(&self.db)
-            .await?;
-            id
-        } else {
-            sqlx::query_scalar!(
-                "INSERT INTO sources (name, version, base_url, enabled, unrestricted_http, \
-                 icon, description, languages, schema_version) \
-                 VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?) RETURNING id",
-                meta.id,
-                meta.version,
-                meta.base_url,
-                meta.unrestricted_http,
-                meta.icon,
-                meta.description,
-                languages_json,
-                schema_version,
-            )
-            .fetch_one(&self.db)
-            .await?
-        };
-
-        Ok(id)
     }
 }
 

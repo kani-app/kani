@@ -30,6 +30,7 @@ pub fn router() -> Router<AppState> {
         .route("/me/upgrades", get(get_all_upgrades))
         .route("/me/notify-prefs", get(get_notify_prefs))
         .route("/chapters/{id}/upgrade", post(apply_chapter_upgrade))
+        .route("/chapters/{id}/put_back", post(put_back_chapter))
         .route(
             "/chapters/{id}/upgrade/dismiss",
             post(dismiss_chapter_upgrade),
@@ -199,7 +200,7 @@ pub(super) async fn list_trash_handler(
     tag = "library"
 )]
 pub(super) async fn purge_trash_one_handler(
-    AuthGuard(user, _): AuthGuard<crate::permissions::guards::LibraryDelete>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::ServerManage>,
     State(svc): State<Arc<dyn MangaDomain>>,
     Path(id): Path<MangaId>,
 ) -> Result<impl IntoResponse, AppError> {
@@ -218,7 +219,7 @@ pub(super) async fn purge_trash_one_handler(
     tag = "library"
 )]
 pub(super) async fn purge_trash_all_handler(
-    _: AuthGuard<crate::permissions::guards::LibraryDelete>,
+    _: AuthGuard<crate::permissions::guards::ServerManage>,
     State(svc): State<Arc<dyn MangaDomain>>,
 ) -> Result<impl IntoResponse, AppError> {
     let purged = svc.purge_all_trash().await?;
@@ -290,12 +291,13 @@ pub(super) async fn clear_manga_cover_handler(
     tag = "manga"
 )]
 pub(super) async fn get_local_manga_details(
-    _: AuthGuard<crate::permissions::guards::LibraryView>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::LibraryView>,
     State(state): State<AppState>,
     Path(id): Path<MangaId>,
 ) -> Result<impl IntoResponse, AppError> {
     use crate::types::{MangaInfo, MangaStatus};
     let d = state.get_local_manga_details(id).await?;
+    let favourites = state.favourite_source_ids(user.id).await?;
     let cover_url = if d.manga.local_cover_path.is_some() {
         Some(local_cover_url(id, "lg", d.manga.cover_hash.as_deref()))
     } else {
@@ -336,7 +338,7 @@ pub(super) async fn get_local_manga_details(
     };
     Ok(Json(json!({
         "info":                        info,
-        "source":                      d.source,
+        "source":                      kani_app::SourceForUser::new(d.source, &favourites),
         "auto_download":               d.manga.auto_download,
         "auto_scan":                   d.auto_scan,
         "scanlator_mode":              d.manga.scanlator_mode,
@@ -1285,6 +1287,7 @@ mod tests {
             email: "test@example.com".into(),
             is_active: true,
             created_at: None,
+            totp_enabled: None,
             roles: vec![],
             password_hash: String::new(),
             change_id: vec![],
@@ -1373,16 +1376,25 @@ pub(super) async fn set_upgrade_auto_replace(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
-/// Replacing a held chapter moves the old file aside and re-queues the
-/// download, so this returns the download job id rather than a finished result.
+#[derive(serde::Deserialize)]
+pub(super) struct UpgradeChoice {
+    candidate: Option<ChapterId>,
+}
+
+/// Replacing a held chapter downloads the offered version first and only then sets the
+/// old file aside, so this returns the download job id rather than a finished result.
 #[utoipa::path(
     post, path = "/rest/chapters/{id}/upgrade",
-    params(("id" = i64, Path, description = "Chapter id")),
+    params(
+        ("id" = i64, Path, description = "Chapter id"),
+        ("candidate" = Option<i64>, Query, description = "The `candidate_chapter_id` to replace it with. Defaults to the first one offered"),
+    ),
     responses(
         (status = 200, description = "Upgrade accepted; responds with the id of the job that performs it"),
         (status = 401, description = "Not authenticated"),
         (status = 403, description = "Insufficient permissions"),
         (status = 404, description = "No upgrade is available for this chapter"),
+        (status = 409, description = "The chapter is already being downloaded"),
     ),
     security(("session" = [])),
     tag = "chapters"
@@ -1391,15 +1403,41 @@ pub(super) async fn apply_chapter_upgrade(
     AuthGuard(user, _): AuthGuard<crate::permissions::guards::LibraryManage>,
     State(state): State<AppState>,
     Path(chapter_id): Path<ChapterId>,
+    Query(choice): Query<UpgradeChoice>,
 ) -> Result<impl IntoResponse, AppError> {
     let job_id = state
         .service
-        .apply_upgrade(chapter_id, Some(user.id))
+        .apply_upgrade(chapter_id, choice.candidate, Some(user.id))
         .await?;
     Ok((
         StatusCode::ACCEPTED,
         Json(serde_json::json!({ "job_id": job_id })),
     ))
+}
+
+#[utoipa::path(
+    post, path = "/rest/chapters/{id}/put_back",
+    params(("id" = i64, Path, description = "The replaced chapter, or the one that replaced it")),
+    responses(
+        (status = 200, description = "The earlier copy is back; responds with the id of its chapter. The copy it takes the place of is kept in turn"),
+        (status = 401, description = "Not authenticated"),
+        (status = 403, description = "Insufficient permissions"),
+        (status = 404, description = "No earlier copy is kept"),
+        (status = 409, description = "The chapter is already being downloaded"),
+    ),
+    security(("session" = [])),
+    tag = "chapters"
+)]
+pub(super) async fn put_back_chapter(
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::LibraryManage>,
+    State(state): State<AppState>,
+    Path(chapter_id): Path<ChapterId>,
+) -> Result<impl IntoResponse, AppError> {
+    let restored = state
+        .service
+        .put_back_replaced(chapter_id, Some(user.id))
+        .await?;
+    Ok(Json(serde_json::json!({ "chapter_id": restored })))
 }
 
 #[utoipa::path(

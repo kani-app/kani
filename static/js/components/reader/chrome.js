@@ -48,9 +48,9 @@ export function createSidePanelHeader(container, { onBack, onSettings, onClose }
           <div class="flex items-center gap-1.5 min-w-0">
             <span class="text-sm font-medium text-text truncate">${title}</span>
           </div>
-          ${meta ? html`<span class="block text-xs text-muted truncate">${meta}</span>` : null}
+          ${meta ? html`<span class="block text-xs text-text-muted truncate">${meta}</span>` : null}
         </div>`
-      : html`<span class="flex-1 text-sm font-medium text-muted truncate">—</span>`;
+      : html`<span class="flex-1 text-sm font-medium text-text-muted truncate">—</span>`;
     return html`
       <${Fragment}>
         <${IconButton} icon=${iconChevronLeft} label=${t('reader.aria.back_to_manga')} onClick=${onBack} />

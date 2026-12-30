@@ -1,6 +1,4 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
+use crate::common;
 use common::{insert_manga, insert_source, test_service};
 use kani_app::ids::UserId;
 use kani_app::service::library::LibraryFilter;

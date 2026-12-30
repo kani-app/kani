@@ -283,6 +283,23 @@ job cannot override them locally.
 **Revalidate when.** rust-cache changes its key derivation, or a job adds a `CARGO_*`/`RUST*`
 variable.
 
+### GitHub deletes Actions caches that go unused for seven days
+
+**Constraint.** GitHub removes a cache nobody has read for seven days, and removes the least recently
+used ones once a repository passes its storage limit. A pull request can read only its own caches and
+those of its base and default branches.
+
+**Evidence.** Pull request 79 ran 18 days after the last push to `develop` and found no Rust, `kani-cli`
+or WASM cache. Its test job took 42.5 minutes, against 20 to 23 minutes for runs that found them.
+
+**Consequence.** After a quiet week, every open pull request builds from nothing until something is
+pushed to `develop`. No job fails.
+
+**Enforcement.** `cache-warmer.yml` also runs daily, on `develop`, which reads each cache or rebuilds it.
+
+**Revalidate when.** GitHub changes its cache retention or scoping, or the default branch is no longer
+`develop`.
+
 ### Compiling benchmarks under the bench profile is not a compile check
 
 **Constraint.** `[profile.bench]` inherits `[profile.release]`, so `cargo bench --no-run` rebuilds
@@ -317,11 +334,30 @@ guard performance.
 
 **Enforcement.** `bench.yml` emits libtest lines via `--output-format bencher`, feeds
 `benchmark-action/github-action-benchmark`, stores history on the `benchmarks` orphan branch
-because `gh-pages` belongs to mike, fails past a 150% regression, and names its target branch
+because `gh-pages` belongs to mike, fails when a result takes over twice as long as the one before
+(shared runners measured 2.49 to 3.63 ms with one compiler version), and names its target branch
 explicitly rather than relying on the default-branch checkout.
 
 **Revalidate when.** The benchmark set changes, the alert threshold proves too noisy for a shared
 runner, or documentation deployment stops using `gh-pages`.
+
+### A restored rust-cache leaves criterion folders without their files
+
+**Constraint.** rust-cache deletes the files under `target/criterion` before saving but keeps the
+folders. Criterion treats a `base` folder as an earlier result and prints an error when its files are
+missing.
+
+**Evidence.** From 2026-10-05 to 2026-12-28, all six benchmark runs that restored a cache failed with
+`No benchmark result was found`, and all seven that did not restore one passed. Deleting only the
+files reproduces it locally.
+
+**Consequence.** The error lands in the middle of the result line, so the comparison step cannot read
+it. `cargo bench` itself still exits 0.
+
+**Enforcement.** `bench.yml` deletes `target/criterion` before it runs the benchmarks. The history is on
+the `benchmarks` branch, so nothing is lost.
+
+**Revalidate when.** rust-cache stops pruning `target/criterion`, or criterion ignores empty folders.
 
 ### The release setup build must compile kani-cli exactly as `dist build` does
 
@@ -466,15 +502,17 @@ ranking changes.
 
 ### Chapter upgrades preserve the replaced archive
 
-**Constraint.** Applying an upgrade moves the held CBZ into `.replaced/` before clearing chapter
-metadata and queuing the replacement download. A cross-filesystem move falls back to copy-then-
-remove only after the copy succeeds.
+**Constraint.** An upgrade downloads and assembles the offered version in the staging directory while
+the held CBZ stays readable. The downloader then moves the held CBZ into `.replaced/` and the new one
+into place, and undoes the first move if the second fails. `replaced_chapters` records what was set
+aside for whom. A cross-filesystem move falls back to copy-then-remove only after the copy succeeds.
 
-**Consequence.** Deleting the held archive directly would make an upgrade irreversible if the new
-download failed or proved worse.
+**Consequence.** Moving or deleting the held archive earlier would leave the reader with nothing when
+the download fails. Purging goes by the time a file was set aside, so moving one there also updates its
+modification time.
 
-**Enforcement.** Upgrade integration tests require the old archive to survive in `.replaced/` and
-verify its retention purge separately.
+**Enforcement.** `replacement_tests` cover a failed download, a listing shorter than the one offered,
+putting the earlier copy back, and the retention purge.
 
 **Revalidate when.** Upgrade application, library paths, download replacement, trash retention, or
 recovery behavior changes.
@@ -522,6 +560,56 @@ facts that bound it, rather than asserting single-threadedness the harness does 
 
 **Revalidate when.** A third environment-mutating test appears, a test starts reading the
 environment concurrently, or the crates adopt a serialisation guard.
+
+### Test files belong to one binary per crate
+
+**Constraint.** `kani-app` and `kani-web` set `autotests = false` and compile their integration
+tests as modules of `tests/main.rs`. A new file runs only when it is listed there.
+`setup_flow_tests` stays separate because it changes process environment variables, which `cargo
+test` would share with every other test in the binary.
+
+**Evidence.** Rebuilding the `kani-app` tests took 191 seconds with 62 binaries and 165 seconds with
+one, on the same machine and settings.
+
+**Consequence.** A file missing from `main.rs` is not compiled, so its tests would silently stop
+running.
+
+**Enforcement.** `every_test_file_is_compiled` in each crate fails and names the missing file.
+
+**Revalidate when.** A test needs process-wide state, or another crate gains many test files.
+
+## Compile time
+
+### Background jobs do not use async_trait
+
+**Constraint.** `BackgroundJob::run` returns `impl Future + Send`, and implementations write a plain
+`async fn`. `#[async_trait]` adds a `Self: 'async_trait` condition to each implementation. The
+compiler caches a `Send` proof per set of conditions, so it proved again for every job that
+`AppService` and everything it holds can move between threads.
+
+**Evidence.** A compiler self-profile of `kani-app` attributed 68 of about 100 seconds to those
+proofs, and 14 seconds after the change. Rebuilding the tests dropped from 165 to 62 seconds.
+
+**Consequence.** An `#[async_trait]` method that awaits `AppService` calls costs about a second of
+compile time or more. Use it only where a trait object is needed.
+
+**Enforcement.** None. `ErasedJob` is the single trait-object form of a job.
+
+**Revalidate when.** The compiler's trait solver changes, or a self-profile shows
+`evaluate_obligation` near the top again.
+
+### Password hashing and WASM compilation are optimised in development builds
+
+**Constraint.** `Cargo.toml` sets `opt-level = 2` for the password hashing and Cranelift packages in
+the dev profile, which the test profile inherits.
+
+**Evidence.** On four threads the `kani-app` tests ran in 59 seconds before and 26 after.
+
+**Consequence.** A build without a cache compiles those packages more slowly.
+
+**Enforcement.** None. A renamed package makes Cargo warn that the profile matches nothing.
+
+**Revalidate when.** Wasmtime or the hashing dependency changes its package layout.
 
 ## Browser-driven layout checks
 

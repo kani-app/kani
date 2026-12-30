@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! End-to-end functional parity for a live YAML source over the solver path.
 //!
 //! This drives a real extension YAML through Kani's own pipeline — endpoint

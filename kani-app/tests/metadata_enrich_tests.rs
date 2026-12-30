@@ -1,10 +1,8 @@
-#![allow(clippy::unwrap_used)]
-
 //! Metadata-provider enrichment fills gaps from a
 //! provider; it must never overwrite what the user typed, and a provider that
 //! fails must leave the manga exactly as it was.
 
-mod common;
+use crate::common;
 use common::{insert_manga, insert_source, insert_user, test_service};
 
 async fn description(

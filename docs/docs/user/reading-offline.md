@@ -35,8 +35,10 @@ Sign-out clears account-sensitive cached state. Do not rely on browser cache as 
 
 ## OPDS clients
 
+If you use two-factor authentication, readers must sign in with an OPDS token, not your password.
+
 Kani exposes an OPDS catalogue for compatible reader applications. Create an OPDS client token
-under **Settings → Clients** and use the URL shown there. Reader tokens are deliberately distinct
+under **Settings → Clients & API tokens** and use the URL shown there. Reader tokens are deliberately distinct
 from general API tokens and are limited to OPDS use.
 
 An OPDS token's effective access is intersected with the permissions its owner currently holds.

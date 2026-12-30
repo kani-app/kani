@@ -20,7 +20,6 @@ impl Default for AutoScanJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for AutoScanJob {
     const JOB_TYPE: &'static str = "auto_scan";
     type Output = ();

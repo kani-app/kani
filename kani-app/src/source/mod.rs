@@ -1,6 +1,5 @@
 //! Unified source backend over compiled WASM components and interpreted YAML extensions.
 
-pub mod loader;
 pub mod registry;
 pub mod signing;
 pub mod wasm_source;

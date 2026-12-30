@@ -37,6 +37,7 @@ pub fn router() -> Router<AppState> {
             "/admin/users/{id}/password-reset",
             post(admin_trigger_password_reset_handler),
         )
+        .route("/admin/users/{id}/totp", delete(admin_reset_totp))
         .route(
             "/admin/credentials/status",
             get(get_credential_encryption_status_handler),
@@ -723,6 +724,39 @@ pub(super) async fn admin_send_test_email(
 }
 
 #[utoipa::path(
+    delete, path = "/rest/admin/users/{id}/totp",
+    params(("id" = i64, Path, description = "User ID")),
+    responses(
+        (status = 204, description = "Two-factor authentication switched off for the user"),
+        (status = 401, description = "Not authenticated"),
+        (status = 403, description = "Admin permission required"),
+        (status = 404, description = "User not found, or two-factor authentication is not on"),
+    ),
+    security(("session" = [])),
+    tag = "admin"
+)]
+pub(super) async fn admin_reset_totp(
+    AuthGuard(admin, _): AuthGuard<crate::permissions::guards::UserManage>,
+    State(state): State<AppState>,
+    Path(user_id): Path<UserId>,
+) -> Result<impl IntoResponse, AppError> {
+    if !state.reset_totp(user_id).await? {
+        return Err(AppError::NotFound(
+            "Two-factor authentication is not on for this user".into(),
+        ));
+    }
+    state
+        .audit(
+            Some(admin.id),
+            "admin.user.totp_reset",
+            None,
+            Some(json!({ "user_id": user_id })),
+        )
+        .await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
     post, path = "/rest/admin/users/{id}/password-reset",
     params(("id" = i64, Path, description = "User ID")),
     responses(
@@ -1152,10 +1186,11 @@ pub(super) async fn path_migrate_estimate_handler(
     State(state): State<AppState>,
     Json(body): Json<crate::models::PathMigrateBody>,
 ) -> Result<impl IntoResponse, AppError> {
-    use kani_app::service::path_migration;
     let current = resolve_path_field(&state, &body.field).await?;
     let new = std::path::PathBuf::from(&body.new_path);
-    let estimate = path_migration::estimate_path_migration(&current, &new).await?;
+    let estimate = state
+        .estimate_path_migration(&body.field, &current, &new)
+        .await?;
     Ok(Json(crate::models::PathMigrateEstimateResponse {
         current_bytes: estimate.current_bytes,
         available_bytes: estimate.available_bytes,
@@ -1185,7 +1220,9 @@ pub(super) async fn path_migrate_handler(
     let current = resolve_path_field(&state, &body.field).await?;
     let new = std::path::PathBuf::from(&body.new_path);
 
-    let estimate = path_migration::estimate_path_migration(&current, &new).await?;
+    let estimate = state
+        .estimate_path_migration(&body.field, &current, &new)
+        .await?;
     if !estimate.can_migrate {
         return Err(AppError::ValidationError(
             estimate

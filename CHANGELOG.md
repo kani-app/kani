@@ -6,6 +6,191 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-30
+
+### Security
+
+- **Two-factor authentication is now asked for when signing in.** Accounts that have it on need a code from
+  their authenticator app, or a backup code, as well as their password. OPDS readers on those accounts must
+  use an OPDS token instead of the password.
+- Restoring a backup merges by default in the web interface and includes reading progress. Restoring
+  settings or extension repositories, and replacing the library, need an administrator.
+- Only an administrator can delete series from the trash for good. Everyone can still restore them.
+- An extension that asks to contact any website no longer runs until someone who may install sources
+  allows it. This is enforced by the server, and also applies when an update first asks for it.
+  Sources that were already on stay approved.
+- Replacing a source with one from a different author, or with an unsigned file, now needs
+  confirmation. The API answers `428` with the code `author_changed` until the request is repeated
+  with `confirm_author`.
+
+### Added
+
+- An administrator can reset a user's two-factor authentication under Accounts, and `kani-web
+  --reset-two-factor USERNAME` does it from the server.
+- The library's Source filter lists removed sources that still have series, and can show the series of
+  every removed source at once.
+- Every source shows its status: on, off, needs approval, or failed with the reason.
+- `POST /rest/sources/{id}/approve_unrestricted`. Sources in the API now include `status` and
+  `load_error`, and installing, updating, enabling and reloading a source return its `status`.
+- Kani checks extension repositories for updates once a day. Sources with a newer version are marked in
+  the source list and can be updated from their Settings tab. Nothing is installed automatically.
+- A source's Settings tab shows which repository it was installed from. Sources in the API now include
+  `origin`, `author_key`, `available_version` and `available_repo_id`.
+- `POST /rest/chapters/download` and `POST /rest/chapters/delete_downloads` act on many chapters in one
+  request and report how many were done, skipped and failed.
+- **Put back the earlier copy** in a chapter's menu undoes a replacement until the trash is purged. In the
+  API: `POST /rest/chapters/{id}/put_back`, and `has_earlier_copy` on chapters.
+- `POST /rest/chapters/{id}/upgrade` accepts `candidate`, the offered chapter to use. The page list of a
+  chapter includes `version`; a page requested with it as `v` can be cached for good.
+
+### Changed
+
+- **Refresh all** in the library is now **Refresh details**. It updates covers, titles and descriptions
+  and leaves looking for new chapters to a scan.
+- The comparison shown before replacing a chapter no longer has explanatory notes under it.
+- Downloads from a source that refuses access now wait and are tried again after two minutes. Before,
+  every queued download from that source failed at once.
+- Installing or replacing an extension by hand is now recorded in the audit log and shows up at once
+  on other open pages, as repository installs already did.
+- While `KANI_LIBRARY_DIR` is set, as it is in the Docker image, the library folder can no longer be
+  changed in Kani. The change was undone at the next start. Settings in the API include
+  `library_path_fixed`.
+- **For extension authors:** a `404`, or any other status outside `2xx`, is now a failure. It used to be read
+  as an empty page. A `404` on a later page of a list still means the list has ended. A site that answers
+  `404` for "no results" needs an `on_status` hook that returns `proceed()`.
+- Installing a changed file under the same version now clears what the source's hooks had cached.
+
+### Deprecated
+
+- Changing a source's `name` or `version` through `PATCH /rest/sources/{id}`. It still works in 1.x and
+  is removed in 2.0.
+
+### Fixed
+
+- A source whose site had moved or refused Kani showed an empty list or "Internal server error". The page now
+  says what went wrong.
+- Opening a source's page reset its error count in Sources health, even when nothing had been loaded from the
+  site.
+- After repeated failures a source stayed blocked for up to two minutes, even after installing a fixed version
+  or reloading it. Both now lift the block.
+- `kani-cli keygen` replaced an existing private key without asking. It now refuses.
+- `kani-cli build kani-example`, the first command in the Rust guide, answered "extension not found".
+- Replacing a chapter gave up the copy you had before the new one was downloaded. If that failed, the
+  chapter was gone. Your copy now stays readable until the new one is complete.
+- Replacing a chapter with your preferred group's version downloaded the same group's version again.
+- After a replacement, the browser could keep showing the old pages.
+- Two groups' versions of the same chapter could be saved to the same file, so downloading one overwrote
+  the other.
+- A chapter interrupted while being written to disk could leave a damaged file under its final name.
+- "Save for offline" stored no pages for a chapter whose page count was not known.
+- In Scroll and Webtoon mode, a chapter opened at the top instead of the page you had reached, and your
+  place was then overwritten. Jumping to a page or changing the mode also returned to the top.
+- A chapter read to its end by scrolling was not always marked as read.
+- A page turned just before closing or leaving the reader was not saved.
+- "Mark as unread from here" cleared the chapters before the one you chose. It now clears that chapter and the
+  later ones. In the API: `POST /rest/manga/{id}/chapters/mark_from`.
+- In the light theme, the reader's messages were nearly invisible on its black background.
+- On a phone, **Upgrade** and **Assign volume** in the chapter list did nothing.
+- On a phone, the navigation bar covered the buttons of some dialogs.
+- On a phone, a series with a long title scrolled down by itself when it was opened.
+- The reason for an upgrade was shown as an internal name instead of a sentence.
+- New chapters found by a manual scan are downloaded when automatic download is on, as those found by a
+  scheduled scan already were.
+- "Refresh all" stored new chapters without listing them under Updates.
+- After importing a library from Mihon, every existing chapter was listed as new.
+- If adding a series stopped partway, a later scan could miss the remaining chapters or announce old ones
+  as new.
+- "Select all" on a series selected every chapter, but Download and Delete acted only on the ones already
+  loaded on the page.
+- Bulk actions in the library reported success for series that had failed.
+- Cancelling the window that offers to move the library still changed the library folder. It now
+  changes nothing.
+- Moving the library is refused when the new folder already has files in it or contains the current
+  library. A move that fails removes only what it copied, and downloads wait until it is finished.
+- Repairing the library while its folder was missing or empty marked every chapter as not downloaded.
+  It now stops and says why.
+- The library check listed files of series in the trash, and copies set aside by a replacement, as
+  orphaned files that could be deleted.
+- New two-factor backup codes can be generated, and a backup code can switch two-factor authentication off.
+- Restoring a backup brings back series whose titles resemble each other, can leave repositories out, and no
+  longer marks read chapters as unread.
+- A source used a setting's default only after someone saved it, although the settings page already showed
+  it. Defaults now apply from the start.
+- `$pref:key$` in a YAML extension's requests is filled in. It was sent as written. A key the extension
+  does not declare is refused by `validate` and `check`.
+- `kani-cli repl request` and `repl record` send what the server would: composite ids, preferences and
+  request bodies were left out. `--pref key=value` sets a preference.
+- In YAML extensions, `.map()`, `.join()` and the other list operations read a missing or `null` value as
+  an empty list. One title without an artist could make the whole request fail.
+- Chapter lists of several thousand entries could fail with `limit:max_iterations`. The limit now grows
+  with the number of rows.
+- Queued downloads start as soon as the previous one ends. Each used to wait up to 10 seconds, and one
+  busy source held up the downloads and scans of every other source.
+- Opening a chapter that is queued for download waits for it, and moves it to the front of the queue.
+  It used to say "No pages found". A chapter that cannot be loaded now says so and offers a retry.
+- The Read button on a series says "Start Reading" or "Continue Reading" again.
+- On a phone, a series no longer lists its chapters twice.
+- Scan on a series page waits for the scan and shows what it found. It always said there were no new
+  chapters, and new ones appeared only after a reload.
+- Your place in a chapter is saved at once. For up to 5 seconds it was missing from the rest of Kani, so
+  Read could take you back to an earlier page.
+- Failed downloads are listed on the Downloads page with their reason and a Retry button.
+- `kani-web --help` and `--version` print and exit. They used to start the server, as did any mistyped
+  argument; unknown arguments are now refused.
+- Favourite sources are kept per user. Marking one changed it for everyone, including which sources
+  their searches covered. Everyone starts with the current favourites. Search covers every enabled
+  source until you have a favourite.
+- "Trust new key" now works when an extension repository changes its key. Before, the only way was to
+  remove the repository and add it again.
+- Restoring a backup could leave an extension repository unusable until Kani was restarted.
+- The Updates page and the list of orphaned series included series in the trash.
+- Removing a series from the orphaned list said it was permanent. It moves to the trash, as it does
+  elsewhere, and can now be undone.
+- The repository page did not recognise an installed source whose name differed from its id.
+- The setup wizard suggested `/library` even when another folder was configured, and continued to the
+  next step when saving the folder failed.
+- "What's new" opened on a brand new install.
+- When many downloads ran at once, Kani could mark running ones as not downloaded and skip their
+  "chapter downloaded" webhooks. Re-downloading a chapter with a different number of pages could also
+  leave your reading position in the wrong place.
+- An extension's rate limit applied only after a restart, and switching the source off and on removed
+  it. It now applies as soon as the source runs, and an update that changes it takes effect at once.
+- Switching on a source did not check its Kani version, required capabilities or hooks, so it could
+  run until the next restart and then stop.
+- Global search kept using a source's old filter defaults after an update.
+- A Mihon import could not match a source installed since the last restart.
+- Extension files placed on disk had no icon, description or languages.
+- Two manual installs of the same extension at the same moment could fail or lose its file.
+- Updating a source that was switched off switched it back on.
+- A source that failed to load at startup was switched off for good, even after its file was fixed.
+  It now stays on, is shown as failed, and is tried again at the next start. The upgrade switches
+  these sources back on; one that you had switched off yourself while it was broken comes back too.
+- One broken WASM file stopped the startup scan before it reached the remaining extensions.
+- A failed attempt to switch a source on was saved as on, and the page showed no error.
+- The preferences of a YAML source could not be opened while it was switched off.
+- A deleted YAML source came back, switched off, at the next restart. Deleting a source now removes
+  its file in either format, and startup no longer brings a deleted source back.
+- Installing a source with the id of a deleted one gave it the deleted source's local network access,
+  preferences and other settings. Deleting a source now clears them, and the upgrade clears them for
+  sources that are already deleted.
+- If a source's file could not be removed, the source kept running and could not be deleted again.
+  It now stays listed, with the error shown, until the delete succeeds.
+- Turning off a source removed the rate limit of every other source on the same domain.
+- A reinstall that Kani finished after a crash left the source switched off.
+- A series moved off a deleted source, or whose deleted source was reinstalled, stayed marked as
+  orphaned. Scheduled scans, scan all, refresh all and duplicate detection skipped it, so new
+  chapters were missed. Kani now works this out from the source itself, which also corrects series
+  that were already marked wrongly.
+- Importing a Mihon or Tachiyomi backup waited up to 30 seconds for every cover it could not fetch.
+  Covers are now downloaded in the background after the import.
+- The library showed a series' old source status for up to 30 seconds after a source was deleted or
+  reinstalled, or the series was migrated.
+- A chapter could not be downloaded again, with "already downloaded or in progress", after its
+  download was cancelled while waiting or paused, or failed because the source was turned off,
+  removed or temporarily paused after errors. The same happened to chapters of a "download all" that
+  Kani was stopped in the middle of. Chapters that are already stuck are released at the next start.
+- A download that fails before it starts now shows as failed on the chapter.
+
 ## [1.1.0] - 2026-12-11
 
 ### Added

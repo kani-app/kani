@@ -1,10 +1,8 @@
-#![allow(clippy::unwrap_used)]
-
 //! A re-download that splits a chapter differently moves every saved reading
 //! position onto the new page count, rather than leaving readers on a page that
 //! no longer holds what they read.
 
-mod common;
+use crate::common;
 use common::{insert_chapter, insert_manga, insert_source, insert_user, test_service};
 use kani_app::ids::{ChapterId, MangaId, UserId};
 use kani_app::service::AppService;

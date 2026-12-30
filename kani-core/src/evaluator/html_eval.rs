@@ -135,6 +135,7 @@ async fn extract_html_with_doc(
     if container_elements.len() > max_rows {
         return Err(format!("limit:max_list_size:{max_rows}"));
     }
+    state.eval_budget.allow_rows(container_elements.len());
 
     let mut scalars = serde_json::Map::new();
     for scalar in &blueprint.scalars {
@@ -467,6 +468,7 @@ pub async fn extract_html_paginated(
                 .push((pagination.offset_param.clone(), offset_value));
         }
 
+        state.past_first_page |= current_chunk_offset > 0;
         let chunk_result = extract_html(state, None, &chunk_bp).await?;
 
         let empty = vec![];

@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT source_id, source_manga_id, chapters_listed AS listed FROM manga WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "source_id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "source_manga_id",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "listed",
+        "ordinal": 2,
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f3c324f722185a7ec99455a6a06e23ee6ad6e196c8f4506875e81dff5f7732d1"
+}

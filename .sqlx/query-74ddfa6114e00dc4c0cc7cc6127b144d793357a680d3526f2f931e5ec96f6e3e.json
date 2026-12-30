@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM replaced_chapters WHERE chapter_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "74ddfa6114e00dc4c0cc7cc6127b144d793357a680d3526f2f931e5ec96f6e3e"
+}

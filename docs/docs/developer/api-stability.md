@@ -9,6 +9,9 @@ quality: an unstable endpoint may be entirely reliable and still move without no
 optional response fields. It may not remove or repurpose an existing field, change a status code,
 change a default, or move to another path. Breaking any of those requires a major version.
 
+**Security fixes are the exception.** A fix for a security problem may refuse a request that used to
+succeed, or ask for something more, in a minor or patch release. The changelog lists it under Security.
+
 **Unstable.** No compatibility promise. The operation may change shape, move, or disappear in any
 release, including a patch. Build against it only if you are prepared to track releases.
 
@@ -38,6 +41,15 @@ The single source of truth is `UNSTABLE_PREFIXES` in `kani-web/src/openapi.rs`.
 `kani-web/tests/openapi_coverage_tests.rs` fails the build if an operation carries no tier, if an
 administrative or internal route is marked stable, or if the tier is absent from the serialised
 document.
+
+### Deprecated
+
+These still work in every 1.x release and are removed in 2.0. The OpenAPI document marks them as
+deprecated.
+
+| Operation | Deprecated | Instead |
+| --- | --- | --- |
+| `PATCH /rest/sources/{id}` | `name` and `version` | Update the extension. Renaming a source here cuts it off from its extension file. |
 
 ## OPDS
 
@@ -71,7 +83,7 @@ that works with no server at all:
 
 ```text
 kani-cli new        kani-cli validate    kani-cli archive-verify
-kani-cli generate   kani-cli build
+kani-cli generate   kani-cli build       kani-cli check
 ```
 
 `archive-verify` is stable because it re-hashes every file `ARCHIVE.json` claims and exits
@@ -87,7 +99,7 @@ open, and its `--help` text is marked `[unstable]`:
 | `keygen`, `publish`, `repo` | Complete and tested, but the extension-repository hosting model is not settled. Promote them as one group once an index is actually served. |
 | `dsl`, `repl` | Print or manipulate internal representations such as the `Expr` AST, which is not a published schema. |
 | `manifest`, `quality`, `probe`, `phash-compare` | Diagnostics. `ChapterManifest` is itself a frozen schema, but the command's presentation of it is not. |
-| `backup-verify` | Reads the archive's `VERSION`, refuses a backup written by a newer build, prints entry counts, and directs the operator to Settings → Storage or `/rest/library/restore`. It restores nothing. Named `rollback` until 1.0; the old name is reserved for a command that actually rolls back, which needs the deferred `kani-cli` async restructure. |
+| `backup-verify` | Reads the archive's `VERSION`, refuses a backup written by a newer build, prints entry counts, and directs the operator to Settings → Library or `/rest/library/restore`. It restores nothing. Named `rollback` until 1.0; the old name is reserved for a command that actually rolls back, which needs the deferred `kani-cli` async restructure. |
 
 The list is `STABLE_COMMANDS` in `kani-cli/src/commands/mod.rs`, checked against the help clap
 renders by `kani-cli/tests/command_stability_tests.rs`.

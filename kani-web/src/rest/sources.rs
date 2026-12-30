@@ -1,6 +1,8 @@
 //! Extension source management & browsing routes.
 
 use super::*;
+use kani_app::SourceForUser;
+use kani_app::service::repos::Installer;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -20,6 +22,10 @@ pub fn router() -> Router<AppState> {
         .route("/sources/yaml", post(install_yaml))
         .route("/sources/yaml/fetch", post(fetch_yaml))
         .route("/sources/{id}/reload", post(reload_source_handler))
+        .route(
+            "/sources/{id}/approve_unrestricted",
+            post(approve_unrestricted),
+        )
         .route(
             "/sources/{id}/download-concurrency",
             put(set_download_concurrency),
@@ -95,6 +101,7 @@ pub fn router() -> Router<AppState> {
 
 #[utoipa::path(
     get, path = "/rest/sources",
+    params(SourceListQuery),
     responses(
         (status = 200, description = "All installed sources"),
         (status = 401, description = "Not authenticated"),
@@ -103,10 +110,29 @@ pub fn router() -> Router<AppState> {
     tag = "sources"
 )]
 pub(super) async fn list_sources(
-    _: AuthGuard<crate::permissions::guards::SourceBrowse>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceBrowse>,
     State(svc): State<Arc<dyn SourceDomain>>,
+    Query(query): Query<SourceListQuery>,
 ) -> Result<impl IntoResponse, AppError> {
-    Ok(Json(svc.list_sources().await?))
+    let sources = if query.include_removed {
+        svc.list_sources_including_removed().await?
+    } else {
+        svc.list_sources().await?
+    };
+    let favourites = svc.favourite_source_ids(user.id).await?;
+    let sources: Vec<_> = sources
+        .into_iter()
+        .map(|source| SourceForUser::new(source, &favourites))
+        .collect();
+    Ok(Json(sources))
+}
+
+#[derive(Default, serde::Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(super) struct SourceListQuery {
+    /// Also list removed sources that still have series in the library.
+    #[serde(default)]
+    include_removed: bool,
 }
 
 #[utoipa::path(
@@ -162,7 +188,7 @@ pub(super) async fn list_metadata_providers(
 #[derive(serde::Serialize)]
 struct SourceDetail {
     #[serde(flatten)]
-    source: kani_shared::types::Source,
+    source: SourceForUser,
     #[serde(skip_serializing_if = "Option::is_none")]
     backend: Option<&'static str>,
 }
@@ -179,7 +205,7 @@ struct SourceDetail {
     tag = "sources"
 )]
 pub(super) async fn get_source(
-    _: AuthGuard<crate::permissions::guards::SourceBrowse>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceBrowse>,
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<impl IntoResponse, AppError> {
@@ -202,6 +228,8 @@ pub(super) async fn get_source(
             None
         }
     };
+    let favourites = state.favourite_source_ids(user.id).await?;
+    let source = SourceForUser::new(source, &favourites);
     Ok(Json(SourceDetail { source, backend }))
 }
 
@@ -373,19 +401,21 @@ pub(super) async fn set_local_hosts(
 
 #[utoipa::path(
     post, path = "/rest/sources/{id}/wasm",
-    params(("id" = i64, Path, description = "Source ID")),
+    params(("id" = i64, Path, description = "Source ID"), AuthorConfirmation),
     request_body(content = inline(serde_json::Value), description = "Multipart form with WASM file field", content_type = "multipart/form-data"),
     responses(
         (status = 200, description = "WASM installed successfully"),
         (status = 401, description = "Not authenticated"),
         (status = 403, description = "Insufficient permissions"),
+        (status = 428, description = "The installed source has a different author; repeat with `confirm_author` set to the returned `offered_author`"),
     ),
     security(("session" = [])),
     tag = "sources"
 )]
 pub(super) async fn upload_wasm(
-    _: AuthGuard<crate::permissions::guards::SourceInstall>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceInstall>,
     State(state): State<AppState>,
+    Query(confirmation): Query<AuthorConfirmation>,
     Path(id): Path<i64>,
     mut multipart: Multipart,
 ) -> Result<impl IntoResponse, AppError> {
@@ -396,8 +426,26 @@ pub(super) async fn upload_wasm(
     }
     state.get_source(id).await?;
     let bytes = read_wasm_field(&mut multipart).await?;
-    state.update_wasm_source(id, bytes.as_ref()).await?;
-    Ok(StatusCode::OK)
+    state
+        .update_wasm_source(id, bytes.as_ref(), confirmation.by(user.id))
+        .await?;
+    source_state(&state, id).await
+}
+
+#[derive(serde::Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(super) struct AuthorConfirmation {
+    /// The `offered_author` from a 428 response, to let that author replace the source.
+    confirm_author: Option<String>,
+}
+
+impl AuthorConfirmation {
+    fn by(self, user_id: kani_app::ids::UserId) -> Installer {
+        Installer {
+            user_id: Some(user_id),
+            confirm_author: self.confirm_author,
+        }
+    }
 }
 
 async fn read_wasm_field(multipart: &mut Multipart) -> Result<bytes::Bytes, AppError> {
@@ -422,19 +470,22 @@ async fn read_wasm_field(multipart: &mut Multipart) -> Result<bytes::Bytes, AppE
 
 #[utoipa::path(
     post, path = "/rest/sources/wasm",
+    params(AuthorConfirmation),
     request_body(content = inline(serde_json::Value), description = "Multipart form with WASM file field", content_type = "multipart/form-data"),
     responses(
         (status = 200, description = "WASM extension installed; returns its source ID"),
         (status = 401, description = "Not authenticated"),
         (status = 403, description = "Insufficient permissions"),
         (status = 400, description = "Invalid WASM extension"),
+        (status = 428, description = "The installed source has a different author; repeat with `confirm_author` set to the returned `offered_author`"),
     ),
     security(("session" = [])),
     tag = "sources"
 )]
 pub(super) async fn install_wasm(
-    _: AuthGuard<crate::permissions::guards::SourceInstall>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceInstall>,
     State(state): State<AppState>,
+    Query(confirmation): Query<AuthorConfirmation>,
     mut multipart: Multipart,
 ) -> Result<impl IntoResponse, AppError> {
     if !crate::SOURCE_INSTALL_ALLOWED.load(std::sync::atomic::Ordering::Relaxed) {
@@ -443,25 +494,30 @@ pub(super) async fn install_wasm(
         ));
     }
     let bytes = read_wasm_field(&mut multipart).await?;
-    let id = state.install_wasm_source(bytes.as_ref()).await?;
-    Ok(Json(json!({ "id": id })))
+    let id = state
+        .install_wasm_source(bytes.as_ref(), confirmation.by(user.id))
+        .await?;
+    source_state(&state, id).await
 }
 
 #[utoipa::path(
     post, path = "/rest/sources/wasm/fetch",
+    params(AuthorConfirmation),
     request_body = FetchWasmRequest,
     responses(
         (status = 200, description = "WASM fetched from URL and installed; returns its source ID"),
         (status = 401, description = "Not authenticated"),
         (status = 403, description = "Insufficient permissions"),
         (status = 400, description = "Invalid WASM extension"),
+        (status = 428, description = "The installed source has a different author; repeat with `confirm_author` set to the returned `offered_author`"),
     ),
     security(("session" = [])),
     tag = "sources"
 )]
 pub(super) async fn install_wasm_from_url(
-    _: AuthGuard<crate::permissions::guards::SourceInstall>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceInstall>,
     State(state): State<AppState>,
+    Query(confirmation): Query<AuthorConfirmation>,
     ValidatedJson(payload): ValidatedJson<FetchWasmRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     if !crate::SOURCE_INSTALL_ALLOWED.load(std::sync::atomic::Ordering::Relaxed) {
@@ -471,25 +527,29 @@ pub(super) async fn install_wasm_from_url(
     }
     let response = state.proxy_client.safe_get(&payload.url, None).await?;
     let bytes = response.bytes_limited(MAX_WASM_BYTES).await?;
-    let id = state.install_wasm_source(&bytes).await?;
-    Ok(Json(json!({ "id": id })))
+    let id = state
+        .install_wasm_source(&bytes, confirmation.by(user.id))
+        .await?;
+    source_state(&state, id).await
 }
 
 #[utoipa::path(
     post, path = "/rest/sources/{id}/wasm/fetch",
-    params(("id" = i64, Path, description = "Source ID")),
+    params(("id" = i64, Path, description = "Source ID"), AuthorConfirmation),
     request_body = FetchWasmRequest,
     responses(
         (status = 200, description = "WASM fetched from URL and installed"),
         (status = 401, description = "Not authenticated"),
         (status = 403, description = "Insufficient permissions"),
+        (status = 428, description = "The installed source has a different author; repeat with `confirm_author` set to the returned `offered_author`"),
     ),
     security(("session" = [])),
     tag = "sources"
 )]
 pub(super) async fn fetch_wasm(
-    _: AuthGuard<crate::permissions::guards::SourceInstall>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceInstall>,
     State(state): State<AppState>,
+    Query(confirmation): Query<AuthorConfirmation>,
     Path(id): Path<i64>,
     ValidatedJson(payload): ValidatedJson<FetchWasmRequest>,
 ) -> Result<impl IntoResponse, AppError> {
@@ -504,26 +564,31 @@ pub(super) async fn fetch_wasm(
 
     let bytes = response.bytes_limited(MAX_WASM_BYTES).await?;
 
-    state.update_wasm_source(id, &bytes).await?;
+    state
+        .update_wasm_source(id, &bytes, confirmation.by(user.id))
+        .await?;
 
-    Ok(StatusCode::OK)
+    source_state(&state, id).await
 }
 
 #[utoipa::path(
     post, path = "/rest/sources/yaml",
+    params(AuthorConfirmation),
     request_body = InstallYamlRequest,
     responses(
         (status = 200, description = "Interpreted-YAML extension installed"),
         (status = 401, description = "Not authenticated"),
         (status = 403, description = "Insufficient permissions"),
         (status = 400, description = "Invalid YAML extension"),
+        (status = 428, description = "The installed source has a different author; repeat with `confirm_author` set to the returned `offered_author`"),
     ),
     security(("session" = [])),
     tag = "sources"
 )]
 pub(super) async fn install_yaml(
-    _: AuthGuard<crate::permissions::guards::SourceInstall>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceInstall>,
     State(state): State<AppState>,
+    Query(confirmation): Query<AuthorConfirmation>,
     ValidatedJson(payload): ValidatedJson<InstallYamlRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     if !crate::SOURCE_INSTALL_ALLOWED.load(std::sync::atomic::Ordering::Relaxed) {
@@ -531,27 +596,30 @@ pub(super) async fn install_yaml(
             "Source installation is disabled by the administrator".into(),
         ));
     }
-    state
-        .install_yaml_source(payload.content.as_bytes())
+    let id = state
+        .install_yaml_source(payload.content.as_bytes(), confirmation.by(user.id))
         .await?;
-    Ok(StatusCode::OK)
+    source_state(&state, id).await
 }
 
 #[utoipa::path(
     post, path = "/rest/sources/yaml/fetch",
+    params(AuthorConfirmation),
     request_body = FetchYamlRequest,
     responses(
         (status = 200, description = "YAML fetched from URL and installed"),
         (status = 401, description = "Not authenticated"),
         (status = 403, description = "Insufficient permissions"),
         (status = 400, description = "Invalid YAML extension"),
+        (status = 428, description = "The installed source has a different author; repeat with `confirm_author` set to the returned `offered_author`"),
     ),
     security(("session" = [])),
     tag = "sources"
 )]
 pub(super) async fn fetch_yaml(
-    _: AuthGuard<crate::permissions::guards::SourceInstall>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceInstall>,
     State(state): State<AppState>,
+    Query(confirmation): Query<AuthorConfirmation>,
     ValidatedJson(payload): ValidatedJson<FetchYamlRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     if !crate::SOURCE_INSTALL_ALLOWED.load(std::sync::atomic::Ordering::Relaxed) {
@@ -561,8 +629,10 @@ pub(super) async fn fetch_yaml(
     }
     let response = state.proxy_client.safe_get(&payload.url, None).await?;
     let bytes = response.bytes_limited(MAX_WASM_BYTES).await?;
-    state.install_yaml_source(&bytes).await?;
-    Ok(StatusCode::OK)
+    let id = state
+        .install_yaml_source(&bytes, confirmation.by(user.id))
+        .await?;
+    source_state(&state, id).await
 }
 
 #[utoipa::path(
@@ -582,7 +652,37 @@ pub(super) async fn reload_source_handler(
     Path(id): Path<i64>,
 ) -> Result<impl IntoResponse, AppError> {
     state.reload_source(id).await?;
-    Ok(StatusCode::OK)
+    source_state(&state, id).await
+}
+
+async fn source_state(state: &AppState, id: i64) -> Result<Json<serde_json::Value>, AppError> {
+    let source = state.service.get_source(id).await?;
+    Ok(Json(json!({ "id": id, "status": source.status })))
+}
+
+#[utoipa::path(
+    post, path = "/rest/sources/{id}/approve_unrestricted",
+    params(("id" = i64, Path, description = "Source ID")),
+    responses(
+        (status = 200, description = "Unrestricted access approved; returns the source's status"),
+        (status = 400, description = "The source does not ask for unrestricted access"),
+        (status = 401, description = "Not authenticated"),
+        (status = 403, description = "Insufficient permissions"),
+        (status = 404, description = "Source not found"),
+    ),
+    security(("session" = [])),
+    tag = "sources"
+)]
+pub(super) async fn approve_unrestricted(
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceInstall>,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<impl IntoResponse, AppError> {
+    state
+        .service
+        .approve_unrestricted_access(id, user.id)
+        .await?;
+    source_state(&state, id).await
 }
 
 #[utoipa::path(
@@ -858,7 +958,8 @@ pub(super) async fn toggle_source_enabled(
     Json(body): Json<ToggleEnabledRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     svc.toggle_source_enabled(source_id, body.enabled).await?;
-    Ok(Json(json!({})))
+    let source = svc.get_source(source_id).await?;
+    Ok(Json(json!({ "id": source_id, "status": source.status })))
 }
 
 #[utoipa::path(
@@ -866,19 +967,19 @@ pub(super) async fn toggle_source_enabled(
     params(("id" = i64, Path, description = "Source ID")),
     request_body = ToggleFavouritedRequest,
     responses(
-        (status = 200, description = "Source favourite state toggled"),
+        (status = 200, description = "Favourite set or cleared for the signed-in user"),
         (status = 401, description = "Not authenticated"),
     ),
     security(("session" = [])),
     tag = "sources"
 )]
 pub(super) async fn toggle_source_favourite(
-    _: AuthGuard<crate::permissions::guards::SourceBrowse>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceBrowse>,
     State(svc): State<Arc<dyn SourceDomain>>,
     Path(source_id): Path<i64>,
     Json(body): Json<ToggleFavouritedRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    svc.toggle_source_favourite(source_id, body.favourited)
+    svc.toggle_source_favourite(user.id, source_id, body.favourited)
         .await?;
     Ok(Json(json!({})))
 }
@@ -1295,12 +1396,14 @@ pub(super) async fn list_repo_extensions_handler(
 
 #[utoipa::path(
     post, path = "/rest/sources/install",
+    params(AuthorConfirmation),
     request_body = InstallFromRepoRequest,
     responses(
         (status = 201, description = "Source installed from repository; returns new source ID"),
         (status = 401, description = "Not authenticated"),
         (status = 403, description = "Insufficient permissions or repo blocked"),
         (status = 404, description = "Repository or extension not found"),
+        (status = 428, description = "The installed source has a different author; repeat with `confirm_author` set to the returned `offered_author`"),
     ),
     security(("session" = [])),
     tag = "sources"
@@ -1308,6 +1411,7 @@ pub(super) async fn list_repo_extensions_handler(
 pub(super) async fn install_from_repo_handler(
     AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceInstall>,
     State(state): State<AppState>,
+    Query(confirmation): Query<AuthorConfirmation>,
     Json(payload): Json<InstallFromRepoRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     if !crate::SOURCE_INSTALL_ALLOWED.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1316,20 +1420,25 @@ pub(super) async fn install_from_repo_handler(
         ));
     }
     let id = state
-        .install_source_from_repo(payload.repo_id, &payload.extension_id, Some(user.id))
+        .install_source_from_repo(
+            payload.repo_id,
+            &payload.extension_id,
+            confirmation.by(user.id),
+        )
         .await?;
-    Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+    Ok((StatusCode::CREATED, source_state(&state, id).await?))
 }
 
 #[utoipa::path(
     post, path = "/rest/sources/{id}/update",
-    params(("id" = i64, Path, description = "Source ID to update")),
+    params(("id" = i64, Path, description = "Source ID to update"), AuthorConfirmation),
     request_body = UpdateFromRepoRequest,
     responses(
         (status = 200, description = "Source updated to latest repository version"),
         (status = 401, description = "Not authenticated"),
         (status = 403, description = "Insufficient permissions"),
         (status = 404, description = "Source, repository, or extension not found"),
+        (status = 428, description = "The installed source has a different author; repeat with `confirm_author` set to the returned `offered_author`"),
     ),
     security(("session" = [])),
     tag = "sources"
@@ -1337,6 +1446,7 @@ pub(super) async fn install_from_repo_handler(
 pub(super) async fn update_from_repo_handler(
     AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceInstall>,
     State(state): State<AppState>,
+    Query(confirmation): Query<AuthorConfirmation>,
     Path(source_id): Path<i64>,
     Json(payload): Json<UpdateFromRepoRequest>,
 ) -> Result<impl IntoResponse, AppError> {
@@ -1350,10 +1460,13 @@ pub(super) async fn update_from_repo_handler(
             payload.repo_id,
             &payload.extension_id,
             source_id,
-            Some(user.id),
+            confirmation.by(user.id),
         )
         .await?;
-    Ok(Json(json!({ "ok": true })))
+    let source = state.service.get_source(source_id).await?;
+    Ok(Json(
+        json!({ "ok": true, "id": source_id, "status": source.status }),
+    ))
 }
 
 #[cfg(test)]
@@ -1371,6 +1484,9 @@ mod tests {
 
     #[async_trait::async_trait]
     impl SourceDomain for StubSources {
+        async fn list_sources_including_removed(&self) -> kani_app::error::Result<Vec<Source>> {
+            unimplemented!()
+        }
         async fn list_sources(&self) -> kani_app::error::Result<Vec<Source>> {
             Ok(vec![Source {
                 id: 1,
@@ -1378,15 +1494,20 @@ mod tests {
                 version: "1.0".into(),
                 base_url: "https://example.com".into(),
                 enabled: true,
-                favourited: false,
                 unrestricted_http: false,
                 browser_enabled: true,
                 download_concurrency: None,
                 circuit_state: None,
+                status: "on".into(),
+                load_error: None,
                 icon: None,
                 description: None,
                 languages: None,
                 schema_version: 1,
+                origin: None,
+                author_key: None,
+                available_version: None,
+                available_repo_id: None,
             }])
         }
         async fn get_source(&self, _: i64) -> kani_app::error::Result<Source> {
@@ -1409,7 +1530,18 @@ mod tests {
         async fn toggle_source_enabled(&self, _: i64, _: bool) -> kani_app::error::Result<()> {
             unimplemented!()
         }
-        async fn toggle_source_favourite(&self, _: i64, _: bool) -> kani_app::error::Result<()> {
+        async fn favourite_source_ids(
+            &self,
+            _: UserId,
+        ) -> kani_app::error::Result<std::collections::HashSet<i64>> {
+            Ok(std::collections::HashSet::from([1]))
+        }
+        async fn toggle_source_favourite(
+            &self,
+            _: UserId,
+            _: i64,
+            _: bool,
+        ) -> kani_app::error::Result<()> {
             unimplemented!()
         }
         async fn get_filter_list(
@@ -1499,6 +1631,7 @@ mod tests {
             email: "test@example.com".into(),
             is_active: true,
             created_at: None,
+            totp_enabled: None,
             roles: vec![],
             password_hash: String::new(),
             change_id: vec![],
@@ -1508,9 +1641,13 @@ mod tests {
     #[tokio::test]
     async fn list_sources_returns_items_without_appservice() {
         let svc: Arc<dyn SourceDomain> = Arc::new(StubSources);
-        let response = list_sources(AuthGuard(stub_user(), PhantomData), State(svc))
-            .await
-            .unwrap();
+        let response = list_sources(
+            AuthGuard(stub_user(), PhantomData),
+            State(svc),
+            Query(SourceListQuery::default()),
+        )
+        .await
+        .unwrap();
         let body = axum::response::IntoResponse::into_response(response);
         assert_eq!(body.status(), axum::http::StatusCode::OK);
     }

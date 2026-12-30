@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO user_chapter_tracking (user_id, chapter_id, is_read, last_page_read, last_read_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, chapter_id) DO UPDATE SET is_read = MAX(is_read, excluded.is_read), last_page_read = CASE WHEN COALESCE(excluded.last_read_at, '') >= COALESCE(last_read_at, '') THEN excluded.last_page_read ELSE last_page_read END, last_read_at = NULLIF(MAX(COALESCE(excluded.last_read_at, ''), COALESCE(last_read_at, '')), '')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "f9428dcd444941634465249e761d72429507a251b52bdb38e50da021d51532fd"
+}

@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! WASM source lifecycle against the compiled
 //! `kani-fixture-source`, which makes real HTTP against a `TestOrigin`. Covers the
 //! lease/drain coordination and a live error path. Requires the fixture:
@@ -9,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use kani_app::source::{SourceBackend, SourceRegistry, WasmSource, loader};
+use kani_app::source::{SourceBackend, SourceRegistry, WasmSource};
 use kani_core::cache::InMemoryCache;
 use kani_core::http::SmartClient;
 use kani_core::wasm::WasmRuntime;
@@ -43,7 +41,7 @@ fn wasm_backend(origin_base: &str) -> Option<SourceBackend> {
     let mut prefs = HashMap::new();
     prefs.insert("base_url".to_string(), origin_base.to_string());
 
-    Some(loader::build_wasm_source(
+    Some(SourceBackend::Wasm(Box::new(WasmSource::new(
         engine,
         instance_pre,
         SmartClient::new(None)
@@ -52,13 +50,14 @@ fn wasm_backend(origin_base: &str) -> Option<SourceBackend> {
         None,
         true,
         false,
+        25,
         prefs,
         Arc::new(InMemoryCache::new()),
         "fixture:".to_string(),
         None,
         None,
         0,
-    ))
+    ))))
 }
 
 fn as_wasm(backend: &SourceBackend) -> &WasmSource {

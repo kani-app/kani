@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! SmartClient circuit-breaker and transport-error retry behavior, driven by
 //! real origin responses. `Timings` shortens the retry backoff/jitter and the circuit
 //! cooldown so these exercise the production code paths in milliseconds.

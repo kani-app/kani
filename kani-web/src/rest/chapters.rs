@@ -30,6 +30,10 @@ pub fn router() -> Router<AppState> {
             "/manga/{id}/chapters/mark_up_to",
             post(mark_chapters_up_to_handler),
         )
+        .route(
+            "/manga/{id}/chapters/mark_from",
+            post(mark_chapters_from_handler),
+        )
 }
 
 #[utoipa::path(
@@ -247,6 +251,29 @@ pub(super) async fn mark_chapters_up_to_handler(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[utoipa::path(
+    post, path = "/rest/manga/{id}/chapters/mark_from",
+    params(("id" = i64, Path, description = "Manga ID")),
+    request_body = MarkUpToRequest,
+    responses(
+        (status = 204, description = "Chapters marked read/unread from the given chapter number on"),
+        (status = 401, description = "Not authenticated"),
+    ),
+    security(("session" = [])),
+    tag = "chapters"
+)]
+pub(super) async fn mark_chapters_from_handler(
+    AuthGuard(user, _): AuthGuard<crate::permissions::IsAuthenticated>,
+    State(svc): State<Arc<dyn ChapterDomain>>,
+    Path(manga_id): Path<MangaId>,
+    Json(body): Json<MarkUpToRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let ids = svc.get_chapters_from(manga_id, body.chapter_number).await?;
+    svc.set_chapter_read_status(user.id, ids, body.is_read)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -336,6 +363,13 @@ mod tests {
         ) -> kani_app::error::Result<Vec<ChapterId>> {
             unimplemented!()
         }
+        async fn get_chapters_from(
+            &self,
+            _: MangaId,
+            _: f64,
+        ) -> kani_app::error::Result<Vec<ChapterId>> {
+            unimplemented!()
+        }
     }
 
     fn stub_user() -> crate::auth::User {
@@ -345,6 +379,7 @@ mod tests {
             email: "test@example.com".into(),
             is_active: true,
             created_at: None,
+            totp_enabled: None,
             roles: vec![],
             password_hash: String::new(),
             change_id: vec![],

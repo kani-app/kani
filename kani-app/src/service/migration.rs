@@ -334,6 +334,7 @@ impl AppService {
         Self::sync_manga_metadata(&mut tx, manga_db_id, &new_details).await?;
 
         tx.commit().await?;
+        self.invalidate_library();
 
         // The target's chapters exist now, so progress a backup parked against
         // this manga can finally be matched. Migrating by hand is the answer for

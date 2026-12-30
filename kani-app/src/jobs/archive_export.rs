@@ -18,7 +18,6 @@ impl ArchiveExportJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for ArchiveExportJob {
     const JOB_TYPE: &'static str = "archive_export";
     type Output = ArchiveReport;

@@ -1,0 +1,128 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT s.id, s.name, s.version, s.base_url, s.enabled, s.unrestricted_http, s.browser_enabled, s.download_concurrency, s.icon, s.description, s.languages, s.schema_version, s.load_error, st.status AS \"status!: String\", scb.state as circuit_state, rt.name AS \"origin?: String\", s.author_key, s.available_version, s.available_repo_id FROM sources s JOIN source_status st ON st.id = s.id LEFT JOIN repo_trust rt ON rt.url = s.origin_repo LEFT JOIN source_circuit_breakers scb ON scb.source_id = s.id WHERE s.id = ? AND s.deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "version",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "base_url",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "enabled",
+        "ordinal": 4,
+        "type_info": "Bool"
+      },
+      {
+        "name": "unrestricted_http",
+        "ordinal": 5,
+        "type_info": "Bool"
+      },
+      {
+        "name": "browser_enabled",
+        "ordinal": 6,
+        "type_info": "Bool"
+      },
+      {
+        "name": "download_concurrency",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "icon",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "description",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "languages",
+        "ordinal": 10,
+        "type_info": "Text"
+      },
+      {
+        "name": "schema_version",
+        "ordinal": 11,
+        "type_info": "Integer"
+      },
+      {
+        "name": "load_error",
+        "ordinal": 12,
+        "type_info": "Text"
+      },
+      {
+        "name": "status!: String",
+        "ordinal": 13,
+        "type_info": "Text"
+      },
+      {
+        "name": "circuit_state",
+        "ordinal": 14,
+        "type_info": "Text"
+      },
+      {
+        "name": "origin?: String",
+        "ordinal": 15,
+        "type_info": "Text"
+      },
+      {
+        "name": "author_key",
+        "ordinal": 16,
+        "type_info": "Text"
+      },
+      {
+        "name": "available_version",
+        "ordinal": 17,
+        "type_info": "Text"
+      },
+      {
+        "name": "available_repo_id",
+        "ordinal": 18,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "5146e2d07cbf586573d2d8235e8dba8723ad085bee01b731e2d111a200f021d7"
+}

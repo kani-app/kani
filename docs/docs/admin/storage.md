@@ -10,14 +10,34 @@
 The Docker image uses `/data` and `/library`. Binary installations use `KANI_DATA_DIR` and the
 library setting or `KANI_LIBRARY_DIR` override.
 
-## Volumes
+**Settings → Storage** shows disk usage and runs the library integrity check.
 
-**Settings → Storage** can define and inspect storage volumes. Use volumes to place different data
-on appropriate disks and review free space before moving or importing a large library. Paths are
-resolved on the server, not in the administrator's browser.
+## Moving the library
 
-Changing a path does not make existing files teleport. Use Kani's supported path migration flow
-and review its preview. A target that matches no files or collides with existing data is rejected.
+Change the library path under **Settings → Advanced**. Paths are resolved on the server, not in the
+administrator's browser. Check free space on the target first.
+
+Saving a new path opens a window with three choices:
+
+- **Move files** copies the library to the new folder, checks that every file arrived, switches to
+  it, and then removes the old folder. The new folder must be empty or not exist yet, and neither
+  folder may contain the other. Downloads wait until the move is finished. If the move fails, the
+  old folder stays in use and Kani removes only what it had copied.
+- **Change path only** switches to the new folder and moves nothing. Use it when you have already
+  moved the files yourself.
+- **Cancel** changes nothing.
+
+When `KANI_LIBRARY_DIR` is set, as it is in the Docker image, the path cannot be changed in Kani. In
+Docker, move the files yourself and change the folder that is mounted at `/library`.
+
+## Checking the library
+
+The integrity check on **Settings → Storage** compares the database with the files on disk. Its
+repair stops without changing anything when the library folder cannot be read, or when none of the
+stored chapters are in it, because that usually means a drive is not connected.
+
+Files that belong to a series in the trash, and copies set aside when a chapter was replaced, are not
+listed as orphaned and cannot be deleted from there.
 
 ## SQLite
 

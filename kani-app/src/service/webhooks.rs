@@ -503,3 +503,70 @@ fn validate_events_json(events: &str) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn every_event_nests_its_fields_under_its_own_name() {
+        let (manga_id, manga_name) = (MangaId(7), String::from("Example Manga"));
+        let events = [
+            (
+                WebhookPayload::ChapterNew {
+                    manga_id,
+                    manga_name: manga_name.clone(),
+                    chapter_count: 1,
+                    chapter_ids: vec![41],
+                    chapter_names: vec!["Chapter 1".into()],
+                },
+                r#"{"chapter_new":{"manga_id":7,"manga_name":"Example Manga","chapter_count":1,"chapter_ids":[41],"chapter_names":["Chapter 1"]}}"#,
+            ),
+            (
+                WebhookPayload::MangaAdded {
+                    manga_id,
+                    manga_name: manga_name.clone(),
+                    source_id: 3,
+                },
+                r#"{"manga_added":{"manga_id":7,"manga_name":"Example Manga","source_id":3}}"#,
+            ),
+            (
+                WebhookPayload::MangaDeleted {
+                    manga_id,
+                    manga_name: manga_name.clone(),
+                },
+                r#"{"manga_deleted":{"manga_id":7,"manga_name":"Example Manga"}}"#,
+            ),
+            (
+                WebhookPayload::ChapterDownloaded {
+                    chapter_id: ChapterId(42),
+                    manga_id,
+                    manga_name,
+                    chapter_name: "Chapter 1".into(),
+                },
+                r#"{"chapter_downloaded":{"chapter_id":42,"manga_id":7,"manga_name":"Example Manga","chapter_name":"Chapter 1"}}"#,
+            ),
+            (
+                WebhookPayload::ScanCompleted {
+                    total_scanned: 12,
+                    failed_count: 1,
+                },
+                r#"{"scan_completed":{"total_scanned":12,"failed_count":1}}"#,
+            ),
+        ];
+        for (payload, expected) in events {
+            let event = payload.event_type();
+            let sent = serde_json::to_string(&Envelope {
+                event,
+                timestamp: "t".into(),
+                data: &payload,
+            })
+            .unwrap();
+            assert_eq!(
+                sent,
+                format!(r#"{{"event":"{event}","timestamp":"t","data":{expected}}}"#)
+            );
+        }
+    }
+}

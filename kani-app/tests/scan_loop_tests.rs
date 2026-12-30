@@ -1,6 +1,4 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
+use crate::common;
 use common::{insert_manga, insert_source, test_service};
 use kani_app::ids::MangaId;
 use kani_app::service::dedup::{
@@ -167,4 +165,64 @@ async fn record_duplicates_for_manga_no_match_inserts_no_pairs() {
         .await
         .unwrap();
     assert_eq!(pair_count, 0);
+}
+
+#[derive(Debug, PartialEq)]
+struct DuplicateView {
+    listed: usize,
+    similar: usize,
+    rescanned: i64,
+}
+
+async fn duplicate_view(
+    svc: &kani_app::service::AppService,
+    kept: kani_app::ids::MangaId,
+) -> DuplicateView {
+    let listed = svc.list_duplicates().await.unwrap().len();
+    let similar = find_similar_manga(&svc.db, "Dragon Ball Z", &[], Some(kept))
+        .await
+        .unwrap()
+        .len();
+    sqlx::query("DELETE FROM duplicate_pairs")
+        .execute(&svc.db)
+        .await
+        .unwrap();
+    scan_and_persist_duplicates(&svc.db).await.unwrap();
+    let rescanned = sqlx::query_scalar("SELECT COUNT(*) FROM duplicate_pairs")
+        .fetch_one(&svc.db)
+        .await
+        .unwrap();
+    DuplicateView {
+        listed,
+        similar,
+        rescanned,
+    }
+}
+
+#[tokio::test]
+async fn duplicates_ignore_a_series_only_while_its_source_is_deleted() {
+    let svc = test_service().await;
+    let live = insert_source(&svc.db, "live").await;
+    let other = insert_source(&svc.db, "other").await;
+    let kept = insert_manga(&svc.db, live, "a", "Dragon Ball Z").await;
+    insert_manga(&svc.db, other, "b", "Dragon Ball Z").await;
+    scan_and_persist_duplicates(&svc.db).await.unwrap();
+    let found = DuplicateView {
+        listed: 1,
+        similar: 1,
+        rescanned: 1,
+    };
+    assert_eq!(duplicate_view(&svc, kept).await, found);
+
+    sqlx::query("UPDATE sources SET deleted_at = datetime('now') WHERE id = ?")
+        .bind(other)
+        .execute(&svc.db)
+        .await
+        .unwrap();
+    let ignored = DuplicateView {
+        listed: 0,
+        similar: 0,
+        rescanned: 0,
+    };
+    assert_eq!(duplicate_view(&svc, kept).await, ignored);
 }

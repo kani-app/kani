@@ -238,6 +238,16 @@ pub fn source_url(
     build_url(base, template, &args)
 }
 
+pub const PREF_PREFIX: &str = "pref:";
+
+pub fn placeholder_arg(placeholder: &str) -> String {
+    if placeholder.starts_with(PREF_PREFIX) {
+        placeholder.to_string()
+    } else {
+        placeholder.replace('.', "_")
+    }
+}
+
 /// Splits `template` at its `$var$` placeholders: literal text alternates with placeholder
 /// names, starting and ending with text. A `$` that opens no placeholder stays literal.
 pub fn template_parts(template: &str) -> (Vec<String>, Vec<String>) {
@@ -248,13 +258,21 @@ pub fn template_parts(template: &str) -> (Vec<String>, Vec<String>) {
     while i < bytes.len() {
         if bytes[i] == b'$' {
             let start = i + 1;
-            let mut end = start;
+            let is_pref = template[start..].starts_with(PREF_PREFIX);
+            let name = if is_pref {
+                start + PREF_PREFIX.len()
+            } else {
+                start
+            };
+            let mut end = name;
             while end < bytes.len()
-                && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'.')
+                && (bytes[end].is_ascii_alphanumeric()
+                    || matches!(bytes[end], b'_' | b'.')
+                    || (is_pref && bytes[end] == b'-'))
             {
                 end += 1;
             }
-            if end < bytes.len() && bytes[end] == b'$' && end > start {
+            if end < bytes.len() && bytes[end] == b'$' && end > name {
                 vars.push(template[start..end].to_string());
                 texts.push(String::new());
                 i = end + 1;
@@ -278,7 +296,7 @@ pub fn interpolate(template: &str, args: &HashMap<String, String>) -> Option<Str
     for (i, text) in texts.iter().enumerate() {
         out.push_str(text);
         if let Some(var) = vars.get(i) {
-            out.push_str(args.get(&var.replace('.', "_"))?);
+            out.push_str(args.get(&placeholder_arg(var))?);
         }
     }
     Some(out)
@@ -374,37 +392,15 @@ pub fn build_url(
     route: &str,
     args: &HashMap<String, String>,
 ) -> Result<String, String> {
+    let (texts, vars) = template_parts(route);
     let mut result = String::with_capacity(route.len());
-    let bytes = route.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'$' {
-            let start = i + 1;
-            let mut end = start;
-            while end < bytes.len()
-                && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'.')
-            {
-                end += 1;
-            }
-            if end < bytes.len() && bytes[end] == b'$' && end > start {
-                let placeholder = &route[start..end];
-                let key = placeholder.replace('.', "_");
-                match args.get(&key) {
-                    Some(val) => result.push_str(&encode_path_value(val)),
-                    None => {
-                        return Err(format!(
-                            "unresolved route placeholder `${placeholder}$` (no argument supplied)"
-                        ));
-                    }
-                }
-                i = end + 1;
-            } else {
-                result.push('$');
-                i += 1;
-            }
-        } else {
-            result.push(bytes[i] as char);
-            i += 1;
+    for (i, text) in texts.iter().enumerate() {
+        result.push_str(text);
+        if let Some(var) = vars.get(i) {
+            let value = args.get(&placeholder_arg(var)).ok_or_else(|| {
+                format!("unresolved route placeholder `${var}$` (no argument supplied)")
+            })?;
+            result.push_str(&encode_path_value(value));
         }
     }
     Ok(format!("{}{}", base_url.trim_end_matches('/'), result))
@@ -539,6 +535,50 @@ mod tests {
         )
         .unwrap();
         assert_eq!(url, "https://s.example/manga/..%2Fadmin/x");
+    }
+
+    #[test]
+    fn a_preference_placeholder_is_filled_everywhere_a_template_is() {
+        let args = args(&[("pref:cover.size-x", "a/b"), ("manga_id", "1")]);
+        assert_eq!(
+            build_url(
+                "https://s.example",
+                "/$pref:cover.size-x$/$manga_id$",
+                &args
+            )
+            .unwrap(),
+            "https://s.example/a%2Fb/1"
+        );
+        assert_eq!(
+            interpolate("size=$pref:cover.size-x$", &args).unwrap(),
+            "size=a/b"
+        );
+        let queries = [QuerySpec {
+            key: "q".into(),
+            value: QueryValue::Arg("pref:cover.size-x".into()),
+        }];
+        assert_eq!(
+            build_queries(&queries, &args),
+            [("q".to_string(), "a/b".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_dollar_that_opens_no_placeholder_stays_literal() {
+        for text in [
+            "$",
+            "$pref:$",
+            "$pref:a b$",
+            "$other:key$",
+            "$a-b$",
+            "10$ é",
+        ] {
+            assert_eq!(template_parts(text), (vec![text.to_string()], vec![]));
+        }
+        assert_eq!(
+            build_url("https://s.example", "/é", &args(&[])).unwrap(),
+            "https://s.example/é"
+        );
     }
 
     #[test]

@@ -11,13 +11,14 @@ evaluator.
 - DSL strings use double quotes; wrap them in YAML single quotes where convenient.
 - Numbers may be signed integers or floats.
 - `/* ... */` block comments are supported; they do not nest.
-- Method calls chain with `.`, and `let` statements end with a semicolon or newline.
+- Method calls chain with `.`, and `let` statements end with a semicolon. A newline alone
+  does not end one.
 
 ## Grammar
 
 ```ebnf
 program     = let-expression | expression ;
-let-expression = "let" variable "=" expression (";" | newline) program ;
+let-expression = "let" variable "=" expression ";" program ;
 expression  = logical-or ;
 logical-or  = logical-and { "||" logical-and } ;
 logical-and = comparison { "&&" comparison } ;
@@ -42,9 +43,10 @@ A map literal is valid only as the argument to `lookup`.
 Expressions produce string, number, integer, boolean, null, list, HTML element, or JSON node
 values. Elements and JSON nodes are intermediate values and cannot be emitted as final fields.
 
-Most missing DOM and JSON navigation yields null and propagates through later operations. Numeric
-and date parse failures also yield null. `fallback` replaces null or an empty string; it does not
-catch evaluator errors such as an out-of-range list access.
+Most missing DOM and JSON navigation yields null and propagates through later operations. List
+operations such as `map` and `join` read null as an empty list. Numeric and date parse failures also
+yield null. `fallback` replaces null or an empty string; it does not catch evaluator errors such as
+calling a list operation on a string.
 
 ## Roots
 
@@ -57,6 +59,7 @@ catch evaluator errors such as an out-of-range list access.
 | `pref("key")` | Extension preference value |
 | `scalar("name")` | Previously evaluated document scalar |
 | `$name` | Bound variable |
+| `format("{} {}", a, b)` | Template with each `{}` replaced by the next argument |
 
 ## DOM methods
 
@@ -74,7 +77,7 @@ catch evaluator errors such as an out-of-range list access.
 | Group | Methods |
 |---|---|
 | Cleanup | `trim`, `lower`, `replace`, `slice` |
-| Split and compose | `split`, `split_n`, `prepend`, `append`, `format`, `format_padded` |
+| Split and compose | `split`, `split_n`, `prepend`, `append`, `format_padded` |
 | Tests | `matches`, `capture`, `starts_with`, `ends_with` |
 | Conversion | `parse_float`, `parse_int`, `to_string`, `string_len` |
 | URLs | `url_encode`, `url_decode`, `resolve_url` |
@@ -129,9 +132,9 @@ self.select(".tag").map($item.text().trim()).filter($item.matches("[^\\s]")).uni
 
 ## Pure user functions
 
-Functions declared under `scripts.pure` are called as `.user.name(args...)`. The receiver becomes
-`arg0`, followed by explicit arguments. Null inputs skip the call and return null. Pure functions
-can use scalar and string-list values but cannot access request, response, or cache bindings.
+Functions declared under `scripts.pure` are called as `.user.name(args...)`. The receiver is the
+first argument, followed by explicit arguments. A null receiver skips the call and returns null. Pure
+functions can use scalar and string-list values but cannot access request, response, or cache bindings.
 
 Use the CLI to parse and explain an expression while authoring:
 

@@ -31,7 +31,7 @@ serve normal work. Load balancers should use readiness; process supervisors can 
 curl -H "Authorization: Bearer <token>" https://kani.example.com/metrics
 ```
 
-Create the token under **Settings → Clients** with only the metrics scope. Metrics can expose
+Create the token under **Settings → Clients & API tokens** with only the metrics scope. Metrics can expose
 extension names, upstream hosts, route classes, error counts, and runtime behavior, so the endpoint
 does not accept anonymous scrapes even though it bypasses the normal cookie middleware.
 
@@ -41,7 +41,7 @@ does not accept anonymous scrapes even though it bypasses the normal cookie midd
 degradation, circuit-breaker, and recent-error state. Refresh the page after reproducing a problem
 and correlate timestamps with logs and jobs.
 
-Source-specific state is under **Settings → Source health**. A circuit breaker can explain why a
+Source-specific state is under **Settings → Sources health**. A circuit breaker can explain why a
 source is not being called even when its WASM module loads successfully.
 
 ## Support bundles

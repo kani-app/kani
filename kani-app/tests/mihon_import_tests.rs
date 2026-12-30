@@ -1,19 +1,23 @@
-#![allow(clippy::unwrap_used)]
+use crate::common;
 
-mod common;
-
-use kani_app::ids::UserId;
+use kani_app::ids::{MangaId, UserId};
 use kani_app::service::AppService;
 use kani_app::service::import::tachiyomi::{Backup, TachiyomiImportOptions};
 use prost::Message as _;
 use sqlx::SqlitePool;
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/mihon")
         .join(name);
     std::fs::read(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
+}
+
+fn encode(backup: &Backup) -> Vec<u8> {
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    gz.write_all(&backup.encode_to_vec()).unwrap();
+    gz.finish().unwrap()
 }
 
 fn decode(data: &[u8]) -> Backup {
@@ -124,6 +128,57 @@ async fn a_real_mihon_backup_imports_its_series() {
     .await
     .unwrap();
     assert_eq!(authors, vec![first.author.clone()]);
+}
+
+#[tokio::test]
+async fn an_import_leaves_covers_to_the_background() {
+    let origin = kani_shared_test::origin::TestOrigin::start().await;
+    origin.set(
+        "/cover",
+        kani_shared_test::origin::Response::image(kani_shared_test::origin::jpeg_page(
+            64, 96, false, 80,
+        )),
+    );
+    let mut backup = decode(&fixture("suwayomi-anonymised.tachibk"));
+    for m in &mut backup.backup_manga {
+        m.thumbnail_url = origin.url("/cover");
+    }
+    let without_cover = backup.backup_manga[0].url.clone();
+    backup.backup_manga[0].thumbnail_url.clear();
+
+    let svc = common::test_service().await;
+    let uid = user(&svc).await;
+    register_every_source(&svc.db, &backup).await;
+    svc.import_tachiyomi_backup(uid, &encode(&backup), options(false))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        origin.hits("/cover"),
+        0,
+        "the import fetched a cover itself"
+    );
+    let expected: std::collections::HashSet<MangaId> =
+        sqlx::query_scalar::<_, i64>("SELECT id FROM manga WHERE source_manga_id != ?")
+            .bind(&without_cover)
+            .fetch_all(&svc.db)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(MangaId)
+            .collect();
+    assert_eq!(expected.len(), backup.backup_manga.len() - 1);
+    assert_eq!(*svc.cover_retry_queue.lock().await, expected);
+
+    let manga = *expected.iter().next().unwrap();
+    svc.retry_single_cover(manga).await.unwrap();
+    let stored: Option<String> =
+        sqlx::query_scalar("SELECT local_cover_path FROM manga WHERE id = ?")
+            .bind(manga.0)
+            .fetch_one(&svc.db)
+            .await
+            .unwrap();
+    assert!(stored.is_some(), "the background fetch stores the cover");
 }
 
 #[tokio::test]

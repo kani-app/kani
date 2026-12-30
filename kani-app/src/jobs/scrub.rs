@@ -33,7 +33,6 @@ impl ScrubJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for ScrubJob {
     const JOB_TYPE: &'static str = "integrity_scrub";
     type Output = ();

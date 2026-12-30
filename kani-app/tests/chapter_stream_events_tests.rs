@@ -1,6 +1,4 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
+use crate::common;
 use common::{insert_manga, insert_source, test_service};
 
 use std::collections::HashMap;
@@ -104,7 +102,12 @@ fn yaml_source(base_url: &str, chapter_ep: ValidatedEndpoint) -> YamlSource {
     let cache = Arc::new(kani_core::cache::InMemoryCache::new());
     let http = kani_core::http::SmartClient::new(None)
         .unwrap()
-        .with_allow_loopback_egress(true);
+        .with_allow_loopback_egress(true)
+        .with_timings(kani_core::http::Timings {
+            retry_base_delay: std::time::Duration::from_millis(1),
+            retry_jitter: std::time::Duration::ZERO,
+            ..Default::default()
+        });
     let ext = ValidatedExtension {
         id: "fixture-source".into(),
         name: "Fixture Source".into(),

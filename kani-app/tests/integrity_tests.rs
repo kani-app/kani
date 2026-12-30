@@ -1,8 +1,6 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
+use crate::common;
 use common::{insert_chapter, insert_manga, insert_source, test_service};
-use kani_app::ids::ChapterId;
+use kani_app::ids::{ChapterId, MangaId};
 use std::io::Write;
 use std::path::Path;
 
@@ -880,4 +878,129 @@ async fn a_zero_revalidation_window_disables_the_skip() {
         .unwrap();
     assert_eq!(again.ok, 1, "0 means hash every time");
     assert_eq!(again.skipped_recently_verified, 0);
+}
+
+#[tokio::test]
+async fn repair_refuses_when_the_library_folder_looks_disconnected() {
+    let svc = test_service().await;
+    let library = {
+        let mut settings = svc.settings.write().await;
+        settings.library_path = settings.library_path.join("library");
+        settings.library_path.clone()
+    };
+    let (chapter, cbz) = seed_and_record(&svc, "Unplugged").await;
+    let away = library.with_file_name("unplugged");
+    std::fs::rename(&library, &away).unwrap();
+    let status = async || -> i64 {
+        sqlx::query_scalar("SELECT download_status FROM chapters WHERE id = ?")
+            .bind(chapter.0)
+            .fetch_one(&svc.db)
+            .await
+            .unwrap()
+    };
+
+    let missing = svc
+        .scrub_library(ScrubDepth::Quick, true, None)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(missing.contains("could not be read"), "{missing}");
+
+    std::fs::create_dir_all(library.join("covers")).unwrap();
+    let empty = svc
+        .scrub_library(ScrubDepth::Quick, true, None)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(empty.contains("disconnected"), "{empty}");
+    assert_eq!(status().await, 2);
+
+    std::fs::remove_dir_all(&library).unwrap();
+    std::fs::rename(&away, &library).unwrap();
+    let report = svc
+        .scrub_library(ScrubDepth::Quick, true, None)
+        .await
+        .unwrap();
+    assert!(report.missing_files.is_empty() && report.orphaned_files.is_empty());
+    assert_eq!(status().await, 2);
+    assert!(cbz.exists());
+}
+
+#[tokio::test]
+async fn repair_refuses_when_none_of_many_chapters_are_found() {
+    let svc = test_service().await;
+    let (first, cbz) = seed_and_record(&svc, "Many").await;
+    let manga: i64 = sqlx::query_scalar("SELECT manga_id FROM chapters WHERE id = ?")
+        .bind(first.0)
+        .fetch_one(&svc.db)
+        .await
+        .unwrap();
+    for n in 2..=10 {
+        let ch = insert_chapter(&svc.db, MangaId(manga), &format!("c{n}"), f64::from(n)).await;
+        sqlx::query("UPDATE chapters SET download_status = 2 WHERE id = ?")
+            .bind(ch.0)
+            .execute(&svc.db)
+            .await
+            .unwrap();
+    }
+    std::fs::remove_file(&cbz).unwrap();
+
+    let refused = svc
+        .scrub_library(ScrubDepth::Quick, true, None)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("None of the 10"), "{refused}");
+    let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chapters WHERE download_status = 2")
+        .fetch_one(&svc.db)
+        .await
+        .unwrap();
+    assert_eq!(stored, 10);
+
+    write_cbz(&cbz, &[10, 90]);
+    svc.scrub_library(ScrubDepth::Quick, true, None)
+        .await
+        .unwrap();
+    let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chapters WHERE download_status = 2")
+        .fetch_one(&svc.db)
+        .await
+        .unwrap();
+    assert_eq!(
+        stored, 1,
+        "with the folder there, repair still marks what is gone"
+    );
+}
+
+#[tokio::test]
+async fn files_in_the_trash_and_set_aside_files_are_never_orphans() {
+    let svc = test_service().await;
+    let (chapter, cbz) = seed_and_record(&svc, "Binned").await;
+    let library = { svc.settings.read().await.library_path.clone() };
+    let replaced = library.join(".replaced").join("1-abc.cbz");
+    std::fs::create_dir_all(replaced.parent().unwrap()).unwrap();
+    std::fs::copy(&cbz, &replaced).unwrap();
+    let orphan = cbz.with_file_name("stray.cbz");
+    std::fs::copy(&cbz, &orphan).unwrap();
+    let manga: i64 = sqlx::query_scalar("SELECT manga_id FROM chapters WHERE id = ?")
+        .bind(chapter.0)
+        .fetch_one(&svc.db)
+        .await
+        .unwrap();
+    svc.trash_manga(MangaId(manga), kani_app::ids::UserId(1))
+        .await
+        .unwrap();
+
+    let report = svc
+        .scrub_library(ScrubDepth::Quick, false, None)
+        .await
+        .unwrap();
+    assert_eq!(report.orphaned_files, [orphan.to_string_lossy()]);
+
+    let asked: Vec<String> = [&cbz, &replaced, &orphan]
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    let deleted = svc.delete_orphans(&asked, false).await.unwrap();
+    assert_eq!((deleted.removed_count, deleted.failed_count), (1, 2));
+    assert!(cbz.exists() && replaced.exists() && !orphan.exists());
 }

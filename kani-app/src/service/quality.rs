@@ -6,7 +6,7 @@
 //! per scan.
 
 use crate::error::{Result, ServiceError};
-use crate::ids::{ChapterId, MangaId, UserId};
+use crate::ids::{ChapterId, MangaId};
 use crate::service::AppService;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -340,7 +340,7 @@ impl AppService {
         Ok(found)
     }
 
-    async fn store_descriptor(
+    pub(crate) async fn store_descriptor(
         &self,
         chapter_id: ChapterId,
         descriptor: &UpgradeDescriptor,
@@ -480,10 +480,15 @@ impl AppService {
             }
             seen.push(candidate.held_chapter_id);
             match self
-                .apply_upgrade(ChapterId(candidate.held_chapter_id), None)
+                .apply_upgrade(
+                    ChapterId(candidate.held_chapter_id),
+                    candidate.candidate_chapter_id.map(ChapterId),
+                    None,
+                )
                 .await
             {
                 Ok(_) => queued += 1,
+                Err(ServiceError::Conflict(_)) => {}
                 Err(e) => tracing::warn!(
                     "Auto-replace failed for chapter {}: {e}",
                     candidate.held_chapter_id
@@ -530,94 +535,6 @@ impl AppService {
         .execute(&self.db)
         .await?;
         Ok(())
-    }
-
-    /// Moves the held file into `.replaced/` and re-queues the chapter, so the
-    /// existing download pipeline produces the new copy.
-    ///
-    /// The old file is *moved*, never deleted: `TrashPurgeJob` sweeps
-    /// `.replaced/` on the same retention window as the trash, which is the only
-    /// thing making this reversible.
-    pub async fn apply_upgrade(
-        &self,
-        chapter_id: ChapterId,
-        user_id: Option<UserId>,
-    ) -> Result<uuid::Uuid> {
-        let info = self.chapter_cbz_path(chapter_id).await?;
-        let library_path = self.settings.read().await.library_path.clone();
-
-        let hash: Option<String> =
-            sqlx::query_scalar!("SELECT content_hash FROM chapters WHERE id = ?", chapter_id)
-                .fetch_optional(&self.db_read)
-                .await?
-                .flatten();
-
-        if info.path.exists() {
-            let replaced_dir = library_path.join(".replaced");
-            tokio::fs::create_dir_all(&replaced_dir).await.ok();
-            let prefix = hash.as_deref().unwrap_or("nohash");
-            let dest = replaced_dir.join(format!(
-                "{}-{}.cbz",
-                chapter_id.0,
-                &prefix[..prefix.len().min(12)]
-            ));
-            if let Err(e) = tokio::fs::rename(&info.path, &dest).await {
-                // Cross-device rename fails; fall back to copy so the old copy
-                // still exists before the new download can overwrite it.
-                tokio::fs::copy(&info.path, &dest).await.map_err(|_| {
-                    ServiceError::Internal(format!("cannot preserve the old file: {e}"))
-                })?;
-                tokio::fs::remove_file(&info.path).await.ok();
-            }
-        }
-
-        sqlx::query!(
-            "UPDATE chapters SET download_status = 0, file_path = NULL, content_hash = NULL, \
-             manifest_json = NULL, file_verified_at = NULL, upgrade_available = NULL WHERE id = ?",
-            chapter_id
-        )
-        .execute(&self.db)
-        .await?;
-
-        self.audit(
-            user_id,
-            "chapter.upgrade.apply",
-            Some("chapter"),
-            Some(serde_json::json!({ "chapter_id": chapter_id.0 })),
-        )
-        .await;
-
-        self.download_chapter(chapter_id).await
-    }
-
-    /// Removes `.replaced/` files older than the trash retention window.
-    pub async fn purge_replaced(&self, retention_days: i64) -> Result<u64> {
-        let library_path = self.settings.read().await.library_path.clone();
-        let dir = library_path.join(".replaced");
-        let cutoff = now_unix() - retention_days.max(0) * 86_400;
-
-        let Ok(mut entries) = tokio::fs::read_dir(&dir).await else {
-            return Ok(0);
-        };
-        let mut removed = 0u64;
-        while let Ok(Some(entry)) = entries.next_entry().await {
-            let Ok(meta) = entry.metadata().await else {
-                continue;
-            };
-            let modified = meta
-                .modified()
-                .ok()
-                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0);
-            // `<=`, not `<`: with a retention of 0 the cutoff *is* now, and a
-            // file written this second would otherwise survive a sweep that
-            // was asked to remove everything.
-            if modified <= cutoff && tokio::fs::remove_file(entry.path()).await.is_ok() {
-                removed += 1;
-            }
-        }
-        Ok(removed)
     }
 }
 

@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT status, job_type, params_json FROM jobs WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "status",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "job_type",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "params_json",
+        "ordinal": 2,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "bb7c6a09e953a295882109f83f354f18c3e553178f9b0b765213b44acca35eb0"
+}

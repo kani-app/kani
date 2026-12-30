@@ -311,6 +311,7 @@ function _renderUserDetail(el, user) {
         <div class="flex items-center gap-1 flex-wrap md:ml-auto md:shrink-0">
           <button type="button" class="btn-ghost btn-sm js-edit-user">${t('accounts.action.edit')}</button>
           <button type="button" class="btn-ghost btn-sm js-reset-pw">${t('accounts.action.reset_password')}</button>
+          ${user.totp_enabled ? `<button type="button" class="btn-ghost btn-sm js-reset-totp">${t('accounts.action.reset_totp')}</button>` : ''}
           <button type="button" class="btn-danger btn-sm js-delete-user">${t('common.delete')}</button>
         </div>
       </div>
@@ -323,6 +324,7 @@ function _renderUserDetail(el, user) {
         <div class="kv"><span class="k">${t('accounts.user.status')}</span><span class="v">
           <span class="${user.is_active ? 'badge badge-success' : 'badge badge-danger'}">${user.is_active ? t('accounts.user.active') : t('accounts.user.inactive')}</span>
         </span></div>
+        <div class="kv"><span class="k">${t('accounts.user.two_factor')}</span><span class="v">${user.totp_enabled ? t('accounts.user.two_factor.on') : t('accounts.user.two_factor.off')}</span></div>
         <div class="kv"><span class="k">${t('accounts.user.roles')}</span><span class="v flex flex-wrap gap-1.5 justify-end">
           ${(user.roles ?? []).map(r => `<span class="badge badge-muted font-mono">${escapeHtml(r)}</span>`).join('') || `<span class="meta">${t('accounts.user.no_roles')}</span>`}
         </span></div>
@@ -370,6 +372,24 @@ function _renderUserDetail(el, user) {
       await api.adminTriggerPasswordReset(user.id);
       showToast(t('accounts.user.reset_pw.sent'), { type: 'success' });
     } catch (e) {
+      showApiError(e);
+    }
+  });
+
+  const _resetTotpBtn = /** @type {HTMLButtonElement|null} */ (el.querySelector('.js-reset-totp'));
+  _resetTotpBtn?.addEventListener('click', async () => {
+    if (!(await showConfirm(t('accounts.user.reset_totp.message', { username: user.username }),
+      { title: t('accounts.action.reset_totp'), danger: true }))) return;
+    _resetTotpBtn.disabled = true;
+    try {
+      await api.adminResetTotp(user.id);
+      showToast(t('accounts.user.reset_totp.done', { username: user.username }), { type: 'success' });
+      await _reload();
+      _selected = _users.find(u => u.id === user.id) ?? null;
+      _rerenderList();
+      if (_detailEl && _selected) _renderUserDetail(_detailEl, _selected);
+    } catch (e) {
+      _resetTotpBtn.disabled = false;
       showApiError(e);
     }
   });

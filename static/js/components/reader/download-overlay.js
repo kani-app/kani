@@ -11,12 +11,12 @@ function Spinner() {
   return html`<span class="icon-2xl text-accent"><${Icon} svg=${iconSpinner} /></span>`;
 }
 
-/** @param {{ progressText: string, onCancel: () => void }} props */
-function Loading({ progressText, onCancel }) {
+/** @param {{ title: string, progressText: string, onCancel: () => void }} props */
+function Loading({ title, progressText, onCancel }) {
   return html`
     <div class="flex flex-col items-center justify-center gap-4 min-h-full text-center px-6">
       <${Spinner} />
-      <p class="text-sm text-text">${t('reader.dl.loading')}</p>
+      <p class="text-sm text-text">${title}</p>
       <p class="text-xs text-text-muted">${progressText}</p>
       <button class="btn-ghost btn-sm" onClick=${onCancel}>${t('common.cancel')}</button>
     </div>`;
@@ -53,7 +53,8 @@ export function createDownloadOverlay(container, readerRoot) {
 
   /** @param {{ progress: any, onCancel: () => void }} opts */
   function showLoading({ progress, onCancel }) {
-    _show(h(Loading, { progressText: progressText(progress), onCancel }));
+    const title = progress ? t('reader.dl.loading') : t('reader.dl.waiting');
+    _show(h(Loading, { title, progressText: progressText(progress), onCancel }));
   }
 
   /** @param {{ status: string, onRetry: () => void, onBack: () => void }} opts */

@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! Paginated GETs must honour the contract their OpenAPI parameters advertise.
 //!
 //! Generated clients may omit optional `page` and `page_size` parameters.
@@ -7,7 +5,7 @@
 //! These tests pin the documented shape: omitting paging must succeed. Assert on
 //! the *status*, not on the body, so they stay valid as the payloads evolve.
 
-mod common;
+use crate::common;
 use axum::http::StatusCode;
 use common::authed_get;
 use tower::ServiceExt;

@@ -1,6 +1,4 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
+use crate::common;
 use axum::http::StatusCode;
 use common::{authed_post, build_test_app, create_admin, login, test_state};
 use kani_shared_test::{insert_manga, insert_source};

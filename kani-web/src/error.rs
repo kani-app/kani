@@ -59,8 +59,12 @@ fn source_error_message(e: &kani_shared::extension::ExtensionError) -> String {
 
 fn source_error_hint(kind: ExtensionErrorKind) -> Option<&'static str> {
     match kind {
-        ExtensionErrorKind::Auth => {
-            Some("This source requires login. Configure credentials in source settings.")
+        ExtensionErrorKind::Auth => Some(
+            "The site refused the request. It may be blocking Kani, or need a login in the \
+             source's settings.",
+        ),
+        ExtensionErrorKind::NotFound => {
+            Some("The site has nothing at this address. It may have moved.")
         }
         ExtensionErrorKind::RateLimited => {
             Some("The source is rate limiting Kani. Try again soon.")
@@ -160,6 +164,14 @@ pub enum AppError {
     #[error("Possible duplicate")]
     PossibleDuplicate(Vec<kani_app::SimilarMangaHit>),
 
+    #[error("{message}")]
+    AuthorChanged {
+        message: String,
+        source_name: String,
+        current: Option<String>,
+        offered: String,
+    },
+
     #[error("Email error: {0}")]
     EmailError(String),
 }
@@ -179,6 +191,7 @@ impl AppError {
             Self::SourceAuthRequired(_) => "source_auth_required",
             Self::SourceDisabled(_) => "source_disabled",
             Self::EmailError(_) => "email_error",
+            Self::AuthorChanged { .. } => "author_changed",
             _ => "internal_error",
         }
     }
@@ -352,6 +365,22 @@ impl IntoResponse for AppError {
                 }));
                 return (StatusCode::CONFLICT, body).into_response();
             }
+            Self::AuthorChanged {
+                message,
+                source_name,
+                current,
+                offered,
+            } => {
+                let body = Json(json!({
+                    "error": message,
+                    "code": self.error_code(),
+                    "hint": null,
+                    "source": source_name,
+                    "current_author": current,
+                    "offered_author": offered,
+                }));
+                return (StatusCode::PRECONDITION_REQUIRED, body).into_response();
+            }
             Self::EmailError(msg) => (StatusCode::UNPROCESSABLE_ENTITY, msg.clone()),
         };
 
@@ -411,6 +440,16 @@ impl From<kani_app::ServiceError> for AppError {
             kani_app::ServiceError::TryFromInt(e) => Self::TryFromIntError(e),
             kani_app::ServiceError::RequestError(e) => Self::RequestError(e),
             kani_app::ServiceError::PossibleDuplicate(hits) => Self::PossibleDuplicate(hits),
+            kani_app::ServiceError::AuthorChanged {
+                ref source_name,
+                ref current,
+                ref offered,
+            } => Self::AuthorChanged {
+                message: e.to_string(),
+                source_name: source_name.clone(),
+                current: current.clone(),
+                offered: offered.clone(),
+            },
         }
     }
 }

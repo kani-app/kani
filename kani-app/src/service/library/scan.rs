@@ -1,11 +1,16 @@
 use super::super::*;
-use crate::ids::MangaId;
+use crate::ids::{ChapterId, MangaId};
 use futures::stream::{FuturesUnordered, StreamExt};
 
 /// Consecutive all-known listing pages tolerated before a scan concludes it has
 /// caught up. More than one, because hitting a page of already-held chapters is
 /// routine at a pagination boundary and says nothing about what follows.
 const DEFAULT_BARREN_PAGE_TOLERANCE: usize = 3;
+
+struct StoredChapters {
+    ids: Vec<i64>,
+    first_listing: bool,
+}
 
 impl AppService {
     /// `force` skips the fuzzy duplicate check (used after the user confirms "add anyway").
@@ -128,7 +133,7 @@ impl AppService {
                     manga_row_id,
                     e
                 );
-                self.schedule_cover_retry(manga_row_id).await;
+                self.schedule_cover_download(manga_row_id).await;
             }
         }
 
@@ -238,11 +243,6 @@ impl AppService {
         Ok(())
     }
 
-    pub async fn refresh_manga(&self, manga_row_id: MangaId) -> Result<()> {
-        self.refresh_manga_with_options(manga_row_id, crate::models::RefreshOptions::default())
-            .await
-    }
-
     pub async fn refresh_manga_with_options(
         &self,
         manga_row_id: MangaId,
@@ -262,7 +262,7 @@ impl AppService {
         // Read current scalar fields so we can keep unselected ones unchanged.
         let current = sqlx::query_as!(
             crate::models::Manga,
-            "SELECT * FROM manga WHERE id = ?",
+            r#"SELECT *, id IN (SELECT id FROM orphaned_manga) AS "is_orphaned!: bool" FROM manga WHERE id = ?"#,
             manga_row_id
         )
         .fetch_optional(&self.db_read)
@@ -400,36 +400,13 @@ impl AppService {
                 manga_row_id,
                 e
             );
-            self.schedule_cover_retry(manga_row_id).await;
+            self.schedule_cover_download(manga_row_id).await;
         }
 
-        if opts.fetch_chapters {
-            let has_next_page = self
-                .fetch_and_store_chapter_page(ids.source_id, &ids.source_manga_id, manga_row_id, 1)
-                .await
-                .unwrap_or_else(|e| {
-                    tracing::error!("Failed to fetch initial chapters during refresh: {}", e);
-                    false
-                });
-
-            self.cache
-                .invalidate_chapter_list_for_manga(ids.source_id, &ids.source_manga_id)
-                .await;
-
-            if has_next_page {
-                let bg_self = self.clone();
-                let bg_manga_id = ids.source_manga_id.clone();
-                tokio::spawn(async move {
-                    bg_self
-                        .fetch_and_store_remaining_chapters(
-                            ids.source_id,
-                            bg_manga_id,
-                            manga_row_id,
-                            2,
-                        )
-                        .await;
-                });
-            }
+        if opts.fetch_chapters
+            && let Err(e) = self.check_manga(manga_row_id).await
+        {
+            tracing::error!("Failed to fetch chapters during refresh: {e}");
         }
 
         // Upgrade detection runs on freshly-upserted chapters. It is
@@ -456,6 +433,7 @@ impl AppService {
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         manga_row_id: MangaId,
         chapters: &[wit_types::ChapterInfo],
+        announced: bool,
     ) -> Result<Vec<i64>> {
         let mut ids = Vec::new();
         for chunk in chapters.chunks(100) {
@@ -473,7 +451,11 @@ impl AppService {
                     .push_bind(ch.scanlator.clone())
                     .push_bind(ch.date_uploaded)
                     .push_bind(ch.page_count.map(i64::from));
-                b.push("CURRENT_TIMESTAMP");
+                b.push(if announced {
+                    "CURRENT_TIMESTAMP"
+                } else {
+                    "NULL"
+                });
             });
             qb.push(" RETURNING id");
             let mut rows: Vec<i64> = qb.build_query_scalar().fetch_all(&mut **tx).await?;
@@ -512,8 +494,10 @@ impl AppService {
     /// Used during bulk import to avoid spamming `NewChapters` notifications.
     /// Returns the IDs of newly inserted chapters.
     pub async fn fetch_and_store_chapters_silent(&self, manga_row_id: MangaId) -> Result<Vec<i64>> {
-        self.fetch_and_store_chapters_impl(manga_row_id, false)
-            .await
+        Ok(self
+            .fetch_and_store_chapters_impl(manga_row_id, false)
+            .await?
+            .ids)
     }
 
     /// Core chapter fetch/store loop shared by the silent (bulk import) and streaming
@@ -523,9 +507,9 @@ impl AppService {
         &self,
         manga_row_id: MangaId,
         emit_progress: bool,
-    ) -> Result<Vec<i64>> {
+    ) -> Result<StoredChapters> {
         let ids = sqlx::query!(
-            "SELECT source_id, source_manga_id FROM manga WHERE id = ?",
+            "SELECT source_id, source_manga_id, chapters_listed AS listed FROM manga WHERE id = ?",
             manga_row_id
         )
         .fetch_optional(&self.db_read)
@@ -540,8 +524,9 @@ impl AppService {
         // Collect pages before taking the single write connection; see the engineering
         // constraints register.
         let mut known_ids: std::collections::HashSet<String> = sqlx::query_scalar!(
-            "SELECT source_chapter_id FROM chapters WHERE manga_id = ?",
-            manga_row_id
+            "SELECT source_chapter_id FROM chapters WHERE manga_id = ? AND ?",
+            manga_row_id,
+            ids.listed
         )
         .fetch_all(&self.db_read)
         .await?
@@ -622,12 +607,15 @@ impl AppService {
         // runs, so a partial listing is never half-stored.
         let mut tx = self.db.begin().await?;
         let new_chapter_ids = self
-            .insert_chapters_batch(&mut tx, manga_row_id, &collected)
+            .insert_chapters_batch(&mut tx, manga_row_id, &collected, ids.listed)
             .await?;
 
         // Refresh known rows because batch insertion intentionally ignores them.
         self.refresh_source_page_counts(&mut tx, manga_row_id, &collected)
             .await?;
+        if !ids.listed {
+            Self::mark_chapters_listed(&mut *tx, manga_row_id).await?;
+        }
         tx.commit().await?;
 
         if !new_chapter_ids.is_empty() {
@@ -643,13 +631,94 @@ impl AppService {
             });
         }
 
-        Ok(new_chapter_ids)
+        Ok(StoredChapters {
+            ids: new_chapter_ids,
+            first_listing: !ids.listed,
+        })
+    }
+
+    async fn mark_chapters_listed(
+        executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+        manga_row_id: MangaId,
+    ) -> Result<()> {
+        sqlx::query!(
+            "UPDATE manga SET chapters_listed = 1 WHERE id = ?",
+            manga_row_id
+        )
+        .execute(executor)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn check_manga(&self, manga_row_id: MangaId) -> Result<Vec<i64>> {
+        let new_ids = self.scan_for_new_chapters(manga_row_id).await?;
+        if !new_ids.is_empty()
+            && let Err(e) = self.download_new_chapters(manga_row_id, &new_ids).await
+        {
+            tracing::error!("Automatic download failed for manga {manga_row_id}: {e}");
+        }
+        Ok(new_ids)
+    }
+
+    async fn download_new_chapters(&self, manga_row_id: MangaId, new_ids: &[i64]) -> Result<()> {
+        let category_ids = self
+            .settings
+            .read()
+            .await
+            .auto_download_category_ids
+            .clone();
+        let wanted = sqlx::query_scalar!(
+            r#"SELECT (auto_download OR EXISTS (
+                   SELECT 1 FROM manga_categories mc
+                   WHERE mc.manga_id = manga.id
+                     AND mc.category_id IN (SELECT value FROM json_each(?))
+               )) AS "wanted!: bool"
+               FROM manga WHERE id = ?"#,
+            category_ids,
+            manga_row_id
+        )
+        .fetch_optional(&self.db_read)
+        .await?
+        .unwrap_or(false);
+        if !wanted {
+            return Ok(());
+        }
+
+        let allowed = self
+            .filter_chapters_by_rules(
+                manga_row_id,
+                new_ids.iter().copied().map(ChapterId).collect(),
+            )
+            .await;
+        let suppressed = if allowed.is_empty() {
+            new_ids.len() as i64
+        } else {
+            0
+        };
+        tracing::info!(
+            "{} of {} new chapters passed the download rules for manga {manga_row_id}",
+            allowed.len(),
+            new_ids.len()
+        );
+        sqlx::query!(
+            "UPDATE manga SET suppressed_chapter_count = ? WHERE id = ?",
+            suppressed,
+            manga_row_id
+        )
+        .execute(&self.db)
+        .await?;
+        self.download_chapters(&allowed).await;
+        Ok(())
     }
 
     pub async fn scan_for_new_chapters(&self, manga_row_id: MangaId) -> Result<Vec<i64>> {
-        let new_chapter_ids = self
+        let stored = self
             .fetch_and_store_chapters_impl(manga_row_id, true)
             .await?;
+        if stored.first_listing {
+            return Ok(Vec::new());
+        }
+        let new_chapter_ids = stored.ids;
 
         if !new_chapter_ids.is_empty() {
             let manga_name =
@@ -700,7 +769,7 @@ impl AppService {
         }
 
         let ids: Vec<(MangaId, String)> = sqlx::query!(
-            "SELECT id, name FROM manga WHERE deleted_at IS NULL AND is_orphaned = FALSE ORDER BY id"
+            "SELECT id, name FROM manga WHERE deleted_at IS NULL AND id NOT IN (SELECT id FROM orphaned_manga) ORDER BY id"
         )
         .fetch_all(&self.db_read)
         .await?
@@ -724,7 +793,11 @@ impl AppService {
             for (id, name) in ids {
                 let s = state.clone();
                 futures.push(async move {
-                    let success = s.refresh_manga(id).await.is_ok();
+                    let opts = crate::models::RefreshOptions {
+                        fetch_chapters: false,
+                        ..Default::default()
+                    };
+                    let success = s.refresh_manga_with_options(id, opts).await.is_ok();
                     (id, name, success)
                 });
             }
@@ -802,38 +875,23 @@ impl AppService {
         let chapter_list: wit_types::ChapterList = serde_json::from_str(&json)
             .map_err(|e| ServiceError::Internal(format!("Failed to parse chapter list: {}", e)))?;
 
-        if chapter_list.chapters.is_empty() {
-            return Ok(false);
+        let has_next_page = chapter_list.has_next_page && !chapter_list.chapters.is_empty();
+        let mut tx = self.db.begin().await?;
+        self.insert_chapters_batch(&mut tx, manga_row_id, &chapter_list.chapters, false)
+            .await?;
+        if !has_next_page {
+            Self::mark_chapters_listed(&mut *tx, manga_row_id).await?;
         }
+        tx.commit().await?;
 
-        for chunk in chapter_list.chapters.chunks(100) {
-            let mut query_builder = sqlx::QueryBuilder::new(
-                "INSERT OR IGNORE INTO chapters (manga_id, source_chapter_id, name, chapter_number, language, volume, scanlator, uploaded_at, discovered_at) ",
-            );
-
-            query_builder.push_values(chunk, |mut b, chapter| {
-                b.push_bind(manga_row_id)
-                    .push_bind(chapter.id.clone())
-                    .push_bind(chapter.title.clone())
-                    .push_bind(chapter.number)
-                    .push_bind(chapter.language.clone())
-                    .push_bind(chapter.volume)
-                    .push_bind(chapter.scanlator.clone())
-                    .push_bind(chapter.date_uploaded);
-                b.push("NULL");
-            });
-
-            query_builder.build().execute(&self.db).await?;
-        }
-
-        Ok(chapter_list.has_next_page)
+        Ok(has_next_page)
     }
 
     /// Queues a background scan for every manga in the library.
     /// Returns immediately with the count of manga queued.
     pub async fn scan_all_manga(&self) -> Result<uuid::Uuid> {
         let ids: Vec<MangaId> = sqlx::query!(
-            "SELECT id FROM manga WHERE deleted_at IS NULL AND is_orphaned = FALSE ORDER BY id"
+            "SELECT id FROM manga WHERE deleted_at IS NULL AND id NOT IN (SELECT id FROM orphaned_manga) ORDER BY id"
         )
         .fetch_all(&self.db_read)
         .await?

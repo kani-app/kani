@@ -1,19 +1,19 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
+use crate::common;
 use common::{insert_chapter, insert_manga, insert_source, start_mock_page_server, test_service};
+use kani_app::events::AppEvent;
 use kani_app::jobs::BackgroundJob;
 use kani_app::jobs::JobId;
 use kani_app::jobs::audit_prune::AuditPruneJob;
 use kani_app::jobs::download::MangaDownloadAllJob;
 use kani_app::jobs::import_dedup::ImportDedupJob;
 use kani_app::jobs::pending_delete_retry::PendingDeleteRetryJob;
-use kani_app::jobs::test_jobs::{FailingDownloadJob, SlowTestJob, TestJob};
+use kani_app::jobs::test_jobs::{FailingDownloadJob, SlowTestJob, SourceTestJob, TestJob};
 use kani_app::jobs::trash_purge::TrashPurgeJob;
 use kani_app::jobs::v8_reap::V8ReapJob;
 use kani_app::jobs::webhook_delivery::WebhookDeliveryJob;
 use kani_app::service::AppService;
 use kani_core::downloader::MockPageListFetcher;
+use kani_shared_test::origin::{Response, TestOrigin};
 use std::time::Duration;
 
 #[tokio::test]
@@ -223,7 +223,7 @@ async fn manga_download_all_job_no_pending_chapters_completes_immediately() {
 }
 
 #[tokio::test]
-async fn manga_download_all_job_claims_all_pending_chapters() {
+async fn manga_download_all_job_tries_all_pending_chapters() {
     let svc = test_service().await;
     let source_id = insert_source(&svc.db, "src").await;
     let manga_id = insert_manga(&svc.db, source_id, "m1", "Manga").await;
@@ -248,15 +248,15 @@ async fn manga_download_all_job_claims_all_pending_chapters() {
     }
 
     for ch_id in [ch1, ch2, ch3] {
-        let dl_status: i64 =
-            sqlx::query_scalar!("SELECT download_status FROM chapters WHERE id = ?", ch_id,)
+        let error: Option<String> =
+            sqlx::query_scalar("SELECT download_error FROM chapters WHERE id = ?")
+                .bind(ch_id)
                 .fetch_one(&svc.db)
                 .await
                 .unwrap();
-        assert_ne!(
-            dl_status, 0,
-            "chapter {} should have been claimed (status 0 = still Pending)",
-            ch_id
+        assert!(
+            error.is_some(),
+            "chapter {ch_id} should have been tried, and its missing source recorded"
         );
     }
 }
@@ -544,4 +544,160 @@ async fn chapter_completed_is_not_broadcast_before_the_row_is_marked_downloaded(
         "ChapterCompleted was observable while download_status was still {dl_status}; \
          a reader re-fetching on this event gets a 404"
     );
+}
+
+#[tokio::test]
+async fn a_finished_download_records_its_pages_moves_reading_positions_and_fires_the_webhook() {
+    let svc = test_service().await;
+    let port = start_mock_page_server().await;
+    let source_id = insert_source(&svc.db, "src").await;
+    let manga_id = insert_manga(&svc.db, source_id, "manga-001", "TestManga").await;
+    let chapter_id = insert_chapter(&svc.db, manga_id, "ch-001", 1.0).await;
+    let user_id = common::insert_user(&svc.db, "reader").await;
+    sqlx::query("UPDATE chapters SET page_count = 6 WHERE id = ?")
+        .bind(chapter_id)
+        .execute(&svc.db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO user_chapter_tracking (user_id, chapter_id, last_page_read) VALUES (?, ?, 4)",
+    )
+    .bind(user_id)
+    .bind(chapter_id)
+    .execute(&svc.db)
+    .await
+    .unwrap();
+    svc.webhook_service.allow_private_egress_for_test();
+    let receiver = TestOrigin::start().await;
+    receiver.set("/hook", Response::json("{}"));
+    sqlx::query("INSERT INTO webhooks (url, enabled, events) VALUES (?, 1, ?)")
+        .bind(receiver.url("/hook"))
+        .bind(r#"["chapter.downloaded"]"#)
+        .execute(&svc.db)
+        .await
+        .unwrap();
+    svc.register_mock_source(source_id, MockPageListFetcher::succeeding(3, port));
+
+    let job_id = svc.download_chapter(chapter_id).await.unwrap();
+    assert_eq!(await_terminal(&svc, job_id).await, "completed");
+
+    let page_count: i64 = sqlx::query_scalar("SELECT page_count FROM chapters WHERE id = ?")
+        .bind(chapter_id)
+        .fetch_one(&svc.db)
+        .await
+        .unwrap();
+    assert_eq!(page_count, 3);
+    let position: i64 =
+        sqlx::query_scalar("SELECT last_page_read FROM user_chapter_tracking WHERE chapter_id = ?")
+            .bind(chapter_id)
+            .fetch_one(&svc.db)
+            .await
+            .unwrap();
+    assert_eq!(position, 2, "page 4 of 6 is page 2 of 3");
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while receiver.hits("/hook") == 0 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let request = receiver
+        .last_request("/hook")
+        .expect("the webhook was not sent");
+    let body = String::from_utf8(request.body).unwrap();
+    for expected in ["chapter.downloaded", "TestManga"] {
+        assert!(body.contains(expected), "{body}");
+    }
+    assert_eq!(receiver.hits("/hook"), 1);
+}
+
+/// Well under the dispatcher's 10-second poll, so only a prompt wake-up can meet it.
+const PROMPT: Duration = Duration::from_secs(5);
+
+async fn names_started(
+    events: &mut tokio::sync::broadcast::Receiver<AppEvent>,
+    count: usize,
+) -> Vec<String> {
+    let mut names = Vec::new();
+    while names.len() < count {
+        let event = tokio::time::timeout(PROMPT, events.recv())
+            .await
+            .unwrap_or_else(|_| panic!("only {names:?} started in time"))
+            .unwrap();
+        if let AppEvent::JobStarted { description, .. } = event {
+            names.push(description);
+        }
+    }
+    names
+}
+
+#[tokio::test]
+async fn jobs_on_one_source_run_in_order_without_a_pause() {
+    let svc = test_service().await;
+    let source = insert_source(&svc.db, "busy").await;
+    let mut events = svc.refresh_tx.subscribe();
+    for name in ["first", "second", "third"] {
+        let job = SourceTestJob::new(source, name, Duration::from_millis(20));
+        svc.job_manager.submit(job).await.unwrap();
+    }
+
+    assert_eq!(
+        names_started(&mut events, 3).await,
+        ["first", "second", "third"]
+    );
+}
+
+#[tokio::test]
+async fn a_busy_source_does_not_hold_up_another_source() {
+    let svc = test_service().await;
+    let busy = insert_source(&svc.db, "busy").await;
+    let idle = insert_source(&svc.db, "idle").await;
+    let mut events = svc.refresh_tx.subscribe();
+    let long = Duration::from_secs(60);
+    for name in ["running", "waiting"] {
+        let job = SourceTestJob::new(busy, name, long);
+        svc.job_manager.submit(job).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let job = SourceTestJob::new(idle, "elsewhere", long);
+    svc.job_manager.submit(job).await.unwrap();
+
+    assert_eq!(
+        names_started(&mut events, 2).await,
+        ["running", "elsewhere"]
+    );
+}
+
+#[tokio::test]
+async fn asking_for_a_queued_chapter_again_moves_it_to_the_front() {
+    let svc = test_service().await;
+    let source = insert_source(&svc.db, "busy").await;
+    let manga = insert_manga(&svc.db, source, "m", "Series").await;
+    let blocker = SourceTestJob::new(source, "running", Duration::from_millis(400));
+    let mut events = svc.refresh_tx.subscribe();
+    svc.job_manager.submit(blocker).await.unwrap();
+    assert_eq!(names_started(&mut events, 1).await, ["running"]);
+    let mut chapters = Vec::new();
+    for number in 1..=3 {
+        let id = insert_chapter(&svc.db, manga, &format!("c{number}"), f64::from(number)).await;
+        svc.download_chapter(id).await.unwrap();
+        chapters.push(id);
+    }
+    let wanted = chapters[2];
+
+    let refusal = svc.download_chapter(wanted).await.unwrap_err();
+
+    assert!(
+        refusal.to_string().contains("in progress"),
+        "got {refusal:?}"
+    );
+    assert_eq!(
+        names_started(&mut events, 1).await,
+        [format!("Download chapter {wanted} (Series)")]
+    );
+    let queued: Vec<i64> = sqlx::query_scalar(
+        "SELECT priority FROM jobs WHERE job_type = 'chapter_download' ORDER BY priority DESC",
+    )
+    .fetch_all(&svc.db)
+    .await
+    .unwrap();
+    assert_eq!(queued[..3], [200, 100, 100]);
 }

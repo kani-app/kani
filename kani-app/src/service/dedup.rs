@@ -172,7 +172,7 @@ pub async fn find_similar_manga(
     exclude_manga_id: Option<MangaId>,
 ) -> Result<Vec<SimilarMangaHit>> {
     let total: i64 = sqlx::query_scalar!(
-        "SELECT COUNT(*) FROM manga WHERE is_orphaned = FALSE AND deleted_at IS NULL"
+        "SELECT COUNT(*) FROM manga WHERE id NOT IN (SELECT id FROM orphaned_manga) AND deleted_at IS NULL"
     )
     .fetch_one(pool)
     .await?;
@@ -195,7 +195,7 @@ pub async fn find_similar_manga(
         sqlx::query_as!(
             CandidateRow,
             "SELECT id, name, source_id FROM manga \
-             WHERE is_orphaned = FALSE AND deleted_at IS NULL AND id != ? AND name LIKE '%' || ? || '%'",
+             WHERE id NOT IN (SELECT id FROM orphaned_manga) AND deleted_at IS NULL AND id != ? AND name LIKE '%' || ? || '%'",
             excl,
             first_word
         )
@@ -205,7 +205,7 @@ pub async fn find_similar_manga(
         sqlx::query_as!(
             CandidateRow,
             "SELECT id, name, source_id FROM manga \
-             WHERE is_orphaned = FALSE AND deleted_at IS NULL AND name LIKE '%' || ? || '%'",
+             WHERE id NOT IN (SELECT id FROM orphaned_manga) AND deleted_at IS NULL AND name LIKE '%' || ? || '%'",
             first_word
         )
         .fetch_all(pool)
@@ -341,8 +341,8 @@ pub(crate) async fn list_duplicate_pairs(pool: &SqlitePool) -> Result<Vec<Duplic
            JOIN manga ma ON ma.id = dp.manga_a_id
            JOIN manga mb ON mb.id = dp.manga_b_id
            WHERE dp.dismissed = FALSE
-             AND ma.is_orphaned = FALSE
-             AND mb.is_orphaned = FALSE
+             AND ma.id NOT IN (SELECT id FROM orphaned_manga)
+             AND mb.id NOT IN (SELECT id FROM orphaned_manga)
              AND ma.deleted_at IS NULL
              AND mb.deleted_at IS NULL
            ORDER BY dp.similarity DESC"#
@@ -401,7 +401,7 @@ pub(crate) async fn dismiss_duplicate_pair(
 /// Returns the number of new pairs recorded.
 pub async fn scan_and_persist_duplicates(pool: &SqlitePool) -> Result<u32> {
     let total: i64 = sqlx::query_scalar!(
-        "SELECT COUNT(*) FROM manga WHERE is_orphaned = FALSE AND deleted_at IS NULL"
+        "SELECT COUNT(*) FROM manga WHERE id NOT IN (SELECT id FROM orphaned_manga) AND deleted_at IS NULL"
     )
     .fetch_one(pool)
     .await?;
@@ -418,7 +418,7 @@ pub async fn scan_and_persist_duplicates(pool: &SqlitePool) -> Result<u32> {
 
     let all = sqlx::query_as!(
         Row,
-        "SELECT id, name FROM manga WHERE is_orphaned = FALSE AND deleted_at IS NULL"
+        "SELECT id, name FROM manga WHERE id NOT IN (SELECT id FROM orphaned_manga) AND deleted_at IS NULL"
     )
     .fetch_all(pool)
     .await?;

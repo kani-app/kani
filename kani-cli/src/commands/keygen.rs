@@ -6,6 +6,14 @@ use ed25519_dalek::SigningKey;
 use crate::{error::CliError, signing::key_fingerprint};
 
 pub fn run(out_dir: &PathBuf, name: &str) -> Result<(), CliError> {
+    let pub_file = out_dir.join(format!("{name}.pub"));
+    let key_file = out_dir.join(format!("{name}.key"));
+    if let Some(existing) = [&key_file, &pub_file].into_iter().find(|f| f.exists()) {
+        return Err(CliError::Other(format!(
+            "{} already exists. Choose another --name or --out-dir, or move it away first.",
+            existing.display()
+        )));
+    }
     std::fs::create_dir_all(out_dir)?;
 
     let seed: [u8; 32] = {
@@ -18,9 +26,6 @@ pub fn run(out_dir: &PathBuf, name: &str) -> Result<(), CliError> {
     let signing_key = SigningKey::from_bytes(&seed);
     let pub_b64 = crate::signing::pubkey_b64(&signing_key);
     let seed_b64 = B64.encode(seed);
-
-    let pub_file = out_dir.join(format!("{name}.pub"));
-    let key_file = out_dir.join(format!("{name}.key"));
 
     std::fs::write(&pub_file, pub_b64.as_bytes())?;
     std::fs::write(&key_file, seed_b64.as_bytes())?;

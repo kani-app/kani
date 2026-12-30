@@ -75,6 +75,8 @@ Validate examples rather than treating this page as a substitute for the parser.
 | `unrestricted_http` | no | Permit requests beyond the normal host restriction |
 | `schema_version` | no | Declarative schema compatibility level |
 | `min_kani_version` | no | Minimum host semantic version |
+| `get_url` | no | URL template for a manga's page on the site, using `$manga_id$` |
+| `mihon_source_id` | no | Mihon's ID for the same source, used by Mihon import |
 | `requires_capabilities` | no | Host capabilities required at install time |
 | `metadata` | no | Description, icon, languages, sections, and rate limit |
 | `endpoints` | effectively | Provider operations implemented by the source |
@@ -109,7 +111,8 @@ metadata:
 ```
 
 The host enforces these limits around extension requests. Do not set them above what the upstream
-service permits.
+service permits. They apply as soon as the extension is installed, updated or reloaded. When several
+running sources use one domain, the lowest `rps` among them applies.
 
 ## Endpoints
 
@@ -128,8 +131,9 @@ Routes, headers, and queries interpolate `$query$`, `$page$`, `$page_size$`, `$m
 available.
 
 A field is either a DSL string or an object with `expr` and `optional`. Required provider fields
-are validated: manga details need `id`, `title`, and `status`; chapters need `id`, `number`, and
-`language`; pages need `index` and `url`.
+are validated: `popular` and `search` need `id` and `title`; manga details need `id`, `title`, and
+`status`; pages need `index` and `url`. Chapters need only `id`: `number` defaults to `0` and
+`language` to `"en"`, so set both when the site provides them.
 
 `popular` may be a full endpoint or delegate to another endpoint:
 
@@ -174,7 +178,8 @@ An endpoint maps filter IDs to query parameters and can configure boolean, array
 formatting. Reusable option sets may be static or fetched and cached.
 
 Preferences support toggle, select, text, and multi-value-list kinds. Text preferences can be
-marked secret. Access them with `pref("key")` in the DSL or `$pref:key$` in request templates.
+marked secret. Access them with `pref("key")` in the DSL or `$pref:key$` in request templates. Until the
+user saves a value, both give the declared `default`.
 
 ## Composite IDs, cache, and factories
 
@@ -182,8 +187,9 @@ marked secret. Access them with `pref("key")` in the DSL or `$pref:key$` in requ
 encoding. Field maps build an encoded ID; `$manga.field$` and `$chapter.field$` unpack it for later
 requests.
 
-Cache declarations specify namespace scope, TTL, entry limit, and an optional key template. Rhai
-hooks can read and write declared namespaces through `ctx.cache`.
+Each `cache` entry declares a namespace, with a `ttl` in seconds (default 3600) and an optional
+`max_entries`. Rhai hooks use declared namespaces through `ctx.cache_get`, `ctx.cache_put`, and
+`ctx.cache_delete`.
 
 A `factory` contains several source identities and dot-path overrides. Building the template
 validates each expansion and emits one extension per source. An `overrides` path must already exist
@@ -202,10 +208,11 @@ support must be enabled at runtime. Prefer direct HTTP extraction when possible.
 
 ```bash
 cargo run -p kani-cli -- validate my-source.yaml
+cargo run -p kani-cli -- check my-source.yaml
 cargo run -p kani-cli -- generate --force my-source.yaml
 cargo run -p kani-cli -- build kani-my-source
 cargo run -p kani-cli -- repl inspect my-source.yaml
-cargo run -p kani-cli -- repl test my-source.yaml
+cargo run -p kani-cli -- repl test my-source.yaml popular.har popular 20
 ```
 
 `repl test` and `repl replay` pick the HAR entry whose URL matches the endpoint's route. A HAR

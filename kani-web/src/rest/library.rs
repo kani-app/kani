@@ -99,6 +99,7 @@ pub(super) async fn get_library_filtered(
         hide_no_unread: q.hide_no_unread,
         hide_completed_status: q.hide_completed_status,
         source_id: q.source_id,
+        orphaned: q.orphaned,
         sort_by: q.sort_by,
         include_trashed: false,
         manga_id_filter,
@@ -362,10 +363,12 @@ pub(super) async fn library_backup_preview(
 )]
 pub(super) async fn library_restore(
     AuthGuard(user, _): AuthGuard<crate::permissions::guards::LibraryManage>,
+    granted: Granted,
     State(svc): State<Arc<dyn LibraryDomain>>,
     mut multipart: Multipart,
 ) -> Result<impl IntoResponse, AppError> {
     let mut file_bytes: Option<bytes::Bytes> = None;
+    let mut import_repos: Option<bool> = None;
     let mut opts = kani_app::RestoreOptions::default();
     let mut passphrase: Option<String> = None;
 
@@ -445,11 +448,48 @@ pub(super) async fn library_restore(
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(false);
             }
+            Some("import_repos") => {
+                import_repos = Some(
+                    field
+                        .text()
+                        .await
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(false),
+                );
+            }
             _ => {}
         }
     }
 
     let data = file_bytes.ok_or_else(|| AppError::ValidationError("No file uploaded".into()))?;
+    use crate::permissions::{Permission, Repo, Server, Settings};
+    let may_change_repos = granted.allows(Permission::Repo(Repo::Add)).await
+        && granted.allows(Permission::Repo(Repo::Trust)).await;
+    opts.import_repos = import_repos.unwrap_or(may_change_repos);
+    for (wanted, allowed, message) in [
+        (
+            !opts.merge,
+            granted.allows(Permission::Server(Server::Manage)).await,
+            "Only an administrator can replace the library from a backup. Merge it instead.",
+        ),
+        (
+            opts.import_settings,
+            granted
+                .allows(Permission::Settings(Settings::EditAdvanced))
+                .await,
+            "Only an administrator can restore settings from a backup.",
+        ),
+        (
+            opts.import_repos,
+            may_change_repos,
+            "Only an administrator can restore extension repositories from a backup.",
+        ),
+    ] {
+        if wanted && !allowed {
+            return Err(AppError::Forbidden(message.into()));
+        }
+    }
     let result = svc.restore_backup(user.id, &data, opts, passphrase).await?;
     Ok(Json(result))
 }
@@ -760,12 +800,12 @@ pub(super) async fn get_recent_updates(
     tag = "library"
 )]
 pub(super) async fn global_search_handler(
-    _: AuthGuard<crate::permissions::guards::SourceBrowse>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::SourceBrowse>,
     State(state): State<AppState>,
     Query(q): Query<GlobalSearchQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     let mut list = state
-        .global_search(&q.query, q.scope, q.page, q.page_size)
+        .global_search(user.id, &q.query, q.scope, q.page, q.page_size)
         .await?;
 
     let source_ids: Vec<i64> = list
@@ -914,6 +954,7 @@ mod tests {
             email: "test@example.com".into(),
             is_active: true,
             created_at: None,
+            totp_enabled: None,
             roles: vec![],
             password_hash: String::new(),
             change_id: vec![],

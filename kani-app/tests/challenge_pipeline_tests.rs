@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! Challenge and FlareSolverr fallback behavior in `kani_core::http::SmartClient`.
 //! A `TestOrigin` plays the protected site and a second one plays the fake solver, returning the
 //! FlareSolverr envelope. The 503/403 paths are used deliberately: neither status

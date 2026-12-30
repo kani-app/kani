@@ -97,7 +97,16 @@ impl Default for Budgets {
     }
 }
 
+struct DomainPolicy {
+    domain: String,
+    rate_limit: Option<kani_shared::extension::RateLimitConfig>,
+    identify: bool,
+}
+
+type SourcePolicies = std::sync::Mutex<HashMap<i64, DomainPolicy>>;
+
 pub struct RateState {
+    config: kani_shared::extension::RateLimitConfig,
     limiter: DefaultDirectRateLimiter,
     semaphore: Arc<tokio::sync::Semaphore>,
 }
@@ -594,6 +603,7 @@ pub struct SmartClient {
     pub host_circuits: Arc<dashmap::DashMap<String, Arc<HostCircuit>>>,
     pub rate_states: Arc<dashmap::DashMap<String, Arc<RateState>>>,
     pub identified_domains: Arc<dashmap::DashSet<String>>,
+    source_policies: Arc<SourcePolicies>,
     pub circuit_event_tx: tokio::sync::broadcast::Sender<CircuitOpenedEvent>,
     pub cond_cache: Arc<ConditionalGetCache>,
     timings: Timings,
@@ -695,6 +705,7 @@ impl SmartClient {
             host_circuits: Arc::new(dashmap::DashMap::new()),
             rate_states: Arc::new(dashmap::DashMap::new()),
             identified_domains: Arc::new(dashmap::DashSet::new()),
+            source_policies: Arc::default(),
             circuit_event_tx,
             cond_cache: Arc::new(ConditionalGetCache::new()),
             timings: Timings::default(),
@@ -722,6 +733,7 @@ impl SmartClient {
             host_circuits: Arc::clone(&self.host_circuits),
             rate_states: Arc::new(dashmap::DashMap::new()),
             identified_domains: Arc::clone(&self.identified_domains),
+            source_policies: Arc::default(),
             circuit_event_tx: self.circuit_event_tx.clone(),
             cond_cache: Arc::new(ConditionalGetCache::new()),
             timings: Timings::default(),
@@ -733,7 +745,7 @@ impl SmartClient {
     }
 
     /// Registers a rate limit under the same base-domain key used by request lookup.
-    pub fn register_rate_limit(&self, domain: &str, cfg: &kani_shared::extension::RateLimitConfig) {
+    fn register_rate_limit(&self, domain: &str, cfg: &kani_shared::extension::RateLimitConfig) {
         let domain = &base_domain(domain);
         let period_ns = (1_000_000_000.0 / cfg.requests_per_second.max(0.001)) as u64;
         let burst = NonZeroU32::new(cfg.burst.max(1)).unwrap_or(NonZeroU32::MIN);
@@ -743,6 +755,7 @@ impl SmartClient {
         let limiter = RateLimiter::direct(quota);
         let max_concurrent = cfg.max_concurrent.max(1) as usize;
         let state = Arc::new(RateState {
+            config: cfg.clone(),
             limiter,
             semaphore: Arc::new(tokio::sync::Semaphore::new(max_concurrent)),
         });
@@ -750,17 +763,76 @@ impl SmartClient {
     }
 
     /// Removes the rate limit state for a domain. Called when a source is removed or reloaded.
-    pub fn deregister_rate_limit(&self, domain: &str) {
+    fn deregister_rate_limit(&self, domain: &str) {
         self.rate_states.remove(&base_domain(domain));
+    }
+
+    pub fn declare_source(
+        &self,
+        source_id: i64,
+        host: &str,
+        rate_limit: Option<&kani_shared::extension::RateLimitConfig>,
+        identify: bool,
+    ) {
+        let domain = base_domain(host);
+        let mut policies = self
+            .source_policies
+            .lock()
+            .expect("source policy mutex poisoned");
+        let replaced = policies.insert(
+            source_id,
+            DomainPolicy {
+                domain: domain.clone(),
+                rate_limit: rate_limit.cloned(),
+                identify,
+            },
+        );
+        self.apply_policies(&policies, &domain);
+        if let Some(previous) = replaced
+            && previous.domain != domain
+        {
+            self.apply_policies(&policies, &previous.domain);
+        }
+    }
+
+    pub fn withdraw_source(&self, source_id: i64) {
+        let mut policies = self
+            .source_policies
+            .lock()
+            .expect("source policy mutex poisoned");
+        if let Some(previous) = policies.remove(&source_id) {
+            self.apply_policies(&policies, &previous.domain);
+        }
+    }
+
+    fn apply_policies(&self, policies: &HashMap<i64, DomainPolicy>, domain: &str) {
+        let on_domain = || policies.values().filter(|p| p.domain == domain);
+        let strictest = on_domain()
+            .filter_map(|p| p.rate_limit.as_ref())
+            .min_by(|a, b| a.requests_per_second.total_cmp(&b.requests_per_second));
+        match strictest {
+            Some(limit) => {
+                let current = self.rate_states.get(domain).map(|s| s.config.clone());
+                if current.as_ref() != Some(limit) {
+                    self.register_rate_limit(domain, limit);
+                }
+            }
+            None => self.deregister_rate_limit(domain),
+        }
+        if on_domain().any(|p| p.identify) {
+            self.register_identified_domain(domain);
+        } else {
+            self.deregister_identified_domain(domain);
+        }
     }
 
     /// Sends [`CLIENT_USER_AGENT`] to the base domain of `domain` on requests that carry no
     /// User-Agent of their own.
-    pub fn register_identified_domain(&self, domain: &str) {
+    fn register_identified_domain(&self, domain: &str) {
         self.identified_domains.insert(base_domain(domain));
     }
 
-    pub fn deregister_identified_domain(&self, domain: &str) {
+    fn deregister_identified_domain(&self, domain: &str) {
         self.identified_domains.remove(&base_domain(domain));
     }
 
@@ -2279,6 +2351,7 @@ impl SmartClient {
             host_circuits: Arc::new(dashmap::DashMap::new()),
             rate_states: Arc::new(dashmap::DashMap::new()),
             identified_domains: Arc::new(dashmap::DashSet::new()),
+            source_policies: Arc::default(),
             circuit_event_tx,
             cond_cache: Arc::new(ConditionalGetCache::new()),
             timings: Timings::default(),
@@ -2386,6 +2459,63 @@ mod tests {
         );
         client.deregister_rate_limit("api.example.com");
         assert!(client.rate_states.get("example.com").is_none());
+    }
+
+    fn limit(requests_per_second: f32) -> kani_shared::extension::RateLimitConfig {
+        kani_shared::extension::RateLimitConfig {
+            requests_per_second,
+            burst: 1,
+            max_concurrent: 1,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_domain_follows_the_strictest_of_the_sources_using_it() {
+        let client = SmartClient::new_for_test().unwrap();
+        let rate = || {
+            client
+                .rate_states
+                .get("example.com")
+                .map(|s| s.config.requests_per_second)
+        };
+
+        client.declare_source(1, "api.example.com", Some(&limit(5.0)), false);
+        client.declare_source(2, "www.example.com", Some(&limit(2.0)), true);
+        client.declare_source(3, "example.com", None, false);
+        assert_eq!(rate(), Some(2.0));
+        assert!(client.identified_domains.contains("example.com"));
+
+        client.withdraw_source(2);
+        assert_eq!(rate(), Some(5.0));
+        assert!(!client.identified_domains.contains("example.com"));
+
+        client.withdraw_source(1);
+        assert_eq!(rate(), None, "source 3 declares no limit");
+    }
+
+    #[test]
+    fn a_source_that_moves_or_drops_its_limit_leaves_nothing_behind() {
+        let client = SmartClient::new_for_test().unwrap();
+        client.declare_source(1, "old.example", Some(&limit(1.0)), true);
+        client.declare_source(1, "new.example", Some(&limit(1.0)), true);
+        assert!(!client.rate_states.contains_key("old.example"));
+        assert!(!client.identified_domains.contains("old.example"));
+        assert!(client.rate_states.contains_key("new.example"));
+
+        client.declare_source(1, "new.example", None, false);
+        assert!(!client.rate_states.contains_key("new.example"));
+        assert!(!client.identified_domains.contains("new.example"));
+    }
+
+    #[test]
+    fn declaring_the_same_limit_again_keeps_its_state() {
+        let client = SmartClient::new_for_test().unwrap();
+        let state = || Arc::clone(&client.rate_states.get("example.com").unwrap());
+        client.declare_source(1, "example.com", Some(&limit(1.0)), false);
+        let before = state();
+        client.declare_source(1, "example.com", Some(&limit(1.0)), false);
+        assert!(Arc::ptr_eq(&before, &state()));
     }
 
     #[test]

@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT (auto_download OR EXISTS (\n                   SELECT 1 FROM manga_categories mc\n                   WHERE mc.manga_id = manga.id\n                     AND mc.category_id IN (SELECT value FROM json_each(?))\n               )) AS \"wanted!: bool\"\n               FROM manga WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "wanted!: bool",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "45d14ecc8bee74495ca091a91eb9dfef011023cec56fa8cab17402b865728cfc"
+}

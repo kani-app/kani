@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE jobs SET status = ?, completed_at = ?, result_json = ?, error_json = ?, params_json = NULL WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "ae5aba6514fa284db0b3238fac27a130c034ca1a612e8757cb0a85e826e50626"
+}

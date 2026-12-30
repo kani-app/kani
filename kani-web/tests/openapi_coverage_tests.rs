@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! The published API surface has to match the router. Two things drift silently:
 //! a handler that never gets a `#[utoipa::path]`, and — less obviously — one
 //! that has the annotation but was never added to `ApiDoc`'s `paths(...)` list,
@@ -9,7 +7,7 @@
 //! presence of an attribute: whatever `ApiDoc::openapi()` emits is what clients
 //! get.
 
-mod common;
+use crate::common;
 
 use common::routes::{Route, declared_routes, mentions_method, route_calls};
 use std::collections::BTreeSet;
@@ -296,4 +294,13 @@ fn the_serialised_document_carries_the_tier() {
         Some("stable"),
         "GET /rest/library must reach clients marked stable"
     );
+}
+
+#[test]
+fn renaming_a_source_is_published_as_deprecated() {
+    let doc = serde_json::to_value(kani_web::openapi::ApiDoc::openapi()).unwrap();
+    for field in ["name", "version"] {
+        let schema = &doc["components"]["schemas"]["UpdateSource"]["properties"][field];
+        assert_eq!(schema["deprecated"], true, "{field}: {schema}");
+    }
 }

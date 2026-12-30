@@ -4,6 +4,7 @@ pub mod archive_export;
 pub mod audit_prune;
 pub mod backup;
 pub mod circuit_breaker;
+pub mod claim;
 pub mod download;
 pub mod error;
 pub mod framework;
@@ -26,6 +27,7 @@ pub mod update_check;
 pub mod v8_reap;
 pub mod webhook_delivery;
 
+pub use claim::DownloadClaim;
 pub use error::{DownloadErrorKind, JobError, RetryPolicy};
 pub use framework::{
     BackgroundJob, JobConcurrencySnapshot, JobContext, JobId, JobPriority, JobProgress,
@@ -58,7 +60,6 @@ pub mod test_jobs {
         }
     }
 
-    #[async_trait::async_trait]
     impl BackgroundJob for TestJob {
         const JOB_TYPE: &'static str = "test_job";
         type Output = String;
@@ -92,7 +93,6 @@ pub mod test_jobs {
         }
     }
 
-    #[async_trait::async_trait]
     impl BackgroundJob for SlowTestJob {
         const JOB_TYPE: &'static str = "test_slow_job";
         type Output = ();
@@ -110,6 +110,52 @@ pub mod test_jobs {
                 _ = ctx.cancel.cancelled() => Err(JobError::Cancelled),
                 _ = tokio::time::sleep(Duration::from_secs(self.sleep_secs)) => Ok(()),
             }
+        }
+    }
+
+    /// A job that occupies one of a source's slots for a while.
+    #[derive(serde::Serialize, serde::Deserialize)]
+    pub struct SourceTestJob {
+        id: JobId,
+        source_id: i64,
+        name: String,
+        sleep_ms: u64,
+    }
+
+    impl SourceTestJob {
+        pub fn new(source_id: i64, name: impl Into<String>, duration: Duration) -> Self {
+            Self {
+                id: JobId::new_v4(),
+                source_id,
+                name: name.into(),
+                sleep_ms: duration.as_millis() as u64,
+            }
+        }
+    }
+
+    impl BackgroundJob for SourceTestJob {
+        const JOB_TYPE: &'static str = "test_source_job";
+        type Output = ();
+
+        fn id(&self) -> JobId {
+            self.id
+        }
+
+        fn description(&self) -> String {
+            self.name.clone()
+        }
+
+        fn priority(&self) -> JobPriority {
+            JobPriority::High
+        }
+
+        fn source_id(&self) -> Option<i64> {
+            Some(self.source_id)
+        }
+
+        async fn run(self: Box<Self>, _ctx: JobContext) -> Result<(), JobError> {
+            tokio::time::sleep(Duration::from_millis(self.sleep_ms)).await;
+            Ok(())
         }
     }
 
@@ -144,7 +190,6 @@ pub mod test_jobs {
         }
     }
 
-    #[async_trait::async_trait]
     impl BackgroundJob for FailingDownloadJob {
         const JOB_TYPE: &'static str = "test_failing_download_job";
         type Output = ();

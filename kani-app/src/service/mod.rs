@@ -12,7 +12,7 @@ use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
 use kani_core::downloader::{DownloadTask, DownloaderConfig, DownloaderManager};
 use kani_core::wasm::WasmRuntime;
 
-use crate::source::{SourceRegistry, loader};
+use crate::source::SourceRegistry;
 
 use crate::cache::RequestCache;
 use crate::error::{Result, ServiceError};
@@ -25,13 +25,14 @@ use kani_shared::types::{
 };
 use trackers::TrackerRegistry;
 
+mod activation;
 pub mod api_tokens;
 pub mod archive;
 mod audit;
 pub mod backup;
 pub mod backup_scheduler;
 mod categories;
-mod chapters;
+pub mod chapters;
 mod cover;
 pub mod credential_migration;
 pub mod dedup;
@@ -62,6 +63,7 @@ pub mod pending_imports;
 mod preferences;
 pub(crate) mod progress;
 pub mod quality;
+pub(crate) mod replacement;
 pub mod repos;
 pub mod saved_searches;
 mod scanlators;
@@ -94,6 +96,8 @@ pub struct AppService {
     pub wasm_runtime: Arc<WasmRuntime>,
     pub sources: Arc<SourceRegistry>,
     pub settings: Arc<tokio::sync::RwLock<Settings>>,
+    pub library_dir_fixed: bool,
+    pub(crate) library_files: Arc<tokio::sync::RwLock<()>>,
     pub downloader: DownloaderManager,
     pub smart_client: kani_core::http::SmartClient,
     pub proxy_client: kani_core::http::SmartClient,
@@ -122,11 +126,12 @@ pub struct AppService {
     /// Per-extension install/update locks, keyed by extension id. Serializes
     /// concurrent install/update of the same extension so the upsert (which keys on
     /// `sources.name`) cannot race two writers into duplicate rows + backends.
-    pub install_locks: Arc<DashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    pub(crate) progress_buffer: progress::ReadProgressBuffer,
+    pub(crate) install_locks: Arc<activation::SourceLocks>,
     pub(crate) undo_tokens: Arc<DashMap<uuid::Uuid, (crate::ids::MangaId, std::time::Instant)>>,
     #[cfg(any(test, feature = "test-util"))]
     pub mock_sources: Arc<DashMap<i64, Arc<dyn kani_core::downloader::PageListFetcher>>>,
+    #[cfg(any(test, feature = "test-util"))]
+    pub test_dir: Option<Arc<tempfile::TempDir>>,
 }
 
 /// Load a credential cipher from env vars, or auto-provision one at `data_dir/secret.key`.
@@ -359,7 +364,9 @@ impl AppService {
             }
         }
 
-        if let Ok(dir) = std::env::var("KANI_LIBRARY_DIR") {
+        let library_dir = std::env::var("KANI_LIBRARY_DIR").ok();
+        let library_dir_fixed = library_dir.is_some();
+        if let Some(dir) = library_dir {
             tracing::info!("Library path overridden by KANI_LIBRARY_DIR: {dir}");
             settings.library_path = std::path::PathBuf::from(dir);
         }
@@ -584,29 +591,30 @@ impl AppService {
         let ext_cache: std::sync::Arc<dyn kani_core::cache::CacheBackend> =
             std::sync::Arc::new(crate::cache::SqliteCache::new(pool.clone()));
 
-        match kani_core::file_storage::recover_interrupted_installs(
+        let recovery = kani_core::file_storage::recover_interrupted_installs(
             &settings.wasm_storage_path.to_string_lossy(),
         )
         .await
-        {
-            Ok(actions) => {
-                for action in actions {
-                    tracing::warn!("Install recovery: {action}");
-                }
-            }
-            Err(e) => tracing::error!("Install recovery failed: {e}"),
+        .unwrap_or_else(|e| {
+            tracing::error!("Install recovery failed: {e}");
+            Default::default()
+        });
+        for action in &recovery.report {
+            tracing::warn!("Install recovery: {action}");
         }
 
-        if let Err(e) = Self::scan_and_register_sources(
-            &pool,
-            &settings.wasm_storage_path,
-            global_smart_client.clone(),
-            &wasm_runtime,
-            &cache.preference_schema,
-            ext_cache.as_ref(),
-        )
-        .await
-        {
+        let (live_wasm_hashes, loaded) = activation::SourceHost {
+            db: &pool,
+            smart_client: &global_smart_client,
+            wasm_runtime: &wasm_runtime,
+            ext_cache: &ext_cache,
+            sources: &sources_registry,
+            cache: &cache,
+            degradations: &degradation_registry,
+        }
+        .load_directory(&settings.wasm_storage_path, &recovery.completed)
+        .await;
+        if let Err(e) = loaded {
             degradation_registry.register(
                 degradations::ids::SOURCE_REGISTRY,
                 degradations::Severity::Error,
@@ -614,211 +622,6 @@ impl AppService {
                 format!("Installed extensions could not be scanned or registered: {e}. Sources may be missing."),
                 "Check that the WASM storage directory exists and is readable, then restart.",
             );
-        }
-        tracing::info!("Sources scanned and registered");
-
-        let sources = sqlx::query_as!(
-            Source,
-            "SELECT id, name, version, base_url, enabled, favourited, unrestricted_http, \
-             browser_enabled, download_concurrency, icon, description, languages, schema_version, \
-             CAST(NULL AS TEXT) as circuit_state \
-             FROM sources WHERE enabled = 1 AND deleted_at IS NULL"
-        )
-        .fetch_all(&pool)
-        .await?;
-
-        let mut live_wasm_hashes: HashSet<String> = HashSet::new();
-
-        for source in sources {
-            let prefs = Self::load_pref_map_static(&pool, source.id).await?;
-            let ns = format!("{}:", source.name);
-
-            let yaml_path = settings
-                .wasm_storage_path
-                .join(format!("{}.yaml", source.name));
-            let wasm_path = settings
-                .wasm_storage_path
-                .join(format!("{}.wasm", source.name));
-
-            // An unreadable extension degrades that source without aborting startup.
-            if !yaml_path.exists() && !wasm_path.exists() {
-                degradation_registry.register(
-                    &degradations::ids::source_load(&source.name),
-                    degradations::Severity::Error,
-                    format!("Source '{}'", source.name),
-                    format!(
-                        "No extension file at {} or {}, so this source cannot be used.",
-                        yaml_path.display(),
-                        wasm_path.display()
-                    ),
-                    "Reinstall the extension, or remove the source if it is no longer wanted.",
-                );
-                continue;
-            }
-
-            let backend = if yaml_path.exists() {
-                let text = match tokio::fs::read_to_string(&yaml_path).await {
-                    Ok(t) => t,
-                    Err(e) => {
-                        degradation_registry.register(
-                            &degradations::ids::source_load(&source.name),
-                            degradations::Severity::Error,
-                            format!("Source '{}'", source.name),
-                            format!("Cannot read {}: {e}", yaml_path.display()),
-                            "Check the file's permissions, then restart.",
-                        );
-                        continue;
-                    }
-                };
-                match kani_yaml::parse_and_validate(&text, &yaml_path) {
-                    Ok(ext) => {
-                        if wasm_path.exists() {
-                            tracing::info!(
-                                "YAML supersedes WASM for source '{}'; WASM retained for rollback",
-                                source.name
-                            );
-                        }
-                        loader::build_yaml_source(
-                            std::sync::Arc::new(ext),
-                            local_network::client_for(&pool, source.id, &global_smart_client).await,
-                            std::sync::Arc::clone(&ext_cache),
-                            ns,
-                            prefs,
-                            source.browser_enabled,
-                        )
-                    }
-                    Err(errs) => {
-                        let msg = errs
-                            .iter()
-                            .map(|e| e.to_string())
-                            .collect::<Vec<_>>()
-                            .join("; ");
-                        tracing::error!("Failed to load YAML source '{}': {}", source.name, msg);
-                        continue;
-                    }
-                }
-            } else {
-                let bytes = match tokio::fs::read(&wasm_path).await {
-                    Ok(b) => b,
-                    Err(e) => {
-                        degradation_registry.register(
-                            &degradations::ids::source_load(&source.name),
-                            degradations::Severity::Error,
-                            format!("Source '{}'", source.name),
-                            format!("Cannot read {}: {e}", wasm_path.display()),
-                            "Reinstall the extension, or remove the source if it is no longer wanted.",
-                        );
-                        continue;
-                    }
-                };
-                live_wasm_hashes
-                    .insert(kani_core::wasm::cache::WasmModuleCache::sha256_hex(&bytes));
-                let compiled = wasm_runtime
-                    .compile_component(&bytes)
-                    .and_then(|component| {
-                        wasm_runtime
-                            .instantiate_pre(&component)
-                            .map(|pre| (component, pre))
-                    });
-                let (component, instance_pre) = match compiled {
-                    Ok(pair) => pair,
-                    Err(e) => {
-                        degradation_registry.register(
-                            &degradations::ids::source_load(&source.name),
-                            degradations::Severity::Error,
-                            format!("Source '{}'", source.name),
-                            format!("{} is not a loadable extension: {e}", wasm_path.display()),
-                            "Reinstall the extension — the file is corrupt or built for another Kani version.",
-                        );
-                        continue;
-                    }
-                };
-
-                let mut base_url = source.base_url.clone();
-                let mut unrestricted_http = source.unrestricted_http;
-                let (pure_registry, hook_registry, max_hook_requests) = {
-                    let mut inst = kani_core::sources::SourceInstance::new(
-                        global_smart_client.clone(),
-                        None,
-                        false,
-                    );
-                    if inst
-                        .load(wasm_runtime.engine(), &component, wasm_runtime.linker())
-                        .await
-                        .is_ok()
-                    {
-                        let meta = inst.get_metadata().await.ok().and_then(|raw| {
-                            serde_json::from_str::<kani_shared::ExtensionMetadata>(&raw).ok()
-                        });
-                        if let Some(m) = &meta {
-                            let loadable: std::result::Result<(), String> = async {
-                                crate::install_gating::check_dsl_schema_version(
-                                    m.dsl_schema_version,
-                                )?;
-                                sources::refuse_uncompilable_scripts(
-                                    &kani_core::scripting::HookScripts::from_metadata(m),
-                                )
-                                .map_err(|e| e.to_string())?;
-                                sources::reconcile_wasm_row(&pool, ext_cache.as_ref(), &source, m)
-                                    .await
-                                    .map_err(|e| e.to_string())
-                            }
-                            .await;
-                            if let Err(reason) = loadable {
-                                degradation_registry.register(
-                                    &degradations::ids::source_load(&source.name),
-                                    degradations::Severity::Error,
-                                    format!("Source '{}'", source.name),
-                                    format!("{} cannot be loaded: {reason}", wasm_path.display()),
-                                    "Reinstall the extension from its repository, or rebuild it.",
-                                );
-                                continue;
-                            }
-                            base_url.clone_from(&m.base_url);
-                            unrestricted_http = m.unrestricted_http;
-                        }
-                        let max_hk = kani_core::budget::SourceLimits::from_rate_limit(
-                            meta.as_ref().and_then(|m| m.rate_limit.as_ref()),
-                        );
-                        let pure_reg = meta.as_ref().and_then(|m| {
-                            if m.scripts.is_empty() {
-                                return None;
-                            }
-                            match kani_core::scripting::PureFunctionRegistry::compile(&m.scripts) {
-                                Ok(reg) => Some(Arc::new(reg)),
-                                Err(e) => {
-                                    tracing::warn!(
-                                        source = %source.name,
-                                        "Failed to compile pure scripts: {e}"
-                                    );
-                                    None
-                                }
-                            }
-                        });
-                        let hook_reg = meta.as_ref().and_then(sources::compile_hook_registry);
-                        (pure_reg, hook_reg, max_hk)
-                    } else {
-                        (None, None, kani_core::budget::SourceLimits::from(3))
-                    }
-                };
-
-                loader::build_wasm_source(
-                    wasm_runtime.engine().clone(),
-                    instance_pre,
-                    local_network::client_for(&pool, source.id, &global_smart_client).await,
-                    Some(base_url),
-                    unrestricted_http,
-                    source.browser_enabled,
-                    prefs,
-                    std::sync::Arc::clone(&ext_cache),
-                    ns,
-                    pure_registry,
-                    hook_registry,
-                    max_hook_requests,
-                )
-            };
-
-            sources_registry.insert(source.id, backend);
         }
         tracing::info!("Sources loaded");
 
@@ -945,6 +748,8 @@ impl AppService {
             wasm_runtime,
             sources: Arc::new(sources_registry),
             settings: Arc::new(tokio::sync::RwLock::new(settings)),
+            library_dir_fixed,
+            library_files: Arc::default(),
             downloader,
             smart_client: global_smart_client,
             proxy_client,
@@ -966,10 +771,11 @@ impl AppService {
             job_manager,
             latest_version: Arc::new(tokio::sync::RwLock::new(None)),
             install_locks: Arc::new(DashMap::new()),
-            progress_buffer: progress::ReadProgressBuffer::default(),
             undo_tokens: Arc::new(DashMap::new()),
             #[cfg(any(test, feature = "test-util"))]
             mock_sources: Arc::new(DashMap::new()),
+            #[cfg(any(test, feature = "test-util"))]
+            test_dir: None,
         };
 
         *svc_cell.lock().expect("svc_cell lock") = Some(svc.clone());
@@ -1000,12 +806,11 @@ impl AppService {
         let test_dir = tempfile::Builder::new()
             .prefix("kani-test-")
             .tempdir()
-            .expect("tempdir")
-            .keep();
+            .expect("tempdir");
         let settings = Settings {
             flaresolverr_url: String::new(),
-            library_path: test_dir.clone(),
-            wasm_storage_path: test_dir,
+            library_path: test_dir.path().to_path_buf(),
+            wasm_storage_path: test_dir.path().to_path_buf(),
             concurrent_page_downloads: 4,
             max_retries: 3,
             initial_retry_delay_ms: 100,
@@ -1099,6 +904,7 @@ impl AppService {
         let mut registry = crate::jobs::JobRegistry::new();
         registry.register::<crate::jobs::test_jobs::TestJob>();
         registry.register::<crate::jobs::test_jobs::SlowTestJob>();
+        registry.register::<crate::jobs::test_jobs::SourceTestJob>();
         registry.register::<crate::jobs::test_jobs::FailingDownloadJob>();
         registry.register::<crate::jobs::download::ChapterDownloadJob>();
         registry.register::<crate::jobs::download::MangaDownloadAllJob>();
@@ -1147,6 +953,8 @@ impl AppService {
             wasm_runtime,
             sources: Arc::new(SourceRegistry::new()),
             settings: Arc::new(tokio::sync::RwLock::new(settings)),
+            library_dir_fixed: false,
+            library_files: Arc::default(),
             downloader,
             smart_client,
             proxy_client,
@@ -1168,12 +976,15 @@ impl AppService {
             job_manager,
             latest_version: Arc::new(tokio::sync::RwLock::new(None)),
             install_locks: Arc::new(DashMap::new()),
-            progress_buffer: progress::ReadProgressBuffer::default(),
             undo_tokens: Arc::new(DashMap::new()),
             mock_sources: Arc::new(DashMap::new()),
+            test_dir: None,
         };
         *svc_cell.lock().expect("svc_cell lock") = Some(svc.clone());
-        svc
+        AppService {
+            test_dir: Some(Arc::new(test_dir)),
+            ..svc
+        }
     }
 
     #[cfg(any(test, feature = "test-util"))]
@@ -1183,117 +994,6 @@ impl AppService {
         fetcher: Arc<dyn kani_core::downloader::PageListFetcher>,
     ) {
         self.mock_sources.insert(source_id, fetcher);
-    }
-
-    #[cfg(any(test, feature = "test-util"))]
-    pub async fn scan_and_load_yaml_dir_for_test(
-        &self,
-        wasm_dir: &std::path::Path,
-    ) -> crate::error::Result<()> {
-        let pref_schemas: DashMap<i64, Vec<kani_core::PreferenceSpec>> = DashMap::new();
-        Self::scan_and_register_sources(
-            &self.db,
-            wasm_dir,
-            self.smart_client.clone(),
-            &self.wasm_runtime,
-            &pref_schemas,
-            self.ext_cache.as_ref(),
-        )
-        .await?;
-
-        use sqlx::Row as _;
-        let rows =
-            sqlx::query("SELECT id, name FROM sources WHERE enabled = 1 AND deleted_at IS NULL")
-                .fetch_all(&self.db_read)
-                .await?;
-        let sources: Vec<(i64, String)> = rows
-            .into_iter()
-            .filter_map(|r| {
-                let id: i64 = r.try_get("id").ok()?;
-                let name: String = r.try_get("name").ok()?;
-                Some((id, name))
-            })
-            .collect();
-
-        for (source_id, source_name) in sources {
-            let yaml_path = wasm_dir.join(format!("{source_name}.yaml"));
-            if !yaml_path.exists() {
-                continue;
-            }
-            let text = tokio::fs::read_to_string(&yaml_path)
-                .await
-                .map_err(|e| crate::error::ServiceError::Core(kani_core::Error::Io(e)))?;
-            match kani_yaml::parse_and_validate(&text, &yaml_path) {
-                Ok(ext) => {
-                    let prefs = Self::load_pref_map_static(&self.db, source_id).await?;
-                    let backend = crate::source::loader::build_yaml_source(
-                        std::sync::Arc::new(ext),
-                        local_network::client_for(&self.db, source_id, &self.smart_client).await,
-                        std::sync::Arc::clone(&self.ext_cache),
-                        format!("{source_name}:"),
-                        prefs,
-                        true,
-                    );
-                    self.sources.insert(source_id, backend);
-                }
-                Err(errs) => {
-                    let msg = errs
-                        .iter()
-                        .map(|e| e.to_string())
-                        .collect::<Vec<_>>()
-                        .join("; ");
-                    tracing::warn!("YAML source '{source_name}' skipped in test: {msg}");
-                }
-            }
-        }
-        Ok(())
-    }
-
-    #[cfg(any(test, feature = "test-util"))]
-    pub async fn load_yaml_sources_from_dir_for_test(
-        &self,
-        wasm_dir: &std::path::Path,
-    ) -> crate::error::Result<()> {
-        use sqlx::Row as _;
-        let rows =
-            sqlx::query("SELECT id, name FROM sources WHERE enabled = 1 AND deleted_at IS NULL")
-                .fetch_all(&self.db_read)
-                .await?;
-
-        for row in rows {
-            let source_id: i64 = row.try_get("id").unwrap_or_default();
-            let source_name: String = row.try_get("name").unwrap_or_default();
-            let yaml_path = wasm_dir.join(format!("{source_name}.yaml"));
-            if !yaml_path.exists() {
-                continue;
-            }
-            let text = tokio::fs::read_to_string(&yaml_path)
-                .await
-                .map_err(|e| crate::error::ServiceError::Core(kani_core::Error::Io(e)))?;
-            match kani_yaml::parse_and_validate(&text, &yaml_path) {
-                Ok(ext) => {
-                    let prefs = Self::load_pref_map_static(&self.db, source_id).await?;
-                    let backend = crate::source::loader::build_yaml_source(
-                        std::sync::Arc::new(ext),
-                        local_network::client_for(&self.db, source_id, &self.smart_client).await,
-                        std::sync::Arc::clone(&self.ext_cache),
-                        format!("{source_name}:"),
-                        prefs,
-                        true,
-                    );
-                    self.sources.insert(source_id, backend);
-                }
-                Err(errs) => {
-                    let msg = errs
-                        .iter()
-                        .map(|e| e.to_string())
-                        .collect::<Vec<_>>()
-                        .join("; ");
-                    tracing::warn!("YAML source '{source_name}' skipped in test: {msg}");
-                }
-            }
-        }
-        Ok(())
     }
 
     pub(crate) async fn rebuild_email_service(&self) {
@@ -1374,133 +1074,24 @@ impl AppService {
             return;
         }
         let exclude_completed = settings_snap.scan_exclude_completed;
-        let category_ids: Vec<i64> =
-            serde_json::from_str(&settings_snap.auto_download_category_ids).unwrap_or_default();
         drop(settings_snap);
 
-        let category_manga_ids: std::collections::HashSet<i64> = if category_ids.is_empty() {
-            std::collections::HashSet::new()
-        } else {
-            let placeholders = category_ids
-                .iter()
-                .enumerate()
-                .map(|(i, _)| format!("?{}", i + 1))
-                .collect::<Vec<_>>()
-                .join(",");
-            let sql = format!(
-                "SELECT DISTINCT manga_id FROM manga_categories WHERE category_id IN ({})",
-                placeholders
-            );
-            let mut q = sqlx::query_scalar::<_, i64>(&sql);
-            for id in &category_ids {
-                q = q.bind(*id);
-            }
-            q.fetch_all(&self.db)
-                .await
-                .unwrap_or_default()
-                .into_iter()
-                .collect()
-        };
-
-        let manga_to_scan: Vec<(i64, bool)> = {
-            let base = "SELECT m.id, m.auto_download FROM manga m WHERE m.auto_scan = true AND m.deleted_at IS NULL AND m.is_orphaned = FALSE";
+        let manga_to_scan: Vec<i64> = {
+            let base = "SELECT m.id FROM manga m WHERE m.auto_scan = true AND m.deleted_at IS NULL AND m.id NOT IN (SELECT id FROM orphaned_manga)";
             let completed_clause = if exclude_completed {
                 " AND m.status != 1"
             } else {
                 ""
             };
             let sql = format!("{base}{completed_clause}");
-            sqlx::query_as::<_, (i64, bool)>(&sql)
+            sqlx::query_scalar(&sql)
                 .fetch_all(&self.db)
                 .await
                 .unwrap_or_default()
         };
 
-        for (manga_db_id, auto_download) in manga_to_scan {
-            let effective_auto_download =
-                auto_download || category_manga_ids.contains(&manga_db_id);
-            match self
-                .scan_for_new_chapters(crate::ids::MangaId(manga_db_id))
-                .await
-            {
-                Ok(new_ids) if !new_ids.is_empty() => {
-                    tracing::info!(
-                        "Found {} new chapters for manga {}",
-                        new_ids.len(),
-                        manga_db_id
-                    );
-                    if effective_auto_download {
-                        let filtered_ids = self
-                            .filter_chapters_by_rules(
-                                crate::ids::MangaId(manga_db_id),
-                                new_ids.iter().copied().map(crate::ids::ChapterId).collect(),
-                            )
-                            .await;
-
-                        if filtered_ids.is_empty() {
-                            tracing::info!(
-                                "All new chapters for manga {} filtered out by download rules",
-                                manga_db_id
-                            );
-                            let suppressed = new_ids.len() as i64;
-                            if let Err(e) = sqlx::query!(
-                                "UPDATE manga SET suppressed_chapter_count = ? WHERE id = ?",
-                                suppressed,
-                                manga_db_id
-                            )
-                            .execute(&self.db)
-                            .await
-                            {
-                                tracing::warn!(
-                                    "Failed to record suppressed-chapter count for manga {}: {}",
-                                    manga_db_id,
-                                    e
-                                );
-                            }
-                        } else {
-                            tracing::info!(
-                                "{} new chapters passed download rules for manga {}",
-                                filtered_ids.len(),
-                                manga_db_id
-                            );
-                            if let Err(e) = sqlx::query!(
-                                "UPDATE manga SET suppressed_chapter_count = 0 WHERE id = ?",
-                                manga_db_id
-                            )
-                            .execute(&self.db)
-                            .await
-                            {
-                                tracing::warn!(
-                                    "Failed to clear suppressed-chapter count for manga {}: {}",
-                                    manga_db_id,
-                                    e
-                                );
-                            }
-                            let mut join_set = tokio::task::JoinSet::new();
-                            for new_id in filtered_ids {
-                                let s = self.clone();
-                                join_set.spawn(async move {
-                                    match s.enqueue_claimed_chapter(new_id).await {
-                                        Ok(_) => tracing::info!(
-                                            "Chapter {} enqueued for download",
-                                            new_id
-                                        ),
-                                        Err(e) => tracing::error!(
-                                            "Failed to enqueue chapter {}: {}",
-                                            new_id,
-                                            e
-                                        ),
-                                    }
-                                });
-                            }
-                            while let Some(result) = join_set.join_next().await {
-                                if let Err(e) = result {
-                                    tracing::error!("Chapter enqueue task panicked: {e}");
-                                }
-                            }
-                        }
-                    }
-                }
+        for manga_db_id in manga_to_scan {
+            match self.check_manga(MangaId(manga_db_id)).await {
                 Ok(_) => {}
                 Err(ServiceError::NotFound(_)) => {
                     tracing::debug!(
@@ -1523,14 +1114,14 @@ impl AppService {
         self.retry_missing_covers().await;
     }
 
-    /// Schedules a cover download retry for the given manga ID.
-    /// Called from library operations when a cover download fails.
-    pub(crate) async fn schedule_cover_retry(&self, manga_id: MangaId) {
+    /// Leaves the given manga's cover to the background task, after a failed download or when
+    /// the caller should not wait for one.
+    pub(crate) async fn schedule_cover_download(&self, manga_id: MangaId) {
         self.cover_retry_queue.lock().await.insert(manga_id);
     }
 
     /// Spawns a background task that retries failed cover downloads every 30 seconds.
-    /// Only retries manga IDs that have been enqueued via `schedule_cover_retry`.
+    /// Only retries manga IDs that have been enqueued via `schedule_cover_download`.
     pub fn spawn_cover_retry(&self) {
         let state = self.clone();
         let token = self.shutdown_token.clone();
@@ -1712,7 +1303,23 @@ pub(crate) async fn cleanup_staging_dirs(
 pub(crate) fn unwrap_cache_err(e: Arc<ServiceError>) -> ServiceError {
     match Arc::try_unwrap(e) {
         Ok(err) => err,
-        Err(arc) => ServiceError::Internal(arc.to_string()),
+        Err(shared) => match &*shared {
+            ServiceError::NotFound(m) => ServiceError::NotFound(m.clone()),
+            ServiceError::SourceDisabled(id) => ServiceError::SourceDisabled(*id),
+            ServiceError::RateLimited { retry_after_secs } => ServiceError::RateLimited {
+                retry_after_secs: *retry_after_secs,
+            },
+            ServiceError::Core(kani_core::Error::Extension(e)) => {
+                ServiceError::Core(kani_core::Error::Extension(e.clone()))
+            }
+            ServiceError::Core(kani_core::Error::BrowserCaptureUnavailable { code, message }) => {
+                ServiceError::Core(kani_core::Error::BrowserCaptureUnavailable {
+                    code: code.clone(),
+                    message: message.clone(),
+                })
+            }
+            other => ServiceError::Internal(other.to_string()),
+        },
     }
 }
 

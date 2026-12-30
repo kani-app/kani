@@ -77,7 +77,7 @@ pub fn run(path: &Path) -> Result<(), CliError> {
     }
 
     println!(
-        "\nThis archive can be restored. Apply it from Settings → Storage, or POST it to \
+        "\nThis archive can be restored. Apply it from Settings → Library, or POST it to \
          /rest/library/restore. Kani has no reverse migrations: restore only onto a build \
          at or newer than the one that wrote the backup, and back up the current data first."
     );

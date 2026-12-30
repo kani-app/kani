@@ -1,0 +1,63 @@
+id: resolve-inputs
+name: ResolveInputs
+version: "0.1.0"
+base_url: "https://api.example.com"
+language: en
+
+id_encoding:
+  manga:
+    fields: [hid, slug]
+    delimiter: "|"
+    encoding: passthrough
+
+endpoints:
+  popular:
+    route: "/$pref:region$/items"
+    type: json
+    headers:
+      X-Token: "Bearer $pref:api_key$"
+    queries:
+      timeframe: "$pref:timeframe$"
+      window: "last-$pref:timeframe$"
+      page: "$page$"
+      size: "$page_size$"
+    container: "/items"
+    fields:
+      id: 'self.ptr("/id").str()'
+      title: 'self.ptr("/title").str()'
+
+  search:
+    route: "/search"
+    method: POST
+    type: json
+    body:
+      type: json
+      content:
+        text: "$query$"
+        page: "$page$"
+        order: "$pref:timeframe$"
+    container: "/items"
+    fields:
+      id: 'self.ptr("/id").str()'
+      title: 'self.ptr("/title").str()'
+
+  manga_details:
+    route: "/manga/$manga.hid$/$manga.slug$"
+    type: json
+    fields:
+      id: 'self.ptr("/id").str()'
+      title: 'self.ptr("/title").str()'
+      status: 'self.ptr("/status").str()'
+
+preferences:
+  - key: timeframe
+    label: Timeframe
+    kind: text
+    default: "weekly"
+  - key: region
+    label: Region
+    kind: text
+    default: "en/gb"
+  - key: api_key
+    label: API key
+    kind: text

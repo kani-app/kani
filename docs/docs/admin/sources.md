@@ -30,32 +30,62 @@ An extension with `unrestricted_http` can request hosts beyond its base URL. A b
 sends its capture script to the configured solver, which runs it in a browser holding a profile
 kept for that source.
 
+Such an extension is installed but does not run until someone who may install sources allows
+unrestricted access. Kani asks at install, and again when an update first requests it, which stops
+the source until you answer. If you decline, allow it later under **Status** on the source's
+Settings tab. Approval is kept across updates and restarts, and deleting the source withdraws it.
+
+## Change of author
+
+Kani remembers which repository a source came from and which author signed it. Replacing it with an
+extension signed by someone else, or with an unsigned file, needs your confirmation, because the
+replacement takes over the source's preferences and network access. Continue only if you expected
+the change, for example because a maintainer announced a new key.
+
 ## Configure a source
 
 Open the source details page to enable or disable it, mark it as a favourite, configure declared
 preferences, inspect filters and capabilities, and browse its content. Preferences are defined by
 the extension and can include booleans, selections, numbers, text, and multi-value lists.
 
+**Status** on the Settings tab says whether a source can be used:
+
+| Status | Meaning |
+|---|---|
+| On | Loaded and ready to use |
+| Off | Switched off. Updating or reloading it does not switch it on |
+| Needs approval | Waiting for someone to allow unrestricted access |
+| Failed | Its file could not be loaded; the reason is shown. Kani tries again at every start |
+
 Disabling a source preserves local library data and downloads but prevents remote calls. Re-enable
 it before refresh, migration, or remote-only reading.
 
+Deleting a source removes its extension file, preferences, health history, cached data, and any
+local network access granted to it. Its series and downloads stay in the library, marked as
+orphaned, until you install the source again or migrate them. A deleted source comes back only
+when it is installed again: Kani ignores a file for it found in the extension directory at startup.
+
 ## Health and recovery
 
-**Settings → Source health** shows load state, recent failures, circuit breakers, browser support,
+**Settings → Sources health** shows load state, recent failures, circuit breakers, browser support,
 and relevant limits. Reload asks Kani to replace the in-memory backend from the on-disk artifact.
-Use it after an operator has deliberately replaced a local development artifact.
+Use it after an operator has deliberately replaced a local development artifact. Reloading a source, or
+installing a new version of it, also lifts a block caused by repeated failures.
 
 When a source stops working:
 
 1. Check whether its upstream site is reachable and changed.
-2. Inspect source health and the recorded error.
+2. Open the source's page: it says why the last listing failed. Source health shows how often it fails.
 3. Refresh its trusted repository and review any update.
 4. Test search, manga details, chapters, and pages after updating.
 5. Preserve the previous artifact until the new version is proven.
 
 ## Updates and compatibility
 
-Repository-backed sources can report an available version and update through their repository.
+Kani checks its repositories once a day. A source with a newer version is marked **Update** in the
+source list, and its Settings tab shows the version and an **Update** button. Nothing is installed
+until you choose it. Turn the check off with **Check for updates** in the Advanced settings.
+
 Kani validates the digest, signature, minimum host version, and required capabilities before
 installation. A failed update must not replace the working database row and artifact.
 

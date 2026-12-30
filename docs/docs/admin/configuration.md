@@ -14,14 +14,13 @@ Do not create a `kani.toml`; Kani does not read one.
 |---|---|---|
 | `KANI_BIND` | `0.0.0.0:8242` | Listen address and port |
 | `KANI_DATA_DIR` | process working directory | Location of `kani.db` and generated keys |
-| `KANI_LIBRARY_DIR` | stored setting | Startup override for the library directory |
+| `KANI_LIBRARY_DIR` | stored setting | Library directory. While it is set, the directory cannot be changed in Kani |
 | `KANI_STATIC_DIR` | *(unset)* | Serve the frontend from this directory instead of the copy embedded in the binary |
 | `KANI_CORS_ORIGIN` | request origin | Allowed browser origin |
 | `KANI_SECURE_COOKIES` | `false` | Mark session cookies Secure |
 | `KANI_TRUSTED_PROXIES` | *(none)* | Comma-separated addresses or CIDR blocks permitted to set `X-Forwarded-For` |
 
-The container sets `KANI_DATA_DIR` through its working directory, serves static files from
-`/app/static`, and sets the library to `/library`.
+The container keeps its data in `/data`, its working directory, and sets the library to `/library`.
 
 ## Keys and secrets
 
@@ -49,7 +48,8 @@ back up generated key files with the database.
 | `KANI_API_RATE_PER_SECOND` / `KANI_API_BURST_SIZE` | Sustained API requests per second, and the burst allowance above it |
 | `KANI_PROXY_RATE_PER_SECOND` / `KANI_PROXY_BURST_SIZE` | The same pair for the image proxy, which the reader drives far harder |
 
-Use the Security settings page for the live database-backed values. Environment overrides are
+Login limits and session timeout are under **Settings → Maintenance**, and self-registration is under
+**Settings → Advanced**. Environment overrides are
 primarily for initial provisioning and managed deployments.
 
 ## Sources and browser support
@@ -61,6 +61,7 @@ primarily for initial provisioning and managed deployments.
 | `KANI_OFFICIAL_REPO_KEY` | Override its compiled or configured Ed25519 public key |
 | `KANI_BROWSER_PROFILES_DIR` | Location of legacy browser profiles, removed when a source is deleted |
 | `KANI_SOLVER_SECRET` | Shared key sent to the solver; must match its `API_KEY` |
+| `KANI_SOLVER_URL` | Read by `kani-cli repl` only; see the [authoring quickstart](../extension-authoring/quickstart.md). The server uses the solver URL in its settings |
 | `KANI_RHAI_MAX_OPS` | Rhai operation budget |
 | `KANI_RHAI_MAX_STRING` | Rhai string-size budget |
 | `KANI_RHAI_MAX_ARRAY` | Rhai array-size budget |
@@ -121,10 +122,23 @@ no secrets.
 | `KANI_JOB_SHUTDOWN_TIMEOUT_SECONDS` | Graceful job-drain period |
 | `KANI_WASM_MODULE_CACHE_DIR` | Persistent compiled-WASM cache |
 | `KANI_IMAGE_PROXY_MAX_MEMORY_MB` | Image-proxy memory ceiling |
-| `RUST_LOG` | `tracing` filter |
+| `KANI_LIBRARY_CACHE_TTL_SECONDS` | How long library pages stay cached (default 30) |
+| `RUST_LOG` | `tracing` filter (default `info`, with noisy libraries at `warn`) |
 
-Settings exist for scan/download concurrency, retention, disk warnings, and thumbnail formats.
-Use the UI unless an environment-seeded deployment is specifically required.
+### First-boot defaults
+
+These set the initial value of a setting. Kani reads them only until first-run setup is complete;
+after that, the value in the UI applies and the variable is ignored.
+
+| Variable | Setting |
+|---|---|
+| `KANI_SCAN_CONCURRENCY` | Sources scanned at once, 1 to 32 |
+| `KANI_PER_SOURCE_DOWNLOAD_CONCURRENCY` | Downloads per source at once, 1 to 16 |
+| `KANI_TRASH_RETENTION_DAYS` | Days before trashed manga is purged |
+| `KANI_AUDIT_RETENTION_DAYS` | Days to keep audit entries |
+| `KANI_AUDIT_SECURITY_RETENTION_DAYS` | Days to keep security audit entries |
+| `KANI_DISK_WARN_THRESHOLD` | Warn when the free share of the library disk falls below this, 0.0 to 1.0 |
+| `KANI_THUMBNAIL_FORMATS` | Thumbnail formats to generate |
 
 ## Validate a deployment
 

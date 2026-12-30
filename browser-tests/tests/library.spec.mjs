@@ -1,0 +1,86 @@
+import { expect, test } from '../fixtures.mjs';
+
+const cover = (page, title) => page.getByRole('main').getByRole('link', { name: title }).first();
+
+test('a chapter released since the last scan shows up in Updates', async ({ page, kani }) => {
+  const { id, title } = await kani.series();
+  const newest = kani.site.release(title.id, 1);
+
+  await page.goto(`/manga/${id}`);
+  await page.getByRole('button', { name: 'Scan', exact: true }).click();
+  await expect(page.getByText('1 new chapter found')).toBeVisible();
+  await expect(page.getByRole('link', { name: new RegExp(`Ch\\. ${newest}\\b`) })).toBeVisible();
+  await expect(page.getByRole('tab', { name: `Chapters · ${newest}` })).toBeVisible();
+
+  await page.goto('/updates');
+  await expect(page.getByRole('main').getByText(title.title).first()).toBeVisible();
+  await expect(page.getByRole('main').getByText(new RegExp(`Ch\\. ${newest}\\b`)).first()).toBeVisible();
+});
+
+test('a series found by searching every source can be added to the library', async ({ page, kani }) => {
+  const title = kani.site.titles[70];
+  await page.goto('/search');
+  await page.getByRole('searchbox', { name: 'Search manga' }).fill(title.title);
+  await page.getByRole('main').getByRole('link', { name: title.title }).first().click();
+  await expect(page.getByRole('heading', { name: title.title, level: 1 })).toBeVisible();
+  await page.getByRole('button', { name: 'Add to Library' }).click();
+  await page.getByRole('link', { name: 'Go to Library Entry' }).click();
+  await expect(page.getByRole('button', { name: 'Start Reading' })).toBeVisible();
+
+  await page.goto('/');
+  await page.getByRole('searchbox', { name: 'Search library' }).fill(title.title);
+  await expect(cover(page, title.title)).toBeVisible();
+});
+
+test('a category shows only its own series', async ({ page, kani }) => {
+  const inside = await kani.series();
+  const outside = await kani.series();
+  const { id } = await kani.admin.call('POST', '/categories', { name: 'Weekend', sort_order: 1 });
+  await kani.admin.call('PUT', `/manga/${inside.id}/categories`, { category_ids: [id] });
+
+  await page.goto('/');
+  await expect(cover(page, outside.title.title)).toBeVisible();
+  await page.getByRole('tab', { name: 'Weekend' }).click();
+  await expect(cover(page, outside.title.title)).toHaveCount(0);
+  await expect(cover(page, inside.title.title)).toBeVisible();
+});
+
+test('each person sees only their own reading progress', async ({ page, browser, kani }) => {
+  const { id, chapters } = await kani.series();
+  await kani.admin.call('PUT', '/chapters/read_status', { chapter_ids: chapters, is_read: true });
+  const other = await kani.person('second');
+  const context = await browser.newContext({ baseURL: kani.url });
+  await context.addCookies(other.cookies());
+  const theirs = await context.newPage();
+
+  await page.goto(`/manga/${id}`);
+  await expect(page.getByRole('button', { name: 'Continue Reading' })).toBeVisible();
+  await theirs.goto(`/manga/${id}`);
+  await expect(theirs.getByRole('button', { name: 'Start Reading' })).toBeVisible();
+  await context.close();
+});
+
+test('Select all downloads every chapter of a long series, not only those on the page', async ({ page, kani }) => {
+  const { id, title } = await kani.series();
+  const total = kani.site.release(title.id, 55);
+  await kani.admin.call('POST', `/manga/${id}/scan`);
+  await expect.poll(async () => (await kani.admin.chapters(id)).length).toBe(total);
+
+  await page.goto(`/manga/${id}`);
+  await page.getByRole('option').getByRole('button', { name: 'More actions' }).first().click();
+  await page.getByRole('menuitem', { name: 'Select', exact: true }).click();
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Select all' }).click();
+  await expect(page.getByText(`${total} selected`)).toBeVisible();
+  await page.getByRole('button', { name: 'Download', exact: true }).click();
+  await expect(page.getByText(`Queued ${total} chapters for download`)).toBeVisible();
+});
+
+test('a series opens at the top of its page, however long its title is', async ({ page, kani }) => {
+  const id = await kani.admin.add(kani.sources.two, kani.site.titles[8].id);
+  await expect.poll(async () => (await kani.admin.chapters(id)).length).toBeGreaterThan(0);
+  await page.goto(`/manga/${id}`);
+  await expect(page.getByRole('listbox', { name: 'Chapters' }).getByRole('option').first()).toBeAttached();
+  await page.waitForTimeout(500);
+  expect(await page.locator('#page-content').evaluate((el) => el.scrollTop)).toBe(0);
+});

@@ -1,4 +1,3 @@
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::pedantic)]
 
 //! Backend parity suite. Kani has two source backends — compiled WASM
@@ -15,7 +14,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use kani_app::source::{SourceBackend, loader};
+use kani_app::source::{SourceBackend, WasmSource, YamlSource};
 use kani_core::cache::InMemoryCache;
 use kani_core::http::SmartClient;
 use kani_core::wasm::WasmRuntime;
@@ -100,20 +99,21 @@ fn wasm_backend_with_client(origin_base: &str, client: SmartClient) -> Option<So
     let mut prefs = HashMap::new();
     prefs.insert("base_url".to_string(), origin_base.to_string());
 
-    Some(loader::build_wasm_source(
+    Some(SourceBackend::Wasm(Box::new(WasmSource::new(
         engine,
         instance_pre,
         client,
         None,
         true,
         false,
+        25,
         prefs,
         Arc::new(InMemoryCache::new()),
         "fixture:".to_string(),
         None,
         None,
         0,
-    ))
+    ))))
 }
 
 fn list_endpoint(route: &str, container: &str) -> ValidatedEndpoint {
@@ -213,7 +213,7 @@ fn yaml_backend(origin_base: &str) -> SourceBackend {
         ..Default::default()
     };
 
-    loader::build_yaml_source(
+    SourceBackend::Yaml(Box::new(YamlSource::new(
         Arc::new(config),
         SmartClient::new(None)
             .unwrap()
@@ -222,7 +222,7 @@ fn yaml_backend(origin_base: &str) -> SourceBackend {
         "fixture:".into(),
         HashMap::new(),
         false,
-    )
+    )))
 }
 
 macro_rules! wasm_or_skip {
@@ -361,16 +361,24 @@ async fn error_kind_parity_429() {
 }
 
 #[tokio::test]
-async fn error_404_is_empty_in_both_backends() {
+async fn a_404_is_not_found_on_the_first_page_and_the_end_of_the_list_later_on() {
     let origin = TestOrigin::start().await;
     origin.set("/popular", Response::status(404));
     let wasm = wasm_or_skip!(origin);
     let yaml = yaml_backend(&origin.base());
 
-    let w = wasm.get_popular_manga(1, 20, &[]).await.unwrap();
-    let y = yaml.get_popular_manga(1, 20, &[]).await.unwrap();
-    assert!(w.manga.is_empty());
-    assert!(y.manga.is_empty());
+    let wk = err_kind(wasm.get_popular_manga(1, 20, &[]).await);
+    let yk = err_kind(yaml.get_popular_manga(1, 20, &[]).await);
+    assert_eq!(wk, yk, "a 404 must classify identically in both backends");
+    assert_eq!(yk, ExtensionErrorKind::NotFound);
+
+    let w = wasm.get_popular_manga(2, 20, &[]).await.unwrap();
+    let y = yaml.get_popular_manga(2, 20, &[]).await.unwrap();
+    assert!(w.manga.is_empty() && !w.has_next_page);
+    assert!(y.manga.is_empty() && !y.has_next_page);
+
+    let wk = err_kind(wasm.get_popular_manga(1, 20, &[]).await);
+    assert_eq!(wk, ExtensionErrorKind::NotFound);
 }
 
 #[tokio::test]
@@ -485,7 +493,7 @@ async fn a_wasm_source_honours_its_declared_rate_limit() {
     let client = SmartClient::new(None)
         .unwrap()
         .with_allow_loopback_egress(true);
-    client.register_rate_limit(&host, &declared);
+    client.declare_source(1, &host, Some(&declared), false);
 
     let wasm = match wasm_backend_with_client(&origin.base(), client) {
         Some(b) => b,

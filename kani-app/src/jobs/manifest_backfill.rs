@@ -21,7 +21,6 @@ impl Default for ManifestBackfillJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for ManifestBackfillJob {
     const JOB_TYPE: &'static str = "manifest_backfill";
     type Output = ();

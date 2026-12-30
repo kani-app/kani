@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! A signed-in user holding no permissions is refused by every permission-gated
 //! route.
 //!
@@ -12,7 +10,7 @@
 //! the same scan, so this asserts authorisation, not authentication — that is
 //! `auth_guard_contract_tests`.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::Request;
@@ -95,11 +93,11 @@ async fn a_user_without_permissions_is_refused_by_every_guarded_route() {
     );
 }
 
-/// Routes reachable by any signed-in user, as of 2026-08-17. The check above
+/// Routes reachable by any signed-in user, as of 2026-12-30. The check above
 /// skips them — a permissionless account passes them legitimately — so without
 /// this a guard downgraded from a permission to plain authentication would widen
 /// access silently and no test would notice.
-const AUTHENTICATION_ONLY_ROUTES: usize = 52;
+const AUTHENTICATION_ONLY_ROUTES: usize = 53;
 
 #[test]
 fn no_route_quietly_drops_to_authentication_only() {

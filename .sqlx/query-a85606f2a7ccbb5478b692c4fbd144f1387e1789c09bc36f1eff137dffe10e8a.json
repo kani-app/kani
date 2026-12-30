@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT volume, chapter_number, name FROM chapters WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "volume",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "chapter_number",
+        "ordinal": 1,
+        "type_info": "Float"
+      },
+      {
+        "name": "name",
+        "ordinal": 2,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "a85606f2a7ccbb5478b692c4fbd144f1387e1789c09bc36f1eff137dffe10e8a"
+}

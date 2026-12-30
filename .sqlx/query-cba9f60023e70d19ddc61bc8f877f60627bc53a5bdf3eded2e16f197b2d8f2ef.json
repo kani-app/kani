@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO sources (name, version, base_url, enabled, load_error) VALUES (?, '0.0.0', '', 1, ?) ON CONFLICT(name) DO UPDATE SET load_error = excluded.load_error RETURNING id AS \"id!\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "cba9f60023e70d19ddc61bc8f877f60627bc53a5bdf3eded2e16f197b2d8f2ef"
+}

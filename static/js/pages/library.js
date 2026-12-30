@@ -40,12 +40,15 @@ import { prefersInfiniteScroll } from '../pagination-mode.js';
 const html = htm.bind(h);
 
 
+const ANY_REMOVED_SOURCE = -1;
+
 let _search = '';
 let _statusFilter = /** @type {string|null} */ (null);
 let _tagFilter    = /** @type {number|null} */ (null);
 let _authorFilter = /** @type {number|null} */ (null);
 let _artistFilter = /** @type {number|null} */ (null);
 let _sourceFilter = /** @type {number|null} */ (null);
+let _orphanedFilter = false;
 let _catFilter        = /** @type {number|null} */ (null);
 let _collectionFilter = /** @type {number|null} */ (null);
 let _readingStatusFilter = /** @type {number|null} */ (null);
@@ -147,7 +150,7 @@ const CONTEXT_MENU_AFTER_LONG_PRESS_GUARD_MS = 500;
 function _hasActiveFilters() {
   return !!(_search || _statusFilter || _readingStatusFilter != null ||
     _hideNoUnread || _hideCompletedStatus || _tagFilter != null ||
-    _authorFilter != null || _artistFilter != null || _sourceFilter != null);
+    _authorFilter != null || _artistFilter != null || _sourceFilter != null || _orphanedFilter);
 }
 
 function _clearAllFilters() {
@@ -160,6 +163,7 @@ function _clearAllFilters() {
   _authorFilter = null;
   _artistFilter = null;
   _sourceFilter = null;
+  _orphanedFilter = false;
   _catFilter = null;
   _collectionFilter = null;
   _page = 1;
@@ -187,6 +191,7 @@ export async function init(container) {
   _authorFilter = getParam('author_id') ? Number(getParam('author_id')) : null;
   _artistFilter = getParam('artist_id') ? Number(getParam('artist_id')) : null;
   _sourceFilter = getParam('source_id') ? Number(getParam('source_id')) : null;
+  _orphanedFilter = getParam('orphaned') === '1';
   _catFilter        = getParam('cat_id')        ? Number(getParam('cat_id'))        : null;
   _collectionFilter = getParam('collection_id') ? Number(getParam('collection_id')) : null;
   _readingStatusFilter = getParam('reading_status') ? Number(getParam('reading_status')) : null;
@@ -398,7 +403,7 @@ export async function init(container) {
 
   function _updateFilterCount() {
     if (!filterCountEl) return;
-    const count = [_statusFilter, _readingStatusFilter != null ? true : null, _hideNoUnread || null, _hideCompletedStatus || null, _tagFilter != null ? true : null, _authorFilter != null ? true : null, _artistFilter != null ? true : null, _sourceFilter != null ? true : null].filter(Boolean).length;
+    const count = [_statusFilter, _readingStatusFilter != null ? true : null, _hideNoUnread || null, _hideCompletedStatus || null, _tagFilter != null ? true : null, _authorFilter != null ? true : null, _artistFilter != null ? true : null, _sourceFilter != null || _orphanedFilter ? true : null].filter(Boolean).length;
     if (count > 0) {
       filterCountEl.textContent = String(count);
       filterCountEl.classList.remove('hidden');
@@ -464,7 +469,7 @@ export async function init(container) {
 
   const [tags, authors, artists, categories, collectionsRaw, sourcesRaw] = await Promise.allSettled([
     api.getTags(), api.getAuthors(), api.getArtists(), api.getCategories(),
-    api.listCollections(), api.getSources(),
+    api.listCollections(), api.getSources({ includeRemoved: true }),
   ]).then(r => r.map(s => s.status === 'fulfilled' ? s.value : []));
 
   const catList = Array.isArray(categories) ? categories : [];
@@ -509,7 +514,13 @@ export async function init(container) {
   const tagOptions    = (Array.isArray(tags)    ? tags    : []).map(t => ({ id: t.id ?? t, name: t.name ?? t }));
   const authorOptions = (Array.isArray(authors) ? authors : []).map(a => ({ id: a.id, name: a.name }));
   const artistOptions = (Array.isArray(artists) ? artists : []).map(a => ({ id: a.id, name: a.name }));
-  const sourceOptions = (Array.isArray(sourcesRaw) ? sourcesRaw : []).map(src => ({ id: src.id, name: src.name }));
+  const sourceList = Array.isArray(sourcesRaw) ? sourcesRaw : [];
+  const removedSources = sourceList.filter(src => src.status === 'removed');
+  const sourceOptions = [
+    ...sourceList.filter(src => src.status !== 'removed').map(src => ({ id: src.id, name: src.name })),
+    ...(removedSources.length > 0 ? [{ id: ANY_REMOVED_SOURCE, name: t('library.filter.source.any_removed') }] : []),
+    ...removedSources.map(src => ({ id: src.id, name: t('library.filter.source.removed', { name: src.name }) })),
+  ];
 
   function _mountComboboxes() {
     if (_tagsContainer) {
@@ -539,8 +550,8 @@ export async function init(container) {
     if (_sourceContainer) {
       render(html`<${Combobox}
         options=${sourceOptions}
-        value=${_sourceFilter}
-        onChange=${(id) => { _sourceFilter = id; _page = 1; _mountComboboxes(); _updateFilterCount(); _updateUrl(); _fetchLibrary(); }}
+        value=${_orphanedFilter ? ANY_REMOVED_SOURCE : _sourceFilter}
+        onChange=${(id) => { _orphanedFilter = id === ANY_REMOVED_SOURCE; _sourceFilter = _orphanedFilter ? null : id; _page = 1; _mountComboboxes(); _updateFilterCount(); _updateUrl(); _fetchLibrary(); }}
         placeholder=${t('library.filter.source')}
       />`, _sourceContainer);
     }
@@ -779,6 +790,7 @@ function _updateUrl(replace = false) {
     author_id:       _authorFilter                ?? null,
     artist_id:       _artistFilter                ?? null,
     source_id:       _sourceFilter                ?? null,
+    orphaned:        _orphanedFilter              ? '1' : null,
     cat_id:          _catFilter                   ?? null,
     collection_id:   _collectionFilter            ?? null,
     reading_status:  _readingStatusFilter != null ? _readingStatusFilter : null,
@@ -825,6 +837,7 @@ function _fetchLibrary() {
     author_filter: _authorFilter ?? undefined,
     artist_filter: _artistFilter ?? undefined,
     source_id: _sourceFilter ?? undefined,
+    orphaned: _orphanedFilter || undefined,
     category_filter: _catFilter ?? undefined,
     collection_id: _collectionFilter ?? undefined,
     sort_by: _sortOrder,
@@ -1064,14 +1077,19 @@ function _renderBulkBar() {
     }
   };
 
-  const _onDownload = async () => {
-    const ids = [..._selected];
+  /** @param {(id: number) => Promise<any>} action @param {string} doneKey */
+  const _forEachSelected = async (action, doneKey) => {
     let done = 0;
-    for (const id of ids) {
-      try { await api.downloadAll(id); } catch { }
-      done++;
+    let error = null;
+    for (const id of [..._selected]) {
+      try { await action(id); done++; } catch (e) { error = e; }
     }
-    showToast(t('library.bulk.toast.downloaded', { count: done }));
+    if (done > 0) showToast(t(doneKey, { count: done }));
+    if (error) showApiError(error);
+  };
+
+  const _onDownload = async () => {
+    await _forEachSelected((id) => api.downloadAll(id), 'library.bulk.toast.downloaded');
     _exitSelectMode();
   };
 
@@ -1092,22 +1110,12 @@ function _renderBulkBar() {
   };
 
   const _onMarkRead = async () => {
-    const ids = [..._selected];
-    let done = 0;
-    for (const id of ids) {
-      try { await api.markChaptersUpTo(id, 99999, true); done++; } catch { }
-    }
-    showToast(t('library.bulk.toast.read', { count: done }));
+    await _forEachSelected((id) => api.markChaptersUpTo(id, 99999, true), 'library.bulk.toast.read');
     _exitSelectMode();
   };
 
   const _onMarkUnread = async () => {
-    const ids = [..._selected];
-    let done = 0;
-    for (const id of ids) {
-      try { await api.markChaptersUpTo(id, 99999, false); done++; } catch { }
-    }
-    showToast(t('library.bulk.toast.unread', { count: done }));
+    await _forEachSelected((id) => api.markChaptersUpTo(id, 99999, false), 'library.bulk.toast.unread');
     _exitSelectMode();
   };
 
@@ -1296,6 +1304,7 @@ function _applySearchQuery(queryJson) {
     _authorFilter     = q.author_filter ?? null;
     _artistFilter     = q.artist_filter ?? null;
     _sourceFilter     = q.source_id ?? null;
+    _orphanedFilter   = q.orphaned ?? false;
     _catFilter        = q.category_filter ?? null;
     _collectionFilter = null;
     _page = 1;
@@ -1319,6 +1328,7 @@ function _currentFiltersForSavedSearch() {
     author_filter: _authorFilter ?? undefined,
     artist_filter: _artistFilter ?? undefined,
     source_id: _sourceFilter ?? undefined,
+    orphaned: _orphanedFilter || undefined,
     category_filter: _catFilter ?? undefined,
   };
 }

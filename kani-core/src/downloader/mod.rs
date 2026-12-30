@@ -38,6 +38,7 @@ pub enum DownloadError {
         /// Source-provided `Retry-After` used by the host retry policy.
         retry_after_secs: Option<u32>,
     },
+    SourceChanged(String),
     Cancelled,
 }
 
@@ -50,6 +51,7 @@ impl std::fmt::Display for DownloadError {
             } => write!(f, "page fetch failed with HTTP {status}: {message}"),
             Self::Io(e) => write!(f, "io error: {e}"),
             Self::Extension { message, .. } => write!(f, "extension error: {message}"),
+            Self::SourceChanged(message) => f.write_str(message),
             Self::Cancelled => write!(f, "cancelled"),
         }
     }
@@ -77,6 +79,15 @@ impl DownloadError {
 /// Successful outcome of [`DownloaderManager::download_chapter_direct`].
 pub struct DownloadOutcome {
     pub successful_pages: usize,
+    pub path: PathBuf,
+    pub set_aside: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Replaces {
+    pub held: PathBuf,
+    pub set_aside_to: PathBuf,
+    pub offered_pages: usize,
 }
 
 const PROGRESS_CHANNEL_CAPACITY: usize = 512;
@@ -103,12 +114,41 @@ pub struct DownloadTask {
     pub source_manga_id: String,
     pub source_chapter_id: String,
     pub name: String,
+    pub file_stem: String,
     pub library_path: PathBuf,
     pub save_path: PathBuf,
     pub comic_info: Option<crate::comic_info::ComicInfo>,
     /// The source's own client when it differs from the manager's, e.g. one honouring a
     /// local-network grant. `None` uses the manager's client.
     pub http_client: Option<SmartClient>,
+    pub replaces: Option<Replaces>,
+}
+
+pub async fn set_aside(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    if let Some(parent) = to.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    move_file(from, to).await?;
+    let to = to.to_path_buf();
+    let _ = tokio::task::spawn_blocking(move || {
+        std::fs::File::options()
+            .write(true)
+            .open(to)
+            .and_then(|f| f.set_modified(std::time::SystemTime::now()))
+    })
+    .await;
+    Ok(())
+}
+
+pub async fn move_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    if tokio::fs::rename(from, to).await.is_ok() {
+        return Ok(());
+    }
+    if let Err(e) = tokio::fs::copy(from, to).await {
+        let _ = tokio::fs::remove_file(to).await;
+        return Err(e);
+    }
+    tokio::fs::remove_file(from).await
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
@@ -148,6 +188,14 @@ pub struct DownloaderManager {
 impl DownloaderManager {
     pub fn subscribe(&self) -> broadcast::Receiver<DownloadProgressEvent> {
         self.progress_tx.subscribe()
+    }
+
+    pub fn emit_chapter_failed(&self, chapter_id: i64, chapter_name: String, error: String) {
+        let _ = self.progress_tx.send(DownloadProgressEvent::ChapterFailed {
+            chapter_id,
+            chapter_name,
+            error,
+        });
     }
 
     /// Announce a finished chapter. The caller owns the timing: a subscriber
@@ -627,13 +675,15 @@ impl DownloaderManager {
             source_manga_id,
             source_chapter_id,
             name,
+            file_stem,
             library_path,
             save_path,
             comic_info,
             http_client,
+            replaces,
         } = task;
 
-        let safe_name = sanitize_filename(&name);
+        let safe_name = sanitize_filename(&file_stem);
 
         tokio::fs::create_dir_all(&save_path)
             .await
@@ -697,6 +747,25 @@ impl DownloaderManager {
             return Err(DownloadError::PageFetch(
                 "source returned no pages for this chapter".to_string(),
             ));
+        }
+
+        if let Some(replaces) = &replaces
+            && pages.len() < replaces.offered_pages
+        {
+            let error = format!(
+                "The source now lists {} pages for this chapter instead of {}",
+                pages.len(),
+                replaces.offered_pages
+            );
+            Self::send_event(
+                &self.progress_tx,
+                DownloadProgressEvent::ChapterFailed {
+                    chapter_id,
+                    chapter_name: name.clone(),
+                    error: error.clone(),
+                },
+            );
+            return Err(DownloadError::SourceChanged(error));
         }
 
         let total_pages = pages.len() as u64;
@@ -857,8 +926,13 @@ impl DownloaderManager {
         }
 
         let successful_len = successful.len();
-        match Self::create_cbz(&cbz_path, successful, comic_info).await {
-            Ok(()) => {
+        let built = staging_dir.join("chapter.cbz.part");
+        let installed = match Self::create_cbz(&built, successful, comic_info).await {
+            Ok(()) => Self::install(&built, &cbz_path, replaces.as_ref()).await,
+            Err(e) => Err(e),
+        };
+        match installed {
+            Ok(set_aside) => {
                 Self::update_active(&active_ref, chapter_id, |s| {
                     s.status = ActiveDownloadStatus::Completed;
                     s.completed_pages = successful_len;
@@ -888,6 +962,8 @@ impl DownloaderManager {
                 }
                 Ok(DownloadOutcome {
                     successful_pages: successful_len,
+                    path: cbz_path,
+                    set_aside,
                 })
             }
             Err(e) => {
@@ -908,6 +984,29 @@ impl DownloaderManager {
                 Err(DownloadError::Io(std::io::Error::other(err_str)))
             }
         }
+    }
+
+    async fn install(
+        built: &std::path::Path,
+        dest: &std::path::Path,
+        replaces: Option<&Replaces>,
+    ) -> Result<bool> {
+        let readable = built.to_path_buf();
+        tokio::task::spawn_blocking(move || crate::cbz::list_cbz_pages(&readable))
+            .await
+            .map_err(|e| error::Error::Other(e.to_string()))??;
+
+        let held = replaces.filter(|r| r.held.exists());
+        if let Some(r) = held {
+            set_aside(&r.held, &r.set_aside_to).await?;
+        }
+        if let Err(e) = move_file(built, dest).await {
+            if let Some(r) = held {
+                move_file(&r.set_aside_to, &r.held).await?;
+            }
+            return Err(e.into());
+        }
+        Ok(held.is_some())
     }
 
     async fn collect_staged_indices(staging_dir: &std::path::Path) -> HashMap<i32, String> {
@@ -1167,10 +1266,12 @@ mod tests {
             source_manga_id: "m".to_string(),
             source_chapter_id: "c".to_string(),
             name: "Chapter 1".to_string(),
+            file_stem: "Chapter 1".to_string(),
             library_path,
             save_path: save_path.clone(),
             comic_info: None,
             http_client: None,
+            replaces: None,
         };
 
         let result = mgr

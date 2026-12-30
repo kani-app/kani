@@ -21,7 +21,12 @@ filters:
 
 endpoints:
   popular:
-    route: "/popular"
+    route: "/popular$pref:path-suffix$"
+    headers:
+      X-Order: "by $pref:order$"
+    queries:
+      order: "$pref:order$"
+      sorted: "by-$pref:order$"
     container: ".item"
     has_next_page: false
     fields:
@@ -37,6 +42,7 @@ endpoints:
         q: "$query$"
         page: "$page$"
         label: "p$page$"
+        order: "$pref:order$"
     queries:
       q: $query$
       kw: "title-$query$ extra"
@@ -99,4 +105,11 @@ chapter_sort:
     - id: number_asc
       label: Oldest first
 
-preferences: []
+preferences:
+  - key: order
+    label: Order
+    kind: text
+    default: newest
+  - key: path-suffix
+    label: Path suffix
+    kind: text

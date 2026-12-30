@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 //! MyAnimeList HTTP flows driven against a `TestOrigin` via
 //! the `with_test_base` seam, which also shortens the client timeout so a
 //! stalled origin resolves quickly. Exercises the OAuth, refresh, and status paths.

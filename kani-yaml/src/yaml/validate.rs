@@ -177,6 +177,8 @@ pub fn validate(
         }
     }
 
+    errors.append(&mut undeclared_preference_errors(ext));
+
     errors.append(&mut validate_filters_and_option_sets(
         &ext.filters,
         &ext.preferences,
@@ -321,6 +323,49 @@ pub fn validate(
     } else {
         Err(errors)
     }
+}
+
+fn undeclared_preference_errors(ext: &YamlExtension) -> Vec<YamlError> {
+    let popular = match &ext.endpoints.popular {
+        Some(PopularEndpoint::Full(body)) => Some(body.as_ref()),
+        _ => None,
+    };
+    let endpoints = [
+        ("popular", popular),
+        ("search", ext.endpoints.search.as_ref()),
+        ("manga_details", ext.endpoints.manga_details.as_ref()),
+        ("chapter_list", ext.endpoints.chapter_list.as_ref()),
+        ("pages", ext.endpoints.pages.as_ref()),
+    ];
+    let mut errors = Vec::new();
+    for (name, body) in endpoints
+        .into_iter()
+        .filter_map(|(name, body)| Some((name, body?)))
+    {
+        let templates = body
+            .route
+            .iter()
+            .chain(&body.page_url)
+            .chain(body.headers.values())
+            .chain(body.queries.values())
+            .cloned()
+            .chain(body.body.iter().flat_map(|b| yaml_strings(&b.content)));
+        let used: std::collections::BTreeSet<String> = templates
+            .flat_map(|t| kani_shared::request::template_parts(&t).1)
+            .collect();
+        for var in used {
+            let Some(key) = var.strip_prefix(kani_shared::request::PREF_PREFIX) else {
+                continue;
+            };
+            if !ext.preferences.iter().any(|p| p.key == key) {
+                errors.push(YamlError::Validation(format!(
+                    "endpoints.{name}: '${var}$' names a preference that is not declared in \
+                     preferences"
+                )));
+            }
+        }
+    }
+    errors
 }
 
 /// Cross-validates `filters`/`preferences` against top-level `option_sets`:
@@ -726,7 +771,9 @@ fn validate_dollar_var(
     fn_args: &[&str],
     id_encoding: Option<&IdEncodingBlock>,
 ) -> Option<YamlError> {
-    if let Some((role, field)) = var.split_once('.') {
+    if var.starts_with(kani_shared::request::PREF_PREFIX) {
+        None
+    } else if let Some((role, field)) = var.split_once('.') {
         let Some(fn_arg) = role_fn_arg(role) else {
             return Some(YamlError::Validation(format!(
                 "endpoints.{endpoint}.{location}: '${var}$' has unknown id_encoding role '{role}' (expected 'manga' or 'chapter')"
@@ -773,9 +820,9 @@ fn collect_composite_id_decodes(
         return vec![];
     };
 
-    let mut vars = extract_dollar_vars(route);
+    let mut vars = kani_shared::request::template_parts(route).1;
     for v in queries.values().chain(headers.values()).chain(body_strings) {
-        vars.extend(extract_dollar_vars(v));
+        vars.extend(kani_shared::request::template_parts(v).1);
     }
 
     let mut by_role: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
@@ -1470,37 +1517,14 @@ fn extract_fn_arg_literal(dsl: &str) -> Option<String> {
 /// Extracts all `$varname$` placeholders from a route or query string.
 /// `varname` may contain a single `.` separator (e.g. `manga.hid`) to
 /// reference a composite-id subfield declared in `id_encoding`.
-fn extract_dollar_vars(s: &str) -> Vec<String> {
-    let mut vars = Vec::new();
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'$' {
-            let start = i + 1;
-            let mut end = start;
-            while end < bytes.len()
-                && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'.')
-            {
-                end += 1;
-            }
-            if end < bytes.len() && bytes[end] == b'$' && end > start {
-                vars.push(s[start..end].to_string());
-                i = end + 1;
-                continue;
-            }
-        }
-        i += 1;
-    }
-    vars
-}
-
 fn validate_route_vars(
     route: &str,
     endpoint: &str,
     fn_args: &[&str],
     id_encoding: Option<&IdEncodingBlock>,
 ) -> Vec<YamlError> {
-    extract_dollar_vars(route)
+    kani_shared::request::template_parts(route)
+        .1
         .into_iter()
         .filter_map(|v| validate_dollar_var(&v, endpoint, "route", fn_args, id_encoding))
         .collect()

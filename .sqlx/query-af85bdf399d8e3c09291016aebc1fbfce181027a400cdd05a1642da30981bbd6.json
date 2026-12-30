@@ -1,0 +1,68 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT c.id, c.name, c.chapter_number, c.volume, c.manga_id, m.name as manga_title, c.downloaded_at, c.download_status, c.download_error\n             FROM chapters c\n             JOIN manga m ON m.id = c.manga_id\n             WHERE c.download_status = ?1\n                OR (c.download_status = ?2 AND c.download_error IS NOT NULL\n                    AND c.is_orphaned = 0 AND m.deleted_at IS NULL)\n             ORDER BY c.download_status = ?1, c.downloaded_at DESC\n             LIMIT ?3",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "chapter_number",
+        "ordinal": 2,
+        "type_info": "Float"
+      },
+      {
+        "name": "volume",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "manga_id",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "manga_title",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "downloaded_at",
+        "ordinal": 6,
+        "type_info": "Datetime"
+      },
+      {
+        "name": "download_status",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "download_error",
+        "ordinal": 8,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "af85bdf399d8e3c09291016aebc1fbfce181027a400cdd05a1642da30981bbd6"
+}

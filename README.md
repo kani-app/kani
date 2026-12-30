@@ -187,6 +187,9 @@ See `SPECIFICATION.md` for the full extension authoring reference.
 | REST API | `kani-web/tests/<area>_api_tests.rs` | New HTTP endpoints |
 | CLI / codegen | `kani-cli/tests/` | YAML validation rules, DSL changes, codegen output |
 
+A new test file in `kani-app` or `kani-web` must be listed in that crate's `tests/main.rs`. A test
+fails if it is not.
+
 Every new pure function requires a happy-path test and at least one edge or error case. New REST
 endpoints require tests for an authenticated `200`, unauthenticated `401`, and invalid-input `4xx`.
 Use `common::test_state()` + `common::build_test_app()` + `common::create_admin()` from

@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::events::AppEvent;
+use crate::jobs::claim::DownloadClaim;
 use crate::jobs::error::JobError;
 
 pub type JobId = uuid::Uuid;
@@ -16,11 +17,13 @@ pub enum JobPriority {
     Low = 0,
     Normal = 50,
     High = 100,
+    Urgent = 200,
 }
 
 impl JobPriority {
     pub(crate) fn from_i64(v: i64) -> Self {
         match v {
+            200 => Self::Urgent,
             100 => Self::High,
             50 => Self::Normal,
             _ => Self::Low,
@@ -28,7 +31,6 @@ impl JobPriority {
     }
 }
 
-#[async_trait::async_trait]
 /// Persistable unit of background work executed by [`super::JobManager`].
 ///
 /// Implementations are serialized before dispatch so interrupted jobs can be reconstructed through
@@ -70,10 +72,14 @@ pub trait BackgroundJob: Send + Sync + 'static {
     }
 
     /// Executes the job. Returning does not bypass manager-side history or retry handling.
-    async fn run(self: Box<Self>, ctx: JobContext) -> Result<Self::Output, JobError>;
+    fn run(
+        self: Box<Self>,
+        ctx: JobContext,
+    ) -> impl Future<Output = Result<Self::Output, JobError>> + Send;
 
-    /// Performs job-specific cancellation cleanup after the cancellation token is triggered.
-    async fn on_cancel(&self) {}
+    fn download_claim(&self) -> Option<DownloadClaim> {
+        None
+    }
 }
 
 /// Shared cell used to give jobs access to the `AppService` without a circular Arc.

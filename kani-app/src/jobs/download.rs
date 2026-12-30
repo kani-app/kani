@@ -8,8 +8,12 @@ use tokio::task::JoinSet;
 
 use crate::events::{AppEvent, RefreshProgressEvent};
 use crate::ids::{ChapterId, MangaId};
+use crate::jobs::claim::DownloadClaim;
 use crate::jobs::error::{DownloadErrorKind, JobError};
 use crate::jobs::framework::{BackgroundJob, JobContext, JobId, JobPriority};
+use crate::service::chapter_name;
+use crate::service::replacement::Replacement;
+use crate::service::webhooks::WebhookPayload;
 
 pub(crate) fn classify_download_error(err: DownloadError) -> DownloadErrorKind {
     match err {
@@ -35,6 +39,7 @@ pub(crate) fn classify_download_error(err: DownloadError) -> DownloadErrorKind {
             ExtensionErrorKind::Internal => DownloadErrorKind::ExtensionError { message },
             ExtensionErrorKind::Unknown => DownloadErrorKind::Unknown { message },
         },
+        DownloadError::SourceChanged(message) => DownloadErrorKind::SourceChanged { message },
         DownloadError::Io(e) => DownloadErrorKind::StorageError {
             path: String::new(),
             message: e.to_string(),
@@ -76,10 +81,15 @@ pub(crate) fn classify_download_error(err: DownloadError) -> DownloadErrorKind {
 pub(crate) async fn run_chapter_download(
     svc: &crate::service::AppService,
     chapter_id: ChapterId,
+    replacement: Option<Replacement>,
     job_id: Option<String>,
     cancel: tokio_util::sync::CancellationToken,
     on_page: impl Fn(u64, u64) + Send + Sync + 'static,
 ) -> Result<(), JobError> {
+    let _library_files = tokio::select! {
+        guard = svc.library_files.read() => guard,
+        () = cancel.cancelled() => return Err(JobError::Cancelled),
+    };
     let status: Option<i64> = sqlx::query_scalar!(
         "SELECT download_status FROM chapters WHERE id = ?",
         chapter_id
@@ -94,9 +104,19 @@ pub(crate) async fn run_chapter_download(
                 chapter_id
             )));
         }
-        Some(s) if s == DownloadStatus::Complete as i64 => return Ok(()),
+        Some(s) if s == DownloadStatus::Complete as i64 => match replacement {
+            None => return Ok(()),
+            Some(r) if r.held != chapter_id => {
+                return svc
+                    .replace_with_downloaded(r.held, chapter_id)
+                    .await
+                    .map_err(|e| JobError::Internal(e.to_string()));
+            }
+            Some(_) => {}
+        },
         _ => {}
     }
+    let readable_meanwhile = status == Some(DownloadStatus::Complete as i64);
 
     let resume_offset: i64 = sqlx::query_scalar!(
         "SELECT resume_offset FROM chapters WHERE id = ?",
@@ -106,10 +126,30 @@ pub(crate) async fn run_chapter_download(
     .await
     .unwrap_or(0);
 
-    let task = svc
-        .build_download_task(chapter_id)
-        .await
-        .map_err(|e| JobError::Internal(e.to_string()))?;
+    let task = match svc.build_download_task(chapter_id, replacement).await {
+        Ok(task) => task,
+        Err(e) => {
+            let message = e.to_string();
+            let kind = DownloadErrorKind::Unknown {
+                message: message.clone(),
+            };
+            if !readable_meanwhile {
+                record_failure(&svc.db, chapter_id, &kind, resume_offset).await?;
+            }
+            if let Some(row) = sqlx::query!(
+                "SELECT volume, chapter_number, name FROM chapters WHERE id = ?",
+                chapter_id
+            )
+            .fetch_optional(&svc.db)
+            .await?
+            {
+                let name = chapter_name(row.volume, row.chapter_number, row.name);
+                svc.downloader
+                    .emit_chapter_failed(chapter_id.0, name, message.clone());
+            }
+            return Err(JobError::Internal(message));
+        }
+    };
 
     let completed = (
         task.chapter_id,
@@ -118,6 +158,7 @@ pub(crate) async fn run_chapter_download(
         task.manga_title.clone(),
     );
 
+    let set_aside_to = task.replaces.as_ref().map(|r| r.set_aside_to.clone());
     let result = svc
         .downloader
         .download_chapter_direct(task, cancel, job_id, on_page)
@@ -125,32 +166,37 @@ pub(crate) async fn run_chapter_download(
 
     match result {
         Ok(outcome) => {
-            let now = time::OffsetDateTime::now_utc();
-            sqlx::query!(
-                "UPDATE chapters SET download_status = ?, resume_offset = 0, download_error = NULL, downloaded_at = ? WHERE id = ?",
-                DownloadStatus::Complete,
-                now,
-                chapter_id,
-            )
-            .execute(&svc.db)
-            .await?;
+            svc.mark_downloaded(chapter_id, &outcome.path)
+                .await
+                .map_err(|e| JobError::Internal(e.to_string()))?;
 
             let (id, name, manga_id, manga_title) = completed;
             svc.downloader.emit_chapter_completed(
                 id,
-                name,
+                name.clone(),
                 manga_id,
-                manga_title,
+                manga_title.clone(),
                 outcome.successful_pages,
             );
 
-            // Clear a renamed chapter's stored path before resolving the downloader's derived path.
-            let _ = svc.clear_chapter_manifest(chapter_id).await;
-            if let Ok(info) = svc.chapter_cbz_path(chapter_id).await {
-                svc.record_chapter_manifest(chapter_id, info.path).await;
+            svc.record_chapter_manifest(chapter_id, outcome.path).await;
+            if let Some(r) = replacement
+                && let Some(kept) = set_aside_to.filter(|_| outcome.set_aside)
+            {
+                svc.finish_replacement(r.held, chapter_id, &kept)
+                    .await
+                    .map_err(|e| JobError::Internal(e.to_string()))?;
             }
+            svc.fire_webhooks(WebhookPayload::ChapterDownloaded {
+                chapter_id,
+                manga_id: MangaId(manga_id),
+                manga_name: manga_title,
+                chapter_name: name,
+            })
+            .await;
             Ok(())
         }
+        Err(DownloadError::Cancelled) if readable_meanwhile => Err(JobError::Cancelled),
         Err(DownloadError::Cancelled) => {
             sqlx::query!(
                 "UPDATE chapters SET resume_offset = ?, download_status = ? WHERE id = ?",
@@ -164,21 +210,36 @@ pub(crate) async fn run_chapter_download(
         }
         Err(e) => {
             let kind = classify_download_error(e);
-            let kind_json = serde_json::to_string(&kind).unwrap_or_default();
             let is_storage = matches!(kind, DownloadErrorKind::StorageError { .. });
             let new_offset = if is_storage { 0i64 } else { resume_offset };
-            sqlx::query!(
-                "UPDATE chapters SET download_status = ?, download_error = ?, resume_offset = ? WHERE id = ?",
-                DownloadStatus::Pending,
-                kind_json,
-                new_offset,
-                chapter_id,
-            )
-            .execute(&svc.db)
-            .await?;
+            if readable_meanwhile {
+                tracing::error!("Replacing chapter {chapter_id} failed: {kind}");
+            } else {
+                record_failure(&svc.db, chapter_id, &kind, new_offset).await?;
+            }
             Err(JobError::Download(kind))
         }
     }
+}
+
+async fn record_failure(
+    pool: &sqlx::SqlitePool,
+    chapter_id: ChapterId,
+    kind: &DownloadErrorKind,
+    resume_offset: i64,
+) -> sqlx::Result<()> {
+    let kind_json = serde_json::to_string(kind).unwrap_or_default();
+    tracing::error!("Download of chapter {chapter_id} failed: {kind_json}");
+    sqlx::query!(
+        "UPDATE chapters SET download_status = ?, download_error = ?, resume_offset = ? WHERE id = ?",
+        DownloadStatus::Pending,
+        kind_json,
+        resume_offset,
+        chapter_id,
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -189,6 +250,8 @@ pub(crate) struct ChapterDownloadJob {
     pub manga_title: String,
     pub source_id: i64,
     pub attempt: u32,
+    #[serde(default)]
+    pub replacement: Option<Replacement>,
 }
 
 impl ChapterDownloadJob {
@@ -200,11 +263,16 @@ impl ChapterDownloadJob {
             manga_title,
             source_id,
             attempt: 0,
+            replacement: None,
         }
+    }
+
+    pub fn replacing(mut self, replacement: Option<Replacement>) -> Self {
+        self.replacement = replacement;
+        self
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for ChapterDownloadJob {
     const JOB_TYPE: &'static str = "chapter_download";
     type Output = ();
@@ -230,6 +298,10 @@ impl BackgroundJob for ChapterDownloadJob {
 
     fn source_id(&self) -> Option<i64> {
         Some(self.source_id)
+    }
+
+    fn download_claim(&self) -> Option<DownloadClaim> {
+        Some(DownloadClaim::Chapter(self.chapter_id))
     }
 
     fn attempt_count(&self) -> u32 {
@@ -258,7 +330,20 @@ impl BackgroundJob for ChapterDownloadJob {
             });
         };
 
-        run_chapter_download(&svc, chapter_id, job_id, ctx.cancel.clone(), on_page).await
+        if self.replacement.is_some() && self.attempt == 0 {
+            svc.discard_partial_download(chapter_id)
+                .await
+                .map_err(|e| JobError::Internal(e.to_string()))?;
+        }
+        run_chapter_download(
+            &svc,
+            chapter_id,
+            self.replacement,
+            job_id,
+            ctx.cancel.clone(),
+            on_page,
+        )
+        .await
     }
 }
 
@@ -283,7 +368,6 @@ impl MangaDownloadAllJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for MangaDownloadAllJob {
     const JOB_TYPE: &'static str = "manga_download_all";
     type Output = ();
@@ -294,6 +378,10 @@ impl BackgroundJob for MangaDownloadAllJob {
 
     fn description(&self) -> String {
         format!("Download all chapters ({})", self.manga_title)
+    }
+
+    fn download_claim(&self) -> Option<DownloadClaim> {
+        Some(DownloadClaim::Manga(self.manga_id))
     }
 
     fn source_id(&self) -> Option<i64> {
@@ -382,7 +470,8 @@ impl BackgroundJob for MangaDownloadAllJob {
                     return (chapter_id, Err(JobError::Cancelled));
                 }
                 let result =
-                    run_chapter_download(&svc2, chapter_id, Some(jid), cancel, |_, _| {}).await;
+                    run_chapter_download(&svc2, chapter_id, None, Some(jid), cancel, |_, _| {})
+                        .await;
                 (chapter_id, result)
             });
         }
@@ -441,7 +530,6 @@ impl SourceScanJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for SourceScanJob {
     const JOB_TYPE: &'static str = "source_scan";
     type Output = usize;
@@ -463,7 +551,7 @@ impl BackgroundJob for SourceScanJob {
         }
 
         let chapter_ids = svc
-            .scan_for_new_chapters(manga_id)
+            .check_manga(manga_id)
             .await
             .map_err(|e| JobError::Internal(e.to_string()))?;
 
@@ -490,7 +578,6 @@ impl LibraryScanJob {
     }
 }
 
-#[async_trait::async_trait]
 impl BackgroundJob for LibraryScanJob {
     const JOB_TYPE: &'static str = "library_scan";
     type Output = ();
@@ -552,7 +639,7 @@ impl BackgroundJob for LibraryScanJob {
                         return (manga_id, name, Err("cancelled".to_string()));
                     }
                     let result = svc2
-                        .scan_for_new_chapters(manga_id)
+                        .check_manga(manga_id)
                         .await
                         .map(|ids| ids.len())
                         .map_err(|e| e.to_string());

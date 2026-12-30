@@ -33,8 +33,6 @@ pub(crate) struct BackupRepo {
     pub name: String,
     pub maintainer_key: String,
     pub trusted_level: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub index_cache: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -562,7 +560,7 @@ impl AppService {
         });
 
         let repos: Vec<BackupRepo> = sqlx::query!(
-            "SELECT url, name, maintainer_key, trusted_level, index_cache FROM repo_trust ORDER BY url"
+            "SELECT url, name, maintainer_key, trusted_level FROM repo_trust ORDER BY url"
         )
         .fetch_all(&self.db_read)
         .await?
@@ -572,7 +570,6 @@ impl AppService {
             name: r.name,
             maintainer_key: r.maintainer_key,
             trusted_level: r.trusted_level,
-            index_cache: r.index_cache,
         })
         .collect();
 
@@ -630,15 +627,19 @@ impl AppService {
         let mut tx = self.db.begin().await?;
 
         if !opts.merge {
-            sqlx::query!(
-                "DELETE FROM user_chapter_tracking WHERE user_id = ?",
-                user_id
-            )
-            .execute(&mut *tx)
-            .await?;
-            sqlx::query!("DELETE FROM user_manga_tracking WHERE user_id = ?", user_id)
+            if opts.import_chapter_progress {
+                sqlx::query!(
+                    "DELETE FROM user_chapter_tracking WHERE user_id = ?",
+                    user_id
+                )
                 .execute(&mut *tx)
                 .await?;
+            }
+            if opts.import_tracking {
+                sqlx::query!("DELETE FROM user_manga_tracking WHERE user_id = ?", user_id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
             if opts.import_manga {
                 sqlx::query!("DELETE FROM manga_categories")
                     .execute(&mut *tx)
@@ -690,6 +691,12 @@ impl AppService {
                 total: total_manga,
             });
         }
+        let in_backup: std::collections::HashSet<(&str, &str)> = backup
+            .manga
+            .iter()
+            .map(|m| (m.source_name.0.as_str(), m.source_manga_id.as_str()))
+            .collect();
+        let mut matched_by_title: std::collections::HashSet<i64> = Default::default();
         let mut title_index: std::collections::HashMap<
             i64,
             std::collections::HashMap<String, Vec<i64>>,
@@ -750,6 +757,17 @@ impl AppService {
                     .get(&crate::service::dedup::normalise_title(&m.name))
                     .filter(|ids| ids.len() == 1)
                     .map(|ids| ids[0]);
+                if let Some(id) = existing_id {
+                    let held: Option<String> =
+                        sqlx::query_scalar!("SELECT source_manga_id FROM manga WHERE id = ?", id)
+                            .fetch_optional(&self.db_read)
+                            .await?;
+                    let restored_on_its_own = held
+                        .is_none_or(|held| in_backup.contains(&(m.source_name.0.as_str(), &held)));
+                    if restored_on_its_own || !matched_by_title.insert(id) {
+                        existing_id = None;
+                    }
+                }
             }
 
             if let Some(id) = existing_id {
@@ -788,30 +806,6 @@ impl AppService {
             let (manga_id, is_new) = if let Some(id) = existing_id {
                 (id, false)
             } else {
-                let authors: Vec<String> = vec![];
-                let hits =
-                    crate::service::dedup::find_similar_manga(&self.db, &m.name, &authors, None)
-                        .await?;
-                if !hits.is_empty() {
-                    self.save_pending_import_for_user(
-                        user_id,
-                        "kani_backup",
-                        m,
-                        Some(hits[0].id),
-                        Some(hits[0].similarity),
-                    )
-                    .await?;
-                    result.possible_duplicates += 1;
-                    result.pending_imports_added += 1;
-                    let _ = self.refresh_tx.send(AppEvent::ImportProgress {
-                        origin: "kani_backup".into(),
-                        completed: processed,
-                        total: total_manga,
-                        title: m.name.clone(),
-                    });
-                    continue;
-                }
-
                 let mut tx = self.db.begin().await?;
                 let status = m.status.unwrap_or(0);
                 let id = sqlx::query_scalar!(
@@ -881,7 +875,8 @@ impl AppService {
                     "INSERT INTO user_manga_tracking (user_id, manga_id, status, score) \
                          VALUES (?, ?, ?, ?) \
                          ON CONFLICT(user_id, manga_id) DO UPDATE SET \
-                         status = excluded.status, score = excluded.score",
+                         status = CASE WHEN status = 0 THEN excluded.status ELSE status END, \
+                         score = COALESCE(score, excluded.score)",
                     user_id,
                     manga_id,
                     tr.status,
@@ -953,7 +948,11 @@ impl AppService {
                     .await?;
                 applied = true;
             }
-            if let Some(g) = s.advanced.clone() {
+            if let Some(mut g) = s.advanced.clone() {
+                if self.library_dir_fixed {
+                    let current = self.settings.read().await.library_path.clone();
+                    g.library_path = current.to_string_lossy().into_owned();
+                }
                 self.update_settings(SettingsUpdate::Advanced(g), user_id)
                     .await?;
                 applied = true;
@@ -1030,18 +1029,20 @@ impl AppService {
         if opts.import_repos {
             for repo in &backup.repos {
                 sqlx::query!(
-                    "INSERT INTO repo_trust (url, name, maintainer_key, trusted_level, index_cache) \
-                     VALUES (?, ?, ?, ?, ?) \
+                    "INSERT INTO repo_trust (url, name, maintainer_key, trusted_level) \
+                     VALUES (?, ?, ?, ?) \
                      ON CONFLICT(url) DO UPDATE SET \
                          name = excluded.name, \
+                         index_cache = CASE WHEN maintainer_key = excluded.maintainer_key \
+                             THEN index_cache END, \
+                         index_sig = CASE WHEN maintainer_key = excluded.maintainer_key \
+                             THEN index_sig END, \
                          maintainer_key = excluded.maintainer_key, \
-                         trusted_level = excluded.trusted_level, \
-                         index_cache = excluded.index_cache",
+                         trusted_level = excluded.trusted_level",
                     repo.url,
                     repo.name,
                     repo.maintainer_key,
-                    repo.trusted_level,
-                    repo.index_cache
+                    repo.trusted_level
                 )
                 .execute(&self.db)
                 .await?;

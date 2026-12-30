@@ -108,6 +108,90 @@ fn merge_capture(merged: &mut Option<serde_json::Value>, value: serde_json::Valu
 }
 
 /// A YAML extension's scripts, as the hook runtime compiles them.
+pub(crate) fn preference_specs(
+    entries: &[kani_yaml::yaml::schema::PreferenceEntry],
+) -> Vec<PreferenceSpec> {
+    use kani_yaml::yaml::schema::PreferenceKind;
+
+    entries
+        .iter()
+        .map(|entry| {
+            let kind = match entry.kind {
+                PreferenceKind::Toggle => PrefKind::Toggle,
+                PreferenceKind::Select => PrefKind::Select,
+                PreferenceKind::Text => PrefKind::Text,
+                PreferenceKind::MultiValueList => PrefKind::MultiValueList,
+            };
+            PreferenceSpec {
+                key: entry.key.clone(),
+                label: entry.label.clone(),
+                kind,
+                options: entry
+                    .options
+                    .iter()
+                    .map(|o| (o.name.clone(), o.value.clone()))
+                    .collect(),
+                default: entry.default.clone(),
+                description: entry.description.clone(),
+                secret: entry.secret,
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn metadata_of(
+    config: &kani_yaml::ValidatedExtension,
+) -> kani_shared::extension::ExtensionMetadata {
+    let rl = config
+        .metadata
+        .rate_limit
+        .as_ref()
+        .map(|r| kani_shared::extension::RateLimitConfig {
+            requests_per_second: r.requests_per_second as f32,
+            burst: r.burst,
+            max_concurrent: r.max_concurrent,
+            max_hook_requests: r.max_hook_requests,
+            max_requests: r.max_requests,
+            max_response_bytes: r.max_response_bytes,
+            max_operation_seconds: r.max_operation_seconds,
+        });
+    kani_shared::extension::ExtensionMetadata {
+        id: config.id.clone(),
+        name: config.name.clone(),
+        version: config.version.clone(),
+        base_url: config.base_url.clone(),
+        language: config.language.clone(),
+        nsfw: config.nsfw,
+        unrestricted_http: config.unrestricted_http,
+        mihon_source_id: config.mihon_source_id,
+        rate_limit: rl,
+        identify_client: false,
+        icon: config.metadata.icon.clone(),
+        languages: config.metadata.languages.clone(),
+        description: config.metadata.description.clone(),
+        schema_version: config.schema_version,
+        min_kani_version: config.min_kani_version.clone(),
+        requires_capabilities: config.requires_capabilities.clone(),
+        sections: config
+            .metadata
+            .sections
+            .iter()
+            .map(|s| kani_shared::extension::Section {
+                id: s.id.clone(),
+                name: s.name.clone(),
+                nsfw: s.nsfw,
+            })
+            .collect(),
+        scripts: std::collections::BTreeMap::new(),
+        pre_request: config.pre_request.clone(),
+        on_status: config.on_status.clone(),
+        endpoint_pre_request: config.endpoint_pre_request.clone(),
+        endpoint_on_status: config.endpoint_on_status.clone(),
+        cache: config.cache_limits(),
+        dsl_schema_version: Some(kani_shared::ast::DSL_SCHEMA_VERSION),
+    }
+}
+
 pub(crate) fn yaml_hook_scripts(
     config: &kani_yaml::ValidatedExtension,
 ) -> kani_core::scripting::HookScripts {
@@ -213,6 +297,11 @@ impl YamlSource {
         self
     }
 
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn preferences(&self) -> HashMap<String, String> {
+        self.prefs.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     pub fn update_preferences(&self, prefs: HashMap<String, String>) {
         if let Ok(mut lock) = self.prefs.write() {
             *lock = prefs;
@@ -302,47 +391,13 @@ impl YamlSource {
             .collect()
     }
 
-    fn make_request(
+    fn template_args(
+        &self,
         ep: &kani_yaml::ValidatedEndpoint,
-        ext: &kani_yaml::ValidatedExtension,
         args: &HashMap<String, String>,
-        endpoint_name: &str,
-        filters: &[kani_shared::types::ActiveFilter],
-    ) -> std::result::Result<kani_shared::ast::RequestDef, String> {
-        let mut resolved = args.clone();
-        kani_yaml::resolve_composite_ids(ep, &mut resolved)?;
-        let url = kani_yaml::build_url_with_args(&ext.base_url, &ep.route, &resolved)?;
-        let mut queries = kani_yaml::build_queries(&ep.queries, &resolved);
-        queries.extend(kani_yaml::apply_filters(
-            &ep.filter_mapping,
-            ep.filter_format.as_ref(),
-            filters,
-        ));
-        let body = ep
-            .body
-            .as_ref()
-            .map(|template| kani_shared::request::render_body(template, &resolved))
-            .transpose()?
-            .map(|(content_type, bytes)| kani_shared::ast::RequestBody {
-                content_type,
-                bytes,
-            });
-        Ok(kani_shared::ast::RequestDef {
-            body,
-            url,
-            method: ep.method.clone(),
-            headers: ep
-                .headers
-                .iter()
-                .map(|(k, v)| {
-                    kani_shared::request::interpolate(v, &resolved)
-                        .map(|value| (k.clone(), value))
-                        .ok_or_else(|| format!("header {k}: unresolved placeholder in {v:?}"))
-                })
-                .collect::<std::result::Result<_, _>>()?,
-            queries,
-            endpoint_id: Some(endpoint_name.to_string()),
-        })
+    ) -> std::result::Result<HashMap<String, String>, String> {
+        let prefs = self.prefs.read().unwrap_or_else(|e| e.into_inner());
+        kani_yaml::template_args(ep, &self.config, args, &prefs)
     }
 
     async fn eval_endpoint_once(
@@ -356,12 +411,15 @@ impl YamlSource {
         use kani_core::evaluator::{html_eval, json_eval};
         use kani_yaml::yaml::schema::ResponseType;
 
-        let req = Self::make_request(ep, &self.config, args, endpoint_name, filters)?;
+        let resolved = self.template_args(ep, args)?;
+        let req = kani_yaml::build_request(ep, &self.config, endpoint_name, &resolved, filters)?;
         let bp = kani_yaml::build_blueprint(ep, &self.config, endpoint_name, req);
         let mut state = self.make_host_state(budget)?;
 
+        let page = args.get("page").and_then(|p| p.parse().ok()).unwrap_or(1);
+        state.past_first_page = page > 1;
+
         if ep.pagination.is_some() {
-            let page = args.get("page").and_then(|p| p.parse().ok()).unwrap_or(1);
             let page_size = args
                 .get("page_size")
                 .and_then(|p| p.parse().ok())
@@ -405,10 +463,11 @@ impl YamlSource {
             ));
         }
 
-        let page_url_template = ep
-            .page_url
-            .as_deref()
-            .ok_or_else(|| invalid("browser_payload endpoint missing page_url".to_string()))?;
+        if ep.page_url.is_none() {
+            return Err(invalid(
+                "browser_payload endpoint missing page_url".to_string(),
+            ));
+        }
         let script_name = ep
             .script_name
             .as_deref()
@@ -418,17 +477,11 @@ impl YamlSource {
             .get(script_name)
             .ok_or_else(|| invalid(format!("browser script '{script_name}' not declared")))?;
 
-        let mut resolved = args.clone();
-        kani_yaml::resolve_composite_ids(ep, &mut resolved).map_err(invalid)?;
-        let page_url =
-            kani_yaml::build_url_with_args("", page_url_template, &resolved).map_err(invalid)?;
-
-        let mut params = kani_yaml::build_queries(&ep.queries, &resolved);
-        params.extend(kani_yaml::apply_filters(
-            &ep.filter_mapping,
-            ep.filter_format.as_ref(),
-            filters,
-        ));
+        let resolved = self.template_args(ep, args).map_err(invalid)?;
+        let req = kani_yaml::build_request(ep, &self.config, endpoint_name, &resolved, filters)
+            .map_err(invalid)?;
+        let page_url = req.url.clone();
+        let params = req.queries.clone();
 
         let pagination = ep.pagination.as_ref();
         let logical_page = args
@@ -445,8 +498,6 @@ impl YamlSource {
         });
         let captures = window.map_or(1, |w| w.captures);
 
-        let req =
-            Self::make_request(ep, &self.config, args, endpoint_name, &[]).map_err(invalid)?;
         let bp = kani_yaml::build_blueprint(ep, &self.config, endpoint_name, req);
 
         let mut merged: Option<serde_json::Value> = None;
@@ -620,54 +671,7 @@ impl YamlSource {
     }
 
     pub async fn get_metadata(&self) -> Result<String> {
-        let rl = self.config.metadata.rate_limit.as_ref().map(|r| {
-            kani_shared::extension::RateLimitConfig {
-                requests_per_second: r.requests_per_second as f32,
-                burst: r.burst,
-                max_concurrent: r.max_concurrent,
-                max_hook_requests: r.max_hook_requests,
-                max_requests: r.max_requests,
-                max_response_bytes: r.max_response_bytes,
-                max_operation_seconds: r.max_operation_seconds,
-            }
-        });
-        let meta = kani_shared::extension::ExtensionMetadata {
-            id: self.config.id.clone(),
-            name: self.config.name.clone(),
-            version: self.config.version.clone(),
-            base_url: self.config.base_url.clone(),
-            language: self.config.language.clone(),
-            nsfw: self.config.nsfw,
-            unrestricted_http: self.config.unrestricted_http,
-            mihon_source_id: self.config.mihon_source_id,
-            rate_limit: rl,
-            identify_client: false,
-            icon: self.config.metadata.icon.clone(),
-            languages: self.config.metadata.languages.clone(),
-            description: self.config.metadata.description.clone(),
-            schema_version: self.config.schema_version,
-            min_kani_version: self.config.min_kani_version.clone(),
-            requires_capabilities: self.config.requires_capabilities.clone(),
-            sections: self
-                .config
-                .metadata
-                .sections
-                .iter()
-                .map(|s| kani_shared::extension::Section {
-                    id: s.id.clone(),
-                    name: s.name.clone(),
-                    nsfw: s.nsfw,
-                })
-                .collect(),
-            scripts: std::collections::BTreeMap::new(),
-            pre_request: self.config.pre_request.clone(),
-            on_status: self.config.on_status.clone(),
-            endpoint_pre_request: self.config.endpoint_pre_request.clone(),
-            endpoint_on_status: self.config.endpoint_on_status.clone(),
-            cache: self.config.cache_limits(),
-            dsl_schema_version: Some(kani_shared::ast::DSL_SCHEMA_VERSION),
-        };
-        serde_json::to_string(&meta).map_err(Error::Json)
+        serde_json::to_string(&metadata_of(&self.config)).map_err(Error::Json)
     }
 
     pub async fn get_popular_manga(
@@ -932,36 +936,7 @@ impl YamlSource {
     }
 
     pub async fn get_preferences(&self) -> Result<Vec<PreferenceSpec>> {
-        use kani_yaml::yaml::schema::PreferenceKind;
-
-        let specs = self
-            .config
-            .preferences
-            .iter()
-            .map(|entry| {
-                let kind = match entry.kind {
-                    PreferenceKind::Toggle => PrefKind::Toggle,
-                    PreferenceKind::Select => PrefKind::Select,
-                    PreferenceKind::Text => PrefKind::Text,
-                    PreferenceKind::MultiValueList => PrefKind::MultiValueList,
-                };
-                PreferenceSpec {
-                    key: entry.key.clone(),
-                    label: entry.label.clone(),
-                    kind,
-                    options: entry
-                        .options
-                        .iter()
-                        .map(|o| (o.name.clone(), o.value.clone()))
-                        .collect(),
-                    default: entry.default.clone(),
-                    description: entry.description.clone(),
-                    secret: entry.secret,
-                }
-            })
-            .collect();
-
-        Ok(specs)
+        Ok(preference_specs(&self.config.preferences))
     }
 
     pub async fn fetch_page_list(

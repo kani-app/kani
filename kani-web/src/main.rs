@@ -238,8 +238,44 @@ fn named_asset(
     }
 }
 
+// Resolve the data directory. In Docker the working directory is /data, so the
+// default (CWD) is correct without any configuration. Native installs can
+// override with KANI_DATA_DIR.
+fn data_dir() -> std::path::PathBuf {
+    std::env::var("KANI_DATA_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| {
+            std::env::current_dir().expect("Cannot determine current working directory")
+        })
+}
+
 #[tokio::main]
 async fn main() {
+    let args = std::env::args_os().skip(1);
+    match kani_web::cli::parse(args.map(|arg| arg.to_string_lossy().into_owned())) {
+        Ok(kani_web::cli::Command::Serve) => {}
+        Ok(kani_web::cli::Command::Print(text)) => {
+            println!("{text}");
+            return;
+        }
+        Ok(kani_web::cli::Command::ResetTwoFactor(username)) => {
+            let data_dir = data_dir();
+            match kani_app::service::totp::reset_totp_by_username(&data_dir, &username).await {
+                Ok(true) => println!("Two-factor authentication is now off for '{username}'."),
+                Ok(false) => println!("Two-factor authentication was not on for '{username}'."),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    }
+
     use axum::Router;
     use axum::http::{HeaderValue, Method, StatusCode, header};
     use axum::response::IntoResponse;
@@ -301,14 +337,7 @@ async fn main() {
 
     tracing::info!("Starting Kani Web Server");
 
-    // Resolve the data directory. In Docker the working directory is /data, so the
-    // default (CWD) is correct without any configuration. Native installs can
-    // override with KANI_DATA_DIR.
-    let data_dir: std::path::PathBuf = std::env::var("KANI_DATA_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| {
-            std::env::current_dir().expect("Cannot determine current working directory")
-        });
+    let data_dir = data_dir();
 
     let state = AppState::new(log_handle, data_dir)
         .await
@@ -384,7 +413,6 @@ async fn main() {
         let solver_state = state.clone();
         tokio::spawn(async move { solver_state.refresh_solver_egress_degradation().await });
     }
-    state.spawn_progress_flush();
 
     {
         let backfill_state = state.clone();
@@ -533,147 +561,6 @@ async fn main() {
     let (prometheus_layer, _) = kani_web::metrics::prometheus();
     kani_web::metrics::describe();
     let metrics_router = kani_web::metrics::router(state.clone());
-
-    {
-        let db = state.db.clone();
-        let mut rx = state.downloader.subscribe();
-        let listener_state = state.clone();
-        let token = state.shutdown_token.clone();
-        tokio::spawn(async move {
-            loop {
-                let event = tokio::select! {
-                    _ = token.cancelled() => {
-                        tracing::info!("Download listener shutting down");
-                        break;
-                    }
-                    result = rx.recv() => result,
-                };
-                match event {
-                    Ok(event) => match event {
-                        kani_shared::DownloadProgressEvent::ChapterCompleted {
-                            chapter_id,
-                            successful_pages,
-                            ..
-                        } => {
-                            let pc = successful_pages as i64;
-                            let _ = sqlx::query!(
-                                "UPDATE chapters SET page_count = ? WHERE id = ?",
-                                pc,
-                                chapter_id
-                            )
-                            .execute(&db)
-                            .await;
-                            struct ChapterInfo {
-                                manga_id: i64,
-                                manga_name: String,
-                                volume: Option<i64>,
-                                chapter_number: f64,
-                                name: Option<String>,
-                            }
-                            if let Ok(Some(info)) = sqlx::query_as!(
-                                ChapterInfo,
-                                "SELECT c.manga_id, m.name AS manga_name, \
-                                 c.volume, c.chapter_number, c.name \
-                                 FROM chapters c JOIN manga m ON c.manga_id = m.id \
-                                 WHERE c.id = ?",
-                                chapter_id
-                            )
-                            .fetch_optional(&db)
-                            .await
-                            {
-                                let chapter_name = kani_app::chapter_name(
-                                    info.volume,
-                                    info.chapter_number,
-                                    info.name,
-                                );
-                                listener_state
-                                    .fire_webhooks(
-                                        kani_app::service::webhooks::WebhookPayload::ChapterDownloaded {
-                                            chapter_id: kani_app::ids::ChapterId(chapter_id),
-                                            manga_id: kani_app::ids::MangaId(info.manga_id),
-                                            manga_name: info.manga_name,
-                                            chapter_name,
-                                        },
-                                    )
-                                    .await;
-                            }
-                        }
-                        kani_shared::DownloadProgressEvent::ChapterFailed { error, .. } => {
-                            tracing::error!("Chapter download failed: {}", error);
-                        }
-                        _ => {}
-                    },
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                        tracing::error!("Download progress channel closed.");
-                        break;
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
-                        tracing::warn!(
-                            "Download progress listener lagged by {} events! Reconciling...",
-                            skipped
-                        );
-                        let sweep_state = listener_state.clone();
-                        tokio::spawn(async move {
-                            let records = sqlx::query!("SELECT c.id, c.volume, c.chapter_number, c.name, m.id as manga_id, m.name as manga_name FROM chapters c JOIN manga m ON c.manga_id = m.id WHERE c.download_status = 1")
-                                .fetch_all(&sweep_state.db)
-                                .await
-                                .unwrap_or_default();
-
-                            let library_path =
-                                sweep_state.settings.read().await.library_path.clone();
-                            for record in records {
-                                let safe_manga_name_base =
-                                    kani_core::utilities::sanitize_filename(&record.manga_name);
-                                let safe_manga_name =
-                                    format!("{} - {}", safe_manga_name_base, record.manga_id);
-                                let manga_path = library_path.join(safe_manga_name);
-
-                                let chapter_name = kani_web::state::chapter_name(
-                                    record.volume,
-                                    record.chapter_number,
-                                    record.name,
-                                );
-                                let safe_chapter_name =
-                                    kani_core::utilities::sanitize_filename(&chapter_name);
-                                let file_path =
-                                    manga_path.join(format!("{}.cbz", safe_chapter_name));
-
-                                if tokio::fs::try_exists(&file_path).await.unwrap_or(false) {
-                                    if let Err(e) = sqlx::query!(
-                                        "UPDATE chapters SET download_status = ?, downloaded_at = COALESCE(downloaded_at, CURRENT_TIMESTAMP) WHERE id = ?",
-                                        kani_shared::types::DownloadStatus::Complete,
-                                        record.id
-                                    )
-                                    .execute(&sweep_state.db)
-                                    .await
-                                    {
-                                        tracing::warn!(
-                                            "Reconcile: failed to set download_status=2 for chapter {}: {}",
-                                            record.id,
-                                            e
-                                        );
-                                    }
-                                } else if let Err(e) = sqlx::query!(
-                                    "UPDATE chapters SET download_status = ? WHERE id = ?",
-                                    kani_shared::types::DownloadStatus::Pending,
-                                    record.id
-                                )
-                                .execute(&sweep_state.db)
-                                .await
-                                {
-                                    tracing::warn!(
-                                        "Reconcile: failed to reset download_status for chapter {}: {}",
-                                        record.id,
-                                        e
-                                    );
-                                }
-                            }
-                        });
-                    }
-                }
-            }
-        });
-    }
 
     // Resolved once: KANI_STATIC_DIR, else the copy embedded in a release
     // binary, else ./static on a debug build. `Assets::resolve` logs which,

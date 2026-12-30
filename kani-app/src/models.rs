@@ -120,6 +120,7 @@ pub struct ChapterPageManifest {
     pub manga_id: MangaId,
     pub manga_title: String,
     pub page_count: usize,
+    pub version: String,
     pub pages: Vec<PageInfo>,
     pub prev_chapter_id: Option<ChapterId>,
     pub next_chapter_id: Option<ChapterId>,
@@ -163,6 +164,7 @@ pub struct Manga {
     pub deleted_at: Option<time::OffsetDateTime>,
     pub upgrade_auto_replace: bool,
     pub suppressed_chapter_count: i64,
+    pub chapters_listed: bool,
 }
 
 /// DB row fetched when listing chapters for a manga.
@@ -183,6 +185,7 @@ pub struct ChapterRow {
     pub last_page_read: Option<i64>,
     pub download_error: Option<String>,
     pub upgrade_available: Option<String>,
+    pub has_earlier_copy: bool,
 }
 
 /// Slim row returned by filtered library queries (joins manga + source).
@@ -288,6 +291,22 @@ impl Default for RefreshOptions {
             fields: RefreshFields::default(),
             fetch_chapters: true,
             clear_overrides: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SourceForUser {
+    #[serde(flatten)]
+    pub source: Source,
+    pub favourited: bool,
+}
+
+impl SourceForUser {
+    pub fn new(source: Source, favourites: &std::collections::HashSet<i64>) -> Self {
+        Self {
+            favourited: favourites.contains(&source.id),
+            source,
         }
     }
 }
@@ -510,6 +529,7 @@ mod tests {
             deleted_at: Some(time::macros::datetime!(2026-07-13 05:00:00 UTC)),
             upgrade_auto_replace: false,
             suppressed_chapter_count: 0,
+            chapters_listed: false,
         }
     }
 

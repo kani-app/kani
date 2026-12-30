@@ -18,8 +18,10 @@ export async function init(container) {
   document.title = t('onboarding.title') + ' - Kani';
   setPageHeader({ breadcrumb: [{ label: t('onboarding.title') }] });
 
+  const settings = await api.getSettings().catch(() => null);
+  const savedPath = settings?.library_path ?? '/library';
   let step = 0;
-  let libraryPath = '/library';
+  let libraryPath = savedPath;
 
   const wrap = document.createElement('div');
   wrap.className = 'max-w-lg mx-auto px-4 py-10 flex flex-col gap-8';
@@ -67,12 +69,13 @@ export async function init(container) {
     heading.textContent = t('onboarding.step1.title');
     const desc = document.createElement('p');
     desc.className = 'text-text-muted text-sm';
-    desc.textContent = t('onboarding.step1.desc');
+    desc.textContent = t(settings?.library_path_fixed ? 'settings.advanced.library_path.fixed' : 'onboarding.step1.desc');
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'input w-full font-mono text-sm';
     input.value = libraryPath;
-    input.addEventListener('input', () => { libraryPath = input.value.trim() || '/library'; });
+    input.disabled = !!settings?.library_path_fixed;
+    input.addEventListener('input', () => { libraryPath = input.value.trim() || savedPath; });
     const row = document.createElement('div');
     row.className = 'flex gap-3 mt-2';
     const btn = document.createElement('button');
@@ -81,10 +84,13 @@ export async function init(container) {
     btn.addEventListener('click', async () => {
       btn.disabled = true;
       try {
-        const current = await api.getSettings();
-        await api.updateSettings({ Advanced: { ...current, library_path: libraryPath } });
+        if (libraryPath !== savedPath) {
+          const current = await api.getSettings();
+          await api.updateSettings({ Advanced: { ...current, library_path: libraryPath } });
+        }
       } catch (e) {
         showApiError(e);
+        return;
       } finally {
         btn.disabled = false;
       }

@@ -36,7 +36,7 @@ async function _showDisableTotpModal(onDone) {
   const code = prompt(t('settings.security.totp.disable_prompt'));
   if (!code) return;
   try {
-    await api.disableTotp(code);
+    await api.disableTotp(code.trim());
     onDone(false);
   } catch (/** @type {any} */ e) {
     alert(t('settings.security.totp.disable_error', { msg: e?.message ?? '' }));
@@ -46,10 +46,8 @@ async function _showDisableTotpModal(onDone) {
 /**
  * Issues a fresh set of backup codes.
  *
- * Re-authenticates first: `/auth/totp/step-up` accepts either a TOTP code or an
- * existing backup code, and without it a stolen session could silently mint
- * itself a new set. Both endpoints existed and had no caller, which meant a user
- * who lost their codes had no recovery path at all.
+ * The server asks for a TOTP code or an existing backup code, so a stolen session
+ * cannot silently mint itself a new set.
  */
 function BackupCodesRow() {
   const { busy, run } = useBusy();
@@ -71,14 +69,7 @@ function BackupCodesRow() {
       if (!code) return;
 
       try {
-        await api.stepUpTotp(code.trim());
-      } catch (e) {
-        showApiError(e);
-        return;
-      }
-
-      try {
-        const res = await api.regenerateBackupCodes();
+        const res = await api.regenerateBackupCodes(code.trim());
         const codes = res?.backup_codes ?? [];
         await showAlert(
           t('settings.security.backup_codes.new', { codes: codes.join('\n') }),

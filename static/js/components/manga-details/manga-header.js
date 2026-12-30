@@ -5,12 +5,10 @@
 import * as api from '../../api.js';
 import { t } from '../../i18n.js';
 import { hasPermission } from '../../session.js';
-import { getState, subscribe } from '../../cache.js';
 import { navigate } from '../../router.js';
 import { getLocal, setLocal, escapeHtml, formatRelativeTime } from '../../utils.js';
 import { createCoverImage } from '../cover-image.js';
 import { showToast, showApiError } from '../toast.js';
-import { iconSpinner } from '../../icons.js';
 import { subscribeJob } from '../../sse.js';
 
 /** Tears down an open description panel when the hero is rebuilt. */
@@ -93,7 +91,7 @@ function _showExternalLinkDialog(url) {
  *   getChapters: () => any[],
  *   onDownloadAll: () => Promise<{ jobId: string | null }>,
  *   onCancelAll: () => Promise<void>,
- *   onScan: () => Promise<{new_chapters?: number}>,
+ *   onScan: () => Promise<{new_chapters: number}>,
  *   onAddedToLibrary: (newDbId: number) => void,
  *   onSwitchToChapters: () => void,
  * }} HeroCtx
@@ -497,30 +495,11 @@ function _renderBtnGroup(btnGroupEl, info, source, ctx) {
           else showToast(t('manga.header.all_read'));
           return;
         }
-        const originalText = readBtn.textContent;
-        readBtn.innerHTML = `<span class="inline-block animate-spin icon-sm">${iconSpinner}</span> ${t('manga.header.downloading')}`;
-        try {
-          await api.downloadChapter(nextUnread.id);
-          await new Promise((resolve, reject) => {
-            let timeout;
-            if (getState('chaptersProgress').get(nextUnread.id)?.status === 'completed') { resolve(undefined); return; }
-            const unsub = subscribe('chaptersProgress', () => {
-              if (getState('chaptersProgress').get(nextUnread.id)?.status === 'completed') {
-                clearTimeout(timeout); unsub(); resolve(undefined);
-              }
-            });
-            timeout = setTimeout(() => { unsub(); reject(new Error('timeout')); }, 5 * 60 * 1000);
-          });
-          navigate(`/reader/${nextUnread.id}`);
-        } catch {
-          showToast(t('manga.header.download_failed'));
-          readBtn.textContent = originalText;
-          readBtn.disabled = false;
-        }
+        navigate(`/reader/${nextUnread.id}`);
       } catch { readBtn.disabled = false; }
     });
-    api.getMangaTracking(dbId).then(t => {
-      if (t && t.chapters_read > 0) readBtn.textContent = t('manga.header.continue_reading');
+    api.getMangaTracking(dbId).then(tracking => {
+      if (tracking?.chapters_read > 0) readBtn.textContent = t('manga.header.continue_reading');
       else readBtn.textContent = t('manga.header.start_reading');
     }).catch(() => {});
     btnGroupEl.appendChild(readBtn);
@@ -596,7 +575,7 @@ function _renderBtnGroup(btnGroupEl, info, source, ctx) {
         scanBtn.disabled = true;
         try {
           const res = await onScan();
-          const count = res?.new_chapters ?? 0;
+          const count = res.new_chapters;
           showToast(
             count > 0 ? t('manga.header.scan.found', { count, s: count !== 1 ? 's' : '' }) : t('manga.header.scan.none'),
             { type: count > 0 ? 'success' : 'info' },

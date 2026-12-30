@@ -68,6 +68,19 @@ impl DirSource {
     }
 }
 
+fn select(dirs: Vec<String>, name: Option<&str>, dev: bool) -> Result<Vec<String>, CliError> {
+    let Some(name) = name else {
+        return Ok(dirs
+            .into_iter()
+            .filter(|dir| DEV_EXTENSIONS.contains(&dir.as_str()) == dev)
+            .collect());
+    };
+    if !dirs.iter().any(|dir| dir == name) {
+        return Err(CliError::ExtensionNotFound(name.to_owned()));
+    }
+    Ok(vec![name.to_owned()])
+}
+
 pub fn run(
     extension: Option<&str>,
     all: bool,
@@ -121,26 +134,7 @@ pub fn run(
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
 
-    let to_build: Vec<String> = if dev {
-        dirs.into_iter()
-            .filter(|name| DEV_EXTENSIONS.contains(&name.as_str()))
-            .collect()
-    } else {
-        let available: Vec<String> = dirs
-            .into_iter()
-            .filter(|name| !DEV_EXTENSIONS.contains(&name.as_str()))
-            .collect();
-
-        if all {
-            available
-        } else {
-            let name = extension.expect("checked above");
-            if !available.contains(&name.to_owned()) {
-                return Err(CliError::ExtensionNotFound(name.to_owned()));
-            }
-            vec![name.to_owned()]
-        }
-    };
+    let to_build = select(dirs, extension, dev)?;
 
     for name in &to_build {
         build_one(
@@ -610,5 +604,26 @@ mod dir_resolution_tests {
             assert_eq!(p, PathBuf::from("kani-extensions"));
             assert_eq!(src, DirSource::Local);
         });
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::{CliError, select};
+
+    #[test]
+    fn a_named_extension_is_found_even_when_all_skips_it() {
+        let dirs = || vec!["kani-example".to_string(), "kani-site".to_string()];
+        assert_eq!(
+            select(dirs(), Some("kani-example"), false).unwrap(),
+            ["kani-example"]
+        );
+        assert_eq!(select(dirs(), None, false).unwrap(), ["kani-site"]);
+        assert_eq!(select(dirs(), None, true).unwrap(), ["kani-example"]);
+        assert!(matches!(
+            select(dirs(), Some("kani-other"), false),
+            Err(CliError::ExtensionNotFound(name)) if name == "kani-other"
+        ));
     }
 }

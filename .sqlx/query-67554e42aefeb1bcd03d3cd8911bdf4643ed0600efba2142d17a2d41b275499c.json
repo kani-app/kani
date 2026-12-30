@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE repo_trust SET name = ?, maintainer_key = ?, last_refreshed_at = datetime('now'), index_cache = ?, index_sig = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "67554e42aefeb1bcd03d3cd8911bdf4643ed0600efba2142d17a2d41b275499c"
+}

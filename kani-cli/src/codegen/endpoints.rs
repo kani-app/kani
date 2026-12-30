@@ -3,7 +3,7 @@
 use super::blueprint::{
     emit_blueprint_bytes, emit_blueprint_chain, emit_blueprint_chain_no_request,
 };
-use super::request::emit_request_block;
+use super::request::{emit_request_block, emit_route_format};
 use crate::yaml::model::{
     FieldSource, ValidatedEndpoint, ValidatedExtension, ValidatedHnp, ValidatedPopular,
     ValidatedTotalPages,
@@ -62,13 +62,10 @@ fn try_emit_browser_fetch(ep: &ValidatedEndpoint) -> Option<String> {
         "SCRIPT_{}",
         script_name.to_uppercase().replace(['-', '.'], "_")
     );
-    let rust_page_url = page_url
-        .replace("$manga_id$", "{manga_id}")
-        .replace("$chapter_id$", "{chapter_id}");
-    let page_url_expr = if rust_page_url.contains('{') {
-        format!("&format!(\"{rust_page_url}\")")
+    let page_url_expr = if kani_shared::request::template_parts(page_url).1.is_empty() {
+        format!("{page_url:?}")
     } else {
-        format!("\"{}\"", rust_page_url)
+        format!("&{}", emit_route_format(page_url, "\"\""))
     };
     let timeout = ep.timeout_ms;
     let auto_scroll = ep.auto_scroll;
