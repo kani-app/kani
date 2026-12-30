@@ -1888,6 +1888,8 @@ export default {
   'settings.advanced.flaresolverr.desc':
     'Solver URL for Cloudflare challenges. The Kani FlareSolverr image additionally enables browser sources.',
   'settings.advanced.library_path.label': 'Library path',
+  'settings.advanced.library_path.fixed':
+    'Set by KANI_LIBRARY_DIR when the server starts. In Docker, change the folder that is mounted at this path instead.',
   'settings.advanced.library_path.desc': 'Filesystem path where downloaded chapters and covers are stored.',
   'settings.advanced.wasm_path.label': 'WASM storage path',
   'settings.advanced.wasm_path.desc': 'Directory where extension .wasm files are loaded from.',

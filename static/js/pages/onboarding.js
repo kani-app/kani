@@ -18,7 +18,8 @@ export async function init(container) {
   document.title = t('onboarding.title') + ' - Kani';
   setPageHeader({ breadcrumb: [{ label: t('onboarding.title') }] });
 
-  const savedPath = (await api.getSettings().catch(() => null))?.library_path ?? '/library';
+  const settings = await api.getSettings().catch(() => null);
+  const savedPath = settings?.library_path ?? '/library';
   let step = 0;
   let libraryPath = savedPath;
 
@@ -68,11 +69,12 @@ export async function init(container) {
     heading.textContent = t('onboarding.step1.title');
     const desc = document.createElement('p');
     desc.className = 'text-text-muted text-sm';
-    desc.textContent = t('onboarding.step1.desc');
+    desc.textContent = t(settings?.library_path_fixed ? 'settings.advanced.library_path.fixed' : 'onboarding.step1.desc');
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'input w-full font-mono text-sm';
     input.value = libraryPath;
+    input.disabled = !!settings?.library_path_fixed;
     input.addEventListener('input', () => { libraryPath = input.value.trim() || savedPath; });
     const row = document.createElement('div');
     row.className = 'flex gap-3 mt-2';

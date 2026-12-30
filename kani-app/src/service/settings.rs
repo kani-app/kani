@@ -20,6 +20,7 @@ impl AppService {
         kani_shared::types::AppSettings {
             flaresolverr_url: s.flaresolverr_url.clone(),
             library_path: s.library_path.to_string_lossy().into_owned(),
+            library_path_fixed: self.library_dir_fixed,
             wasm_storage_path: s.wasm_storage_path.to_string_lossy().into_owned(),
             concurrent_page_downloads: s.concurrent_page_downloads,
             max_retries: s.max_retries,
@@ -257,6 +258,14 @@ impl AppService {
                     .await;
             }
             SettingsUpdate::Advanced(s) => {
+                if self.library_dir_fixed
+                    && self.settings.read().await.library_path
+                        != std::path::Path::new(&s.library_path)
+                {
+                    return Err(ServiceError::Validation(
+                        path_migration::LIBRARY_DIR_FIXED.into(),
+                    ));
+                }
                 if s.v8_max_memory_mb < 64 || s.v8_max_memory_mb > 8192 {
                     return Err(ServiceError::Validation(
                         "v8_max_memory_mb must be 64-8192".into(),

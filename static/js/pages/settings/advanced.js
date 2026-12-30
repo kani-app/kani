@@ -231,10 +231,10 @@ export function AdvancedSection({ settings, bootId }) {
 
   const [picker, setPicker] = useState({ open: false, initial: '/', target: '' });
   const [mig, setMig] = useState({ open: false, field: '', current: '', next: '' });
-  const migResolve = useRef(/** @type {null | ((moved: boolean) => void)} */ (null));
+  const migResolve = useRef(/** @type {null | ((choice: 'moved' | 'path' | null) => void)} */ (null));
 
   const promptMigration = (/** @type {string} */ field, /** @type {string} */ oldPath, /** @type {string} */ newPath) => {
-    if (!newPath || newPath === oldPath) return Promise.resolve(false);
+    if (!newPath || newPath === oldPath) return Promise.resolve('path');
     return new Promise((resolve) => {
       migResolve.current = resolve;
       setMig({ open: true, field, current: oldPath, next: newPath });
@@ -242,11 +242,13 @@ export function AdvancedSection({ settings, bootId }) {
   };
 
   const save = useCallback(async () => {
-    const libChanged = form.library_path !== saved.library_path;
-    const wasmChanged = form.wasm_storage_path !== saved.wasm_storage_path;
-    if (libChanged) await promptMigration('library_path', saved.library_path, form.library_path);
-    if (wasmChanged) {
-      await promptMigration('wasm_storage_path', saved.wasm_storage_path, form.wasm_storage_path);
+    for (const field of ['library_path', 'wasm_storage_path']) {
+      const choice = await promptMigration(field, saved[field], form[field]);
+      if (!choice) {
+        setForm((f) => ({ ...f, [field]: saved[field] }));
+        return;
+      }
+      if (choice === 'moved') setSaved((s) => ({ ...s, [field]: form[field] }));
     }
     await api.updateSettings({ Advanced: form });
     setSaved(form);
@@ -306,9 +308,13 @@ export function AdvancedSection({ settings, bootId }) {
       <//>
       <${SettingsRow}
         label=${t('settings.advanced.library_path.label')}
-        description=${t('settings.advanced.library_path.desc')}
+        description=${t(settings?.library_path_fixed
+          ? 'settings.advanced.library_path.fixed'
+          : 'settings.advanced.library_path.desc')}
       >
-        ${pathControl('library_path')}
+        ${settings?.library_path_fixed
+          ? html`<span class="text-sm font-mono text-text truncate max-w-xs" title=${form.library_path}>${form.library_path}</span>`
+          : pathControl('library_path')}
       <//>
       <${SettingsRow}
         label=${t('settings.advanced.wasm_path.label')}
@@ -393,11 +399,11 @@ export function AdvancedSection({ settings, bootId }) {
       newPath=${mig.next}
       onDone=${(/** @type {boolean} */ moved) => {
         setMig((m) => ({ ...m, open: false }));
-        migResolve.current?.(moved);
+        migResolve.current?.(moved ? 'moved' : 'path');
       }}
       onCancel=${() => {
         setMig((m) => ({ ...m, open: false }));
-        migResolve.current?.(false);
+        migResolve.current?.(null);
       }}
     />
   `;

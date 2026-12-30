@@ -29,6 +29,10 @@ Kani uses [Semantic Versioning](https://semver.org/).
 - Installing or replacing an extension by hand is now recorded in the audit log and shows up at once
   on other open pages, as repository installs already did.
 
+- While `KANI_LIBRARY_DIR` is set, as it is in the Docker image, the library folder can no longer be
+  changed in Kani. The change was undone at the next start. Settings in the API include
+  `library_path_fixed`.
+
 ### Deprecated
 
 - Changing a source's `name` or `version` through `PATCH /rest/sources/{id}`. It still works in 1.x and
@@ -36,6 +40,14 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Cancelling the window that offers to move the library still changed the library folder. It now
+  changes nothing.
+- Moving the library is refused when the new folder already has files in it or contains the current
+  library. A move that fails removes only what it copied, and downloads wait until it is finished.
+- Repairing the library while its folder was missing or empty marked every chapter as not downloaded.
+  It now stops and says why.
+- The library check listed files of series in the trash, and copies set aside by a replacement, as
+  orphaned files that could be deleted.
 - A source used a setting's default only after someone saved it, although the settings page already showed
   it. Defaults now apply from the start.
 - `$pref:key$` in a YAML extension's requests is filled in. It was sent as written. A key the extension

@@ -95,6 +95,10 @@ pub struct AppService {
     pub wasm_runtime: Arc<WasmRuntime>,
     pub sources: Arc<SourceRegistry>,
     pub settings: Arc<tokio::sync::RwLock<Settings>>,
+    /// `KANI_LIBRARY_DIR` decides the library folder at every start, so nothing else may change it.
+    pub library_dir_fixed: bool,
+    /// Held for reading by each download and for writing by a move of the library folder.
+    pub(crate) library_files: Arc<tokio::sync::RwLock<()>>,
     pub downloader: DownloaderManager,
     pub smart_client: kani_core::http::SmartClient,
     pub proxy_client: kani_core::http::SmartClient,
@@ -361,7 +365,9 @@ impl AppService {
             }
         }
 
-        if let Ok(dir) = std::env::var("KANI_LIBRARY_DIR") {
+        let library_dir = std::env::var("KANI_LIBRARY_DIR").ok();
+        let library_dir_fixed = library_dir.is_some();
+        if let Some(dir) = library_dir {
             tracing::info!("Library path overridden by KANI_LIBRARY_DIR: {dir}");
             settings.library_path = std::path::PathBuf::from(dir);
         }
@@ -743,6 +749,8 @@ impl AppService {
             wasm_runtime,
             sources: Arc::new(sources_registry),
             settings: Arc::new(tokio::sync::RwLock::new(settings)),
+            library_dir_fixed,
+            library_files: Arc::default(),
             downloader,
             smart_client: global_smart_client,
             proxy_client,
@@ -946,6 +954,8 @@ impl AppService {
             wasm_runtime,
             sources: Arc::new(SourceRegistry::new()),
             settings: Arc::new(tokio::sync::RwLock::new(settings)),
+            library_dir_fixed: false,
+            library_files: Arc::default(),
             downloader,
             smart_client,
             proxy_client,

@@ -157,7 +157,7 @@ export function PathMigrationDialog({ open, field, currentPath, newPath, onDone,
             <p class="text-danger">${estimateError}</p>
           `}
 
-          ${estimate && html`
+          ${estimate && (estimate.can_migrate || estimate.current_bytes > 0) && html`
             <div class="bg-surface-2 rounded-lg p-3 space-y-1">
               <div class="flex justify-between">
                 <span class="text-text-muted">${t('path_migration.confirm.data_to_copy')}</span>
