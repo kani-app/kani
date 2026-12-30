@@ -171,7 +171,7 @@ async fn a_backup_leaves_out_the_trash() {
 
     let backup = svc.export_backup(UserId(1), false, None).await.unwrap();
 
-    let fresh = test_service().await;
+    let fresh = common::service_with_user().await;
     insert_source(&fresh.db, "src").await;
     fresh
         .restore_backup(UserId(1), &backup, RestoreOptions::default(), None)
@@ -324,6 +324,35 @@ async fn a_merge_takes_over_what_the_remaining_series_lacks_and_trashes_the_othe
             .await
             .contains(&format!("covers/{keep}_local.jpg"))
     );
+}
+
+#[tokio::test]
+async fn a_merge_keeps_what_someone_chose_to_hear_about() {
+    let Pair { svc, keep, other } = duplicates().await;
+    let (a, b) = (
+        insert_user(&svc.db, "a").await,
+        insert_user(&svc.db, "b").await,
+    );
+    run(
+        &svc,
+        &format!(
+            "INSERT INTO user_manga_tracking (user_id, manga_id, notify_new_chapters, followed) VALUES \
+                 ({a}, {keep}, 1, NULL), ({a}, {other}, 0, 1), ({b}, {keep}, 1, 0), ({b}, {other}, 1, 1)"
+        ),
+    )
+    .await;
+
+    svc.merge_duplicate(keep.0, other.0, a).await.unwrap();
+
+    let kept: Vec<(bool, Option<bool>)> = sqlx::query_as(
+        "SELECT notify_new_chapters, followed FROM user_manga_tracking \
+         WHERE manga_id = ? ORDER BY user_id",
+    )
+    .bind(keep)
+    .fetch_all(&svc.db)
+    .await
+    .unwrap();
+    assert_eq!(kept, [(false, Some(true)), (true, Some(false))]);
 }
 
 #[tokio::test]

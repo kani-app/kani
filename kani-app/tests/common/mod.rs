@@ -185,3 +185,9 @@ pub async fn run_scheduled_scan(svc: &kani_app::service::AppService) {
     let job = svc.scan_due_series().await.unwrap();
     wait_for_job(svc, job).await;
 }
+
+pub async fn service_with_user() -> kani_app::service::AppService {
+    let svc = test_service().await;
+    insert_user(&svc.db, "owner").await;
+    svc
+}

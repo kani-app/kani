@@ -195,6 +195,7 @@ pub struct ChapterRow {
     pub download_error: Option<String>,
     pub upgrade_available: Option<String>,
     pub has_earlier_copy: bool,
+    pub is_new: bool,
 }
 
 /// Slim row returned by filtered library queries (joins manga + source).

@@ -1,11 +1,11 @@
 use crate::common;
-use common::{insert_manga, insert_source, insert_user, test_service};
+use common::{insert_manga, insert_source, insert_user, service_with_user};
 use kani_app::RestoreOptions;
 use kani_app::ids::{MangaId, UserId};
 
 #[tokio::test]
 async fn preview_backup_shows_correct_manga_count() {
-    let svc = test_service().await;
+    let svc = service_with_user().await;
     let src = insert_source(&svc.db, "src").await;
     insert_manga(&svc.db, src, "m1", "Dragon Ball").await;
     insert_manga(&svc.db, src, "m2", "Naruto").await;
@@ -22,7 +22,7 @@ async fn preview_backup_shows_correct_manga_count() {
 
 #[tokio::test]
 async fn restore_backup_reimports_manga_after_wipe() {
-    let svc = test_service().await;
+    let svc = service_with_user().await;
     let src = insert_source(&svc.db, "src").await;
     insert_manga(&svc.db, src, "m1", "Dragon Ball").await;
 
@@ -46,12 +46,12 @@ async fn restore_backup_reimports_manga_after_wipe() {
 
 #[tokio::test]
 async fn restore_backup_unknown_source_adds_pending_import() {
-    let svc1 = test_service().await;
+    let svc1 = service_with_user().await;
     let src = insert_source(&svc1.db, "src").await;
     insert_manga(&svc1.db, src, "m1", "Dragon Ball").await;
     let zip = svc1.export_backup(UserId(1), false, None).await.unwrap();
 
-    let svc2 = test_service().await;
+    let svc2 = service_with_user().await;
     let user2 = insert_user(&svc2.db, "user").await;
     let result = svc2
         .restore_backup(user2, &zip, RestoreOptions::default(), None)
@@ -81,7 +81,7 @@ async fn restore_backup_unknown_source_adds_pending_import() {
 
 #[tokio::test]
 async fn restore_backup_preserves_category_assignment() {
-    let svc = test_service().await;
+    let svc = service_with_user().await;
     let src = insert_source(&svc.db, "src").await;
     let manga_id = insert_manga(&svc.db, src, "m1", "Dragon Ball").await;
 
@@ -118,7 +118,7 @@ async fn restore_backup_preserves_category_assignment() {
 
 #[tokio::test]
 async fn restore_backup_merge_mode_keeps_existing_manga() {
-    let svc = test_service().await;
+    let svc = service_with_user().await;
     let src = insert_source(&svc.db, "src").await;
     insert_manga(&svc.db, src, "m1", "Dragon Ball").await;
 
@@ -153,7 +153,7 @@ async fn restore_backup_merge_mode_keeps_existing_manga() {
 
 #[tokio::test]
 async fn encrypted_backup_roundtrip() {
-    let svc = test_service().await;
+    let svc = service_with_user().await;
     let src = insert_source(&svc.db, "src").await;
     insert_manga(&svc.db, src, "m1", "Bleach").await;
 
@@ -177,7 +177,7 @@ async fn encrypted_backup_roundtrip() {
 
 #[tokio::test]
 async fn encrypted_backup_wrong_passphrase_is_rejected() {
-    let svc = test_service().await;
+    let svc = service_with_user().await;
     let src = insert_source(&svc.db, "src").await;
     insert_manga(&svc.db, src, "m1", "Bleach").await;
 
@@ -199,7 +199,7 @@ async fn encrypted_backup_wrong_passphrase_is_rejected() {
 
 #[tokio::test]
 async fn encrypted_backup_without_passphrase_is_rejected() {
-    let svc = test_service().await;
+    let svc = service_with_user().await;
     let src = insert_source(&svc.db, "src").await;
     insert_manga(&svc.db, src, "m1", "Bleach").await;
 
@@ -221,7 +221,7 @@ use kani_shared::types::{MaintenanceSettings, SecuritySettings, SettingsUpdate};
 
 #[tokio::test]
 async fn backup_settings_round_trip_covers_every_group() {
-    let svc = test_service().await;
+    let svc = service_with_user().await;
 
     let before = svc.get_settings().await;
     svc.update_settings(
@@ -292,7 +292,7 @@ async fn backup_settings_round_trip_covers_every_group() {
 
 #[tokio::test]
 async fn restoring_settings_refreshes_the_live_cache_not_just_the_row() {
-    let svc = test_service().await;
+    let svc = service_with_user().await;
     svc.update_settings(
         SettingsUpdate::Security(SecuritySettings {
             max_login_attempts: 13,
@@ -332,7 +332,7 @@ async fn restoring_settings_refreshes_the_live_cache_not_just_the_row() {
 
 #[tokio::test]
 async fn the_smtp_password_never_reaches_the_backup_file() {
-    let svc = test_service().await;
+    let svc = service_with_user().await;
     let before = svc.get_settings().await;
     svc.update_settings(
         SettingsUpdate::Email(kani_shared::types::EmailSettings {
@@ -416,7 +416,7 @@ async fn advanced_of(svc: &kani_app::AppService) -> kani_shared::types::Advanced
 /// and `browser_max_instances` has no field left to land in at all.
 #[tokio::test]
 async fn a_backup_written_before_the_v8_rename_still_restores() {
-    let svc = test_service().await;
+    let svc = service_with_user().await;
 
     let zip = svc.export_backup(UserId(1), false, None).await.unwrap();
     let aged = rewrite_settings_json(&zip, |settings| {
@@ -457,7 +457,7 @@ async fn a_backup_written_before_the_v8_rename_still_restores() {
 
 #[tokio::test]
 async fn restoring_progress_only_reaches_manga_already_in_the_library() {
-    let svc = test_service().await;
+    let svc = service_with_user().await;
     let uid = insert_user(&svc.db, "reader").await;
     let src = insert_source(&svc.db, "src").await;
     let manga = insert_manga(&svc.db, src, "m1", "Dragon Ball").await;
@@ -511,7 +511,7 @@ async fn restoring_progress_only_reaches_manga_already_in_the_library() {
 
 #[tokio::test]
 async fn a_restore_brings_back_every_series_however_alike_their_titles() {
-    let svc = test_service().await;
+    let svc = service_with_user().await;
     let one = insert_source(&svc.db, "one").await;
     let two = insert_source(&svc.db, "two").await;
     for (source, id, title) in [
@@ -565,7 +565,7 @@ async fn a_restore_brings_back_every_series_however_alike_their_titles() {
 
 #[tokio::test]
 async fn merging_an_older_backup_never_takes_progress_away() {
-    let svc = test_service().await;
+    let svc = service_with_user().await;
     let uid = insert_user(&svc.db, "reader").await;
     let src = insert_source(&svc.db, "src").await;
     let manga = insert_manga(&svc.db, src, "m1", "Dragon Ball").await;

@@ -5,9 +5,10 @@ import { initPermissions, getState, setState, subscribe, hasPermission } from '.
 import { initTheme, syncServerThemes } from './theme.js';
 import { initTileSize } from './tile-size.js';
 import { connectSSE } from './sse.js';
+import { startAttention } from './attention.js';
 import { initRouter, navigate, onNavigate, rememberIntendedDestination } from './router.js';
 import { getBootId, logout, getFeatures, getSystemInfo, getChangelog, getCurrentUser } from './api.js';
-import { iconSettings, iconLogout, iconWarning, iconBell, iconLibrary, iconSources, iconSearch, iconUpdates, iconDownloads, iconAccounts, iconBookOpen, iconCube, iconStats, iconLogs, iconRefresh, iconEllipsisHorizontal, iconArrowUp, iconChevronLeft } from './icons.js';
+import { iconSettings, iconLogout, iconWarning, iconLibrary, iconSources, iconSearch, iconUpdates, iconDownloads, iconAccounts, iconBookOpen, iconCube, iconStats, iconLogs, iconRefresh, iconEllipsisHorizontal, iconArrowUp, iconChevronLeft } from './icons.js';
 import { mountNotificationsPanel } from './components/notifications-panel.js';
 import { mountAppHeader } from './components/app-header.js';
 import { maybeShowUpdateBanner } from './components/update-banner.js';
@@ -40,6 +41,7 @@ import { openCommandPalette } from './components/command-palette.js';
   getCurrentUser().then(user => setState('user', user)).catch(() => { });
   initTooltip();
   connectSSE();
+  startAttention();
   _mountConnectionBanner();
   listenForStateChanges((key, value) => setState(key, value, { broadcast: false }));
   _registerGlobalShortcuts();
@@ -329,7 +331,7 @@ function _renderBottomNav(el) {
     { href: '/',         icon: iconBookOpen, label: t('nav.library'), perm: 'library:view' },
     { href: '/sources',  icon: iconCube,     label: t('nav.sources'), perm: 'source:browse', matchPrefix: '/source' },
     { href: '/search',   icon: iconSearch,   label: t('nav.search'),  perm: 'source:browse' },
-    { href: '/updates',  icon: iconBell,     label: t('nav.updates'), perm: 'library:view' },
+    { href: '/updates',  icon: iconUpdates,  label: t('nav.updates'), perm: 'library:view' },
   ].filter(tab => !tab.perm || hasPermission(tab.perm));
 
   const moreItems = [
@@ -352,7 +354,6 @@ function _renderBottomNav(el) {
     const a = document.createElement('a');
     a.href = tab.href;
     a.className = _tabClass;
-    a.setAttribute('aria-label', tab.label);
     if (tab.matchPrefix) a.dataset.matchPrefix = tab.matchPrefix;
     a.innerHTML = `<span class="icon-md">${tab.icon}</span><span>${tab.label}</span>`;
     inner.appendChild(a);

@@ -641,9 +641,19 @@ export async function getLibrary(params, signal) {
   return fetchCached(key, () => _req('GET', '/library', { params, signal }));
 }
 
-/** @param {number} page @param {AbortSignal} [signal] */
-export async function getRecentUpdates(page, signal) {
-  return _req('GET', '/recent_updates', { params: { page }, signal });
+/** @param {number} page @param {boolean} followed only the series this person follows @param {AbortSignal} [signal] */
+export async function getRecentUpdates(page, followed, signal) {
+  return _req('GET', '/recent_updates', { params: { page, followed }, signal });
+}
+
+/** @param {boolean} followed only the series this person follows */
+export async function dismissUpdates(followed) {
+  return _changesAttention(_req('POST', '/recent_updates/dismiss', { body: { followed } }));
+}
+
+/** @returns {Promise<{ new_chapters: number, upgrades: number, failed_downloads: number, unchecked_series: number }>} */
+export async function getAttention() {
+  return _req('GET', '/me/attention');
 }
 
 /**
@@ -835,7 +845,7 @@ export async function getFilterTags() { return _req('GET', '/filters/tags'); }
 
 /** @param {number} id */
 export async function markMangaSeen(id) {
-  return _req('PATCH', `/manga/${id}/seen`);
+  return _changesAttention(_req('PATCH', `/manga/${id}/seen`));
 }
 
 /** @param {number} id @param {boolean} enabled */
@@ -937,8 +947,19 @@ export async function previewDownloadRules(mangaId, kinds) {
  * @returns {Promise<T>}
  */
 async function _changesNextChapter(change) {
-  const answer = await change;
+  const answer = await _changesAttention(change);
   globalThis.dispatchEvent?.(new Event('kani:next-chapter'));
+  return answer;
+}
+
+/**
+ * @template T
+ * @param {Promise<T>} change
+ * @returns {Promise<T>}
+ */
+async function _changesAttention(change) {
+  const answer = await change;
+  globalThis.dispatchEvent?.(new Event('kani:attention'));
   return answer;
 }
 
@@ -1016,10 +1037,10 @@ export async function getMangaTracking(mangaId) {
 
 /**
  * @param {number} mangaId
- * @param {{ status?: string, score?: number }} data
+ * @param {{ status?: string, score?: number | null, tracking_enabled?: boolean, notify_new_chapters?: boolean, followed?: boolean }} data
  */
 export async function setMangaTracking(mangaId, data) {
-  return _req('PUT', `/manga/${mangaId}/tracking`, { body: data });
+  return _changesAttention(_req('PUT', `/manga/${mangaId}/tracking`, { body: data }));
 }
 
 

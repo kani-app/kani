@@ -71,6 +71,8 @@ impl AppService {
                       c.page_count, c.download_error, c.upgrade_available,
                       EXISTS (SELECT 1 FROM replaced_chapters r
                               WHERE c.id IN (r.chapter_id, r.replaced_by)) AS has_earlier_copy,
+                      c.id IN (SELECT n.id FROM new_chapters n
+                               WHERE n.user_id = ? AND n.manga_id = c.manga_id) AS is_new,
                       uct.is_read, uct.last_page_read
                FROM chapters c
                LEFT JOIN user_chapter_tracking uct
@@ -89,6 +91,7 @@ impl AppService {
 
         let scanlator_for_count = filter_scanlator.clone();
         let mut rows = sqlx::query_as::<_, crate::models::ChapterRow>(&sql)
+            .bind(user_id)
             .bind(user_id)
             .bind(manga_id)
             .bind(filter_scanlator.clone())
@@ -123,6 +126,7 @@ impl AppService {
                     .upgrade_available
                     .and_then(|s| serde_json::from_str(&s).ok()),
                 has_earlier_copy: c.has_earlier_copy,
+                is_new: c.is_new,
             })
             .collect();
 

@@ -52,6 +52,8 @@ pub fn router() -> Router<AppState> {
             post(library_dismiss_duplicate),
         )
         .route("/recent_updates", get(get_recent_updates))
+        .route("/recent_updates/dismiss", post(dismiss_recent_updates))
+        .route("/me/attention", get(get_attention))
         .route("/global_search", get(global_search_handler))
 }
 
@@ -781,20 +783,23 @@ pub(super) async fn library_dismiss_duplicate(
     params(
         ("page" = Option<u32>, Query, description = "Page number"),
         ("page_size" = Option<u32>, Query, description = "Results per page"),
+        ("followed" = Option<bool>, Query, description = "Only series the caller follows (default false)"),
     ),
     responses(
-        (status = 200, description = "Recently updated chapters across all library manga"),
+        (status = 200, description = "Recently released chapters, one per chapter number; `is_new` marks those the caller has neither read nor dismissed"),
         (status = 401, description = "Not authenticated"),
     ),
     security(("session" = [])),
     tag = "library"
 )]
 pub(super) async fn get_recent_updates(
-    _: AuthGuard<crate::permissions::guards::LibraryView>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::LibraryView>,
     State(state): State<AppState>,
-    ValidatedQuery(q): ValidatedQuery<PageQuery>,
+    ValidatedQuery(q): ValidatedQuery<RecentUpdatesQuery>,
 ) -> Result<impl IntoResponse, AppError> {
-    let (mut items, has_next_page, total_pages) = state.get_recent_updates(q.page).await?;
+    let (mut items, has_next_page, total_pages) = state
+        .get_recent_updates(user.id, q.page, q.followed)
+        .await?;
     for u in &mut items {
         u.cover_url = if u.local_cover_path.is_some() {
             Some(local_cover_url(u.manga_id, "sm", u.cover_hash.as_deref()))
@@ -809,6 +814,41 @@ pub(super) async fn get_recent_updates(
         has_next_page,
         total_pages,
     }))
+}
+
+#[utoipa::path(
+    post, path = "/rest/recent_updates/dismiss",
+    request_body = DismissUpdatesRequest,
+    responses(
+        (status = 204, description = "Nothing listed counts as new for the caller any more"),
+        (status = 401, description = "Not authenticated"),
+    ),
+    security(("session" = [])),
+    tag = "library"
+)]
+pub(super) async fn dismiss_recent_updates(
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::LibraryView>,
+    State(state): State<AppState>,
+    Json(body): Json<DismissUpdatesRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    state.dismiss_updates(user.id, body.followed).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    get, path = "/rest/me/attention",
+    responses(
+        (status = 200, description = "Counts of new chapters, upgrades, failed downloads and series that could not be checked"),
+        (status = 401, description = "Not authenticated"),
+    ),
+    security(("session" = [])),
+    tag = "library"
+)]
+pub(super) async fn get_attention(
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::LibraryView>,
+    State(state): State<AppState>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.attention(user.id).await?))
 }
 
 #[utoipa::path(

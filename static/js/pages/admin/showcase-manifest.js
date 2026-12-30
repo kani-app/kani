@@ -201,8 +201,7 @@ export const COMPONENTS = [
       "mangaGridCell",
       "renderMangaGrid",
       "setMangaCardDownloadProgress",
-      "setMangaCardScanning",
-      "setNewChapterCount"
+      "setMangaCardScanning"
     ]
   },
   {

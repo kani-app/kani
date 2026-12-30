@@ -82,6 +82,9 @@ pub(super) async fn set_manga_tracking_handler(
     if let Some(notify) = body.notify_new_chapters {
         svc.set_manga_notify(user.id, manga_id, notify).await?;
     }
+    if let Some(followed) = body.followed {
+        svc.set_manga_followed(user.id, manga_id, followed).await?;
+    }
     if let Some(dir) = body.reading_direction {
         let dir = dir.to_lowercase();
         if dir == "rtl" || dir == "ltr" {
@@ -566,6 +569,14 @@ mod tests {
             _user_id: UserId,
             _manga_id: MangaId,
             _notify: bool,
+        ) -> kani_app::error::Result<()> {
+            unimplemented!()
+        }
+        async fn set_manga_followed(
+            &self,
+            _user_id: UserId,
+            _manga_id: MangaId,
+            _followed: bool,
         ) -> kani_app::error::Result<()> {
             unimplemented!()
         }

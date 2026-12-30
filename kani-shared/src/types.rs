@@ -700,6 +700,8 @@ pub struct Chapter {
     pub upgrade_available: Option<serde_json::Value>,
     #[serde(default)]
     pub has_earlier_copy: bool,
+    #[serde(default)]
+    pub is_new: bool,
 }
 
 #[cfg(feature = "host")]
@@ -1222,6 +1224,8 @@ pub struct RecentUpdateItem {
     #[serde(with = "time::serde::rfc3339::option")]
     pub discovered_at: std::option::Option<time::OffsetDateTime>,
     pub is_downloaded: bool,
+    #[serde(default)]
+    pub is_new: bool,
 }
 
 #[cfg(feature = "host")]
@@ -1470,6 +1474,8 @@ pub struct MangaTracking {
     pub total_chapters: i64,
     pub tracking_enabled: bool,
     pub notify_new_chapters: bool,
+    #[serde(default)]
+    pub followed: bool,
     pub reading_direction: String,
     pub reader_prefs: Option<String>,
 }
@@ -1704,6 +1710,7 @@ mod tests {
             download_error: None,
             upgrade_available: None,
             has_earlier_copy: false,
+            is_new: true,
         });
     }
 

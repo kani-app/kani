@@ -57,6 +57,7 @@ mod system_api_tests;
 mod trackers_api_tests;
 mod trash_api_tests;
 mod ui_themes_api_tests;
+mod updates_api_tests;
 mod ux_api_tests;
 mod volumes_api_tests;
 

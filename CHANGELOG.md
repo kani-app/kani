@@ -13,9 +13,18 @@ Kani uses [Semantic Versioning](https://semver.org/).
 - Updates shows when Kani last looked for new chapters and which sources could not be checked, and why. The page of a
   series says so too, and warns when its source no longer lists any chapters. `GET /rest/library/checks` returns it.
 - First setup asks whether to look for new chapters automatically.
+- You can follow a series or stop following it, in its tracking panel. Adding or importing a series follows it, and so
+  does reading one of its chapters unless you drop it. If you are the only user, you follow your whole library.
+- Updates in the menu shows how many new chapters your series have, and Upgrades how many better versions there are.
+  `GET /rest/me/attention` returns these counts, and `POST /rest/recent_updates/dismiss` clears the new chapters.
 
 ### Changed
 
+- A chapter is new until you read it or dismiss it. Opening its series no longer clears it, and the library, the series,
+  Updates and the menu always agree. The series page marks new chapters and can dismiss them, as can Updates.
+- Updates opens on the series you follow. **All series** shows the rest. It lists a chapter once, however many groups
+  released it, and leaves out groups you blocked.
+- The bell shows only what needs you: downloads that failed and series that could not be checked.
 - On a new installation only administrators change the scan schedule and which categories download automatically. An
   existing installation keeps the permissions it has.
 - Editing a series' details is one form with Save and Cancel. It starts from the values Kani shows now, asks before
@@ -33,6 +42,7 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Counts on tabs and buttons stay in place when the sidebar is collapsed.
 - Every scan does the same, whoever starts it: it reports progress, sends the "scan finished" webhook, looks for better
   versions, and can be stopped. A scan of one series that fails says why.
 - "Scan all" in a category or collection scans only that. Its progress no longer shows on "Refresh details".

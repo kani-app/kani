@@ -31,6 +31,7 @@ export function mountTrackerPanel(containerEl, ctx) {
 function InternalTrackingCard({ dbId }) {
   const [trackingEnabled, setTrackingEnabled] = useState(true);
   const [notify, setNotify] = useState(true);
+  const [followed, setFollowed] = useState(false);
   const [status, setStatus] = useState('');
   const [score, setScore] = useState('');
   const [progress, setProgress] = useState('—');
@@ -39,6 +40,7 @@ function InternalTrackingCard({ dbId }) {
   useEffect(() => {
     api.getMangaTracking(dbId).then(tracking => {
       setTrackingEnabled(tracking.tracking_enabled ?? true);
+      setFollowed(tracking.followed ?? false);
       const n = tracking.notify_new_chapters ?? true;
       setNotify(n);
       const prefs = new Map(getState('mangaNotifyPrefs'));
@@ -152,6 +154,17 @@ function InternalTrackingCard({ dbId }) {
 
       <${ManageRow} label=${t('manga.tracker.progress')} desc=${t('manga.tracker.progress.desc')}>
         <span class="text-sm text-text-muted shrink-0">${progress}</span>
+      <//>
+
+      <${ManageRow} label=${t('manga.tracker.follow')}>
+        <label class="kani-toggle shrink-0">
+          <input type="checkbox" class="kani-toggle__input" checked=${followed} onChange=${(/** @type {Event} */ e) => {
+            const on = /** @type {HTMLInputElement} */ (e.target).checked;
+            setFollowed(on);
+            api.setMangaTracking(dbId, { followed: on }).catch((err) => { setFollowed(!on); showApiError(err); });
+          }} />
+          <span class="kani-toggle__track"></span>
+        </label>
       <//>
 
       <${ManageRow} label=${t('manga.tracker.notify')} desc=${t('manga.tracker.notify.desc')}>

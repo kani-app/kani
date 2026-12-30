@@ -614,14 +614,16 @@ async fn carry_over_personal(tx: &mut SqliteConnection, keep: i64, from: i64) ->
     sqlx::query!(
         "INSERT INTO user_manga_tracking \
            (user_id, manga_id, status, score, tracking_enabled, last_seen_at, reading_direction, \
-            notify_new_chapters, reader_prefs) \
+            notify_new_chapters, followed, reader_prefs) \
          SELECT user_id, ?1, status, score, tracking_enabled, last_seen_at, reading_direction, \
-                notify_new_chapters, reader_prefs \
+                notify_new_chapters, followed, reader_prefs \
          FROM user_manga_tracking WHERE manga_id = ?2 \
          ON CONFLICT(user_id, manga_id) DO UPDATE SET \
            status = COALESCE(status, excluded.status), \
            score = COALESCE(score, excluded.score), \
            tracking_enabled = COALESCE(tracking_enabled, excluded.tracking_enabled), \
+           notify_new_chapters = MIN(notify_new_chapters, excluded.notify_new_chapters), \
+           followed = COALESCE(followed, excluded.followed), \
            reader_prefs = COALESCE(reader_prefs, excluded.reader_prefs)",
         keep,
         from

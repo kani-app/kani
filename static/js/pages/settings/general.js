@@ -234,7 +234,6 @@ export function GeneralSection() {
     <${SettingsGroup} label=${t('settings.general.notifications.group')}>
       <${ToggleRow}
         label=${t('settings.general.notifications.in_app')}
-        description=${t('settings.general.notifications.in_app.desc')}
         checked=${getLocal('kani_disable_notifications') !== 'true'}
         onChange=${localToggle('kani_disable_notifications', false, (v) => (v ? 'false' : 'true'))}
       />

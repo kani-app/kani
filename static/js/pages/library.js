@@ -23,7 +23,7 @@ import { mountDisplayMenu } from '../components/library/display-menu.js';
 import { renderCategoryTabs } from '../components/tabs.js';
 import { openBulkMigrationDialogue } from '../components/bulk-migration-dialogue.js';
 import { renderPagination } from '../components/pagination.js';
-import { renderMangaGrid, createMangaCard, mangaGridCell, setMangaCardScanning, setMangaCardDownloadProgress, setNewChapterCount } from '../components/manga-card.js';
+import { renderMangaGrid, createMangaCard, mangaGridCell, setMangaCardScanning, setMangaCardDownloadProgress } from '../components/manga-card.js';
 import { skeletonGridItems } from '../components/skeletons.js';
 import { createGridPlace } from '../grid-place.js';
 import { startLoading, finishLoading } from '../components/page-loading-bar.js';
@@ -701,7 +701,7 @@ export async function init(container) {
     }
   });
 
-  _unsubScanResult = subscribe('scanResult', (/** @type {{ total: number, failed: number, newChapters: number, perManga: Map<number, number> } | null} */ result) => {
+  _unsubScanResult = subscribe('scanResult', (/** @type {{ total: number, failed: number, newChapters: number } | null} */ result) => {
     if (!result || !_scanInProgress) return;
     _scanInProgress = false;
 
@@ -713,12 +713,6 @@ export async function init(container) {
       type: result.failed > 0 ? 'warn' : 'success',
       action: result.failed > 0 ? { label: t('library.scan.show_problems'), href: '/updates' } : undefined,
     });
-
-    if (_gridEl && result.perManga.size > 0) {
-      for (const [mangaId, count] of result.perManga) {
-        setNewChapterCount(mangaId, count, _gridEl);
-      }
-    }
   });
 
   if (shelfEl) {
