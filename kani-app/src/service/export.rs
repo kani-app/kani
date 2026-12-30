@@ -117,6 +117,10 @@ pub struct KccOptions {
     pub manga_mode: bool,
 }
 
+fn kcc_suffix(profile: &str, ext: &str) -> String {
+    format!(" ({profile}).{ext}")
+}
+
 impl AppService {
     /// Export a downloaded chapter as an EPUB3 file, optionally with device-specific
     /// image optimisation. Returns `(epub_bytes, suggested_filename)`.
@@ -215,7 +219,10 @@ impl AppService {
             .ok_or_else(|| ServiceError::Internal(format!("KCC produced no .{ext} output file")))?;
 
         let bytes = std::fs::read(output_file.path()).map_err(ServiceError::Io)?;
-        let filename = format!("{manga_name} - {chapter_title}.{ext}");
+        let filename = format!(
+            "{manga_name} - {chapter_title}{}",
+            kcc_suffix(&opts.profile, ext)
+        );
 
         Ok((bytes, filename, mime))
     }
@@ -562,6 +569,11 @@ mod tests {
     #[test]
     fn standard_no_gamma() {
         assert_eq!(DeviceProfile::Standard.gamma(), None);
+    }
+
+    #[test]
+    fn a_kindle_export_is_not_named_like_the_plain_epub() {
+        assert_eq!(kcc_suffix("KPW5", "epub"), " (KPW5).epub");
     }
 
     #[test]

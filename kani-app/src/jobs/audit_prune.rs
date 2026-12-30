@@ -29,7 +29,7 @@ impl BackgroundJob for AuditPruneJob {
     }
 
     fn description(&self) -> String {
-        "Prune old audit-log entries".to_string()
+        "Prune old audit-log and webhook delivery entries".to_string()
     }
 
     fn priority(&self) -> JobPriority {

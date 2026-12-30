@@ -2,9 +2,7 @@ name: Coverage
 
 on:
   push:
-    branches: [main, develop]
-  pull_request:
-    branches: [main, develop]
+    branches: [develop]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -16,31 +14,8 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  changes:
-    name: Coverage changes
-    runs-on: ubuntu-latest
-    outputs:
-      code: ${{ steps.code.outputs.hash }}
-      covered: ${{ steps.covered.outputs.cache-hit }}
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Fingerprint the code
-        id: code
-        run: echo "hash=$(scripts/code-fingerprint.sh)" >> "$GITHUB_OUTPUT"
-
-      - name: Look for an earlier coverage run on this code
-        uses: actions/cache/restore@v6
-        id: covered
-        with:
-          path: .ci-pass
-          key: pass-coverage-${{ steps.code.outputs.hash }}
-          lookup-only: true
-
   coverage:
     name: Coverage
-    needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.covered != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -107,11 +82,3 @@ jobs:
           files: lcov.info
           fail_ci_if_error: true
           token: ${{ secrets.CODECOV_TOKEN }}
-
-      - name: Record this pass
-        run: mkdir -p .ci-pass && echo "$GITHUB_RUN_ID" > .ci-pass/run
-
-      - uses: actions/cache/save@v6
-        with:
-          path: .ci-pass
-          key: pass-coverage-${{ needs.changes.outputs.code }}

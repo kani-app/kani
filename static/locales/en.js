@@ -492,7 +492,7 @@ export default {
   'settings.recurring.integrity_scrub_deep': 'Deep scrub',
   'settings.maintenance.trash_retention': 'Trash retention (days)',
   'settings.maintenance.trash_retention.desc': 'How long trashed manga are kept before being permanently purged.',
-  'settings.maintenance.audit_retention': 'Audit log retention (days)',
+  'settings.maintenance.audit_retention': 'Audit log and webhook history retention (days)',
   'settings.maintenance.audit_retention.desc': 'How long general audit log entries are kept before pruning.',
   'settings.maintenance.audit_security_retention': 'Security event retention (days)',
   'settings.maintenance.audit_security_retention.desc': 'How long security events (logins, permission denials) are kept. 0 keeps them indefinitely.',

@@ -64,3 +64,12 @@ test('every page scrolls at the edge of the window, with its content in line', a
     }
   }
 });
+
+test('addresses people type for the library, statistics and logs lead there', async ({ page }) => {
+  for (const [typed, shown] of [['/library?sort=name_asc', '/?sort=name_asc'], ['/statistics', '/stats'], ['/logs', '/admin/logs']]) {
+    await page.goto(typed);
+    await expect.poll(() => page.evaluate(() => location.pathname + location.search)).toBe(shown);
+    await expect(page.getByText('Page not found')).toHaveCount(0);
+    await expect(page.getByRole('main')).not.toBeEmpty();
+  }
+});
