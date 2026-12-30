@@ -774,12 +774,13 @@ function _fetchLibrary({ reload = false } = {}) {
   if (!_gridEl || !_paginEl) return;
   const infinite = _isInfinite();
   const isAppend = infinite && _page > 1 && !reload;
-  const batches = infinite && reload ? _page : 1;
-  const pageSize = PAGE_SIZE * batches;
+  const firstPage = infinite && reload ? 1 : _page;
+  const pages = Array.from({ length: _page - firstPage + 1 }, (_, i) => firstPage + i);
   _placePagination(infinite);
 
   _abort?.abort();
   _abort = new AbortController();
+  const { signal } = _abort;
 
   _sentinelObserver?.disconnect();
   _sentinelObserver = null;
@@ -794,9 +795,9 @@ function _fetchLibrary({ reload = false } = {}) {
   }
   startLoading();
 
-  api.getLibrary({
-    page: batches > 1 ? 1 : _page,
-    page_size: pageSize,
+  Promise.all(pages.map((page) => api.getLibrary({
+    page,
+    page_size: PAGE_SIZE,
     search: _search || undefined,
     status_filter: _statusFilter ? STATUS_VALUES[_statusFilter] : undefined,
     reading_status_filter: _readingStatusFilter ?? undefined,
@@ -810,15 +811,17 @@ function _fetchLibrary({ reload = false } = {}) {
     category_filter: _catFilter ?? undefined,
     collection_id: _collectionFilter ?? undefined,
     sort_by: _sortOrder,
-  }, _abort.signal).then(result => {
+  }, signal))).then(results => {
     if (!_gridEl || !_paginEl) return;
     finishLoading();
     _paginEl.innerHTML = '';
 
-    const items = Array.isArray(result?.items) ? result.items
-      : Array.isArray(result?.manga)            ? result.manga
-      : Array.isArray(result)                   ? result
+    const itemsOf = (/** @type {any} */ r) => Array.isArray(r?.items) ? r.items
+      : Array.isArray(r?.manga)                                       ? r.manga
+      : Array.isArray(r)                                              ? r
       : [];
+    const items = results.flatMap(itemsOf);
+    const result = results[results.length - 1];
     for (const m of items) _mangaById.set(Number(m.id), { id: Number(m.id), title: m.title, cover_url: m.cover_url ?? null });
 
     if (reload && !infinite && items.length === 0 && _page > 1) {
@@ -878,7 +881,7 @@ function _fetchLibrary({ reload = false } = {}) {
       _place?.reset();
     }
 
-    const hasNext = hasNextPage(result, items.length, pageSize);
+    const hasNext = hasNextPage(result, itemsOf(result).length, PAGE_SIZE);
     if (infinite) {
       _setupSentinel(hasNext);
     } else if (_page > 1 || hasNext) {
