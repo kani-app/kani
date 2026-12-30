@@ -720,9 +720,18 @@ impl AppService {
 
     pub(super) async fn relaunch(&self, id: i64, name: &str) -> Result<()> {
         let prepared = self.prepare_installed(id, name).await?;
-        let host = self.source_host();
-        host.record(&prepared.metadata, Some(id), None).await?;
-        host.go_live(id, prepared).await
+        self.source_host()
+            .record(&prepared.metadata, Some(id), None)
+            .await?;
+        self.go_live(id, prepared).await
+    }
+
+    pub(super) async fn go_live(&self, id: i64, prepared: Prepared) -> Result<()> {
+        if let Some(host) = host_of(&prepared.metadata.base_url) {
+            self.smart_client.reset_circuit(&host);
+        }
+        self.source_host().go_live(id, prepared).await?;
+        self.job_manager.lift_block(id).await
     }
 
     #[cfg(any(test, feature = "test-util"))]

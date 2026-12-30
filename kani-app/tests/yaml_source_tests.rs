@@ -1660,12 +1660,10 @@ async fn yaml_source_503_classifies_as_retryable_network() {
     );
 }
 
-#[tokio::test]
-async fn yaml_source_404_is_not_surfaced_as_a_typed_http_error() {
+async fn gone_source(on_status: &[(&str, &str)]) -> YamlSource {
     let port = start_status_server("404 Not Found", "").await;
     let base_url = format!("http://127.0.0.1:{port}");
-
-    let src = yaml_source(
+    yaml_source(
         &base_url,
         ValidatedExtension {
             id: "nf-source".into(),
@@ -1677,14 +1675,25 @@ async fn yaml_source_404_is_not_surfaced_as_a_typed_http_error() {
             popular: Some(ValidatedPopular::Full(Box::new(list_endpoint(
                 "/popular", ".item",
             )))),
+            on_status: on_status
+                .iter()
+                .map(|(status, hook)| ((*status).to_string(), (*hook).to_string()))
+                .collect(),
             ..Default::default()
         },
-    );
+    )
+}
 
-    let result = src
-        .get_popular_manga(1, 20, &[])
-        .await
-        .expect("a 404 must not surface as a typed HTTP error");
+#[tokio::test]
+async fn a_404_is_a_failure_unless_a_hook_accepts_it() {
+    use kani_shared::extension::ExtensionErrorKind;
+
+    let refused = gone_source(&[]).await;
+    let err = extension_error(refused.get_popular_manga(1, 20, &[]).await.unwrap_err());
+    assert_eq!(err.kind, ExtensionErrorKind::NotFound);
+
+    let accepted = gone_source(&[("404", "proceed()")]).await;
+    let result = accepted.get_popular_manga(1, 20, &[]).await.unwrap();
     assert!(result.manga.is_empty());
 }
 
@@ -1841,7 +1850,7 @@ async fn a_failed_first_install_leaves_no_artifact() {
 }
 
 #[tokio::test]
-async fn a_version_change_clears_the_extension_cache() {
+async fn changing_a_source_clears_its_cache() {
     let svc = test_service().await;
     let sid = svc
         .install_yaml_source(recoverable_yaml("1.0.0").as_bytes(), None)
@@ -1877,8 +1886,18 @@ async fn a_version_change_clears_the_extension_cache() {
     assert_eq!(
         cached().await.len(),
         3,
-        "a same-version reinstall keeps the cache"
+        "reinstalling an identical file keeps the cache"
     );
+
+    let repaired = format!("{}\n# repaired\n", recoverable_yaml("1.0.0"));
+    svc.install_yaml_source(repaired.as_bytes(), None)
+        .await
+        .unwrap();
+    assert!(
+        cached().await.is_empty(),
+        "a changed file clears the cache even under the same version"
+    );
+    seed().await;
 
     svc.install_yaml_source(recoverable_yaml("2.0.0").as_bytes(), None)
         .await

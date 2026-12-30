@@ -644,6 +644,7 @@ async fn extract_json_cursor_paginated(
             req.queries.retain(|(k, _)| k != offset_param);
             req.queries.push((offset_param.to_string(), c.clone()));
         }
+        state.past_first_page |= cursor.is_some();
         let chunk = extract_json(state, None, &chunk_bp).await?;
         if let Some(map) = chunk["scalars"].as_object() {
             last_scalars = map.clone();
@@ -741,6 +742,7 @@ pub async fn extract_json_paginated(
             }
         }
 
+        state.past_first_page |= current_chunk_offset > 0;
         let chunk_result = extract_json(state, None, &chunk_bp).await?;
         if let Some(map) = chunk_result["scalars"].as_object() {
             last_scalars = map.clone();

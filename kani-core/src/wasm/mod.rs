@@ -159,6 +159,9 @@ pub struct HostState {
     /// `None` when the source has no hooks defined.
     pub hook_registry: Option<std::sync::Arc<crate::scripting::HookRegistry>>,
     pub max_hook_requests: u32,
+    /// Whether the current call asks for more of a list it already has the start of. A 404 then
+    /// means the list ended; on a first page it means the address is wrong.
+    pub past_first_page: bool,
     /// Per-eval resource budget (iterations, depth). Reset at the start of each blueprint eval.
     pub eval_budget: std::sync::Arc<crate::evaluator::shared::EvalBudget>,
 }
@@ -258,6 +261,7 @@ impl HostState {
             pure_fn_registry: None,
             hook_registry: None,
             max_hook_requests: 3,
+            past_first_page: false,
             eval_budget: std::sync::Arc::new(crate::evaluator::shared::EvalBudget::new()),
         })
     }
@@ -271,6 +275,7 @@ impl HostState {
     }
 
     pub fn clear_all(&mut self) {
+        self.past_first_page = false;
         self.html_docs.clear();
         self.html_lists.clear();
         self.json_docs.clear();

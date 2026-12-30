@@ -1215,13 +1215,6 @@ async function _fetch(gridEl, paginEl, isSearch) {
     onRetry: () => _fetch(gridEl, paginEl, isSearch),
     onError: (e, gridEl) => {
       const err = /** @type {any} */ (e);
-      if (err?.code === 'flaresolverr_required') {
-        gridEl.appendChild(createErrorState({
-          message: err?.hint ?? t('source.error.solver_required'),
-          onRetry: () => _fetch(gridEl, paginEl, isSearch),
-        }));
-        return true;
-      }
       if (err?.code !== 'source_disabled') return false;
       const panel = /** @type {HTMLElement | null} */ (gridEl.closest('[data-panel]'));
       if (panel) _showDisabledPanel(panel);

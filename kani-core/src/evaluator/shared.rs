@@ -1136,7 +1136,7 @@ pub(super) async fn fetch_sub_body(
 async fn fetch_body_with(
     state: &mut crate::wasm::HostState,
     req: &kani_shared::ast::RequestDef,
-    any_error_status_fails: bool,
+    is_sub_fetch: bool,
 ) -> Result<String, String> {
     use crate::scripting::{HookActionKind, ScriptableCtx, ScriptableRequest, ScriptableResponse};
 
@@ -1330,13 +1330,8 @@ async fn fetch_body_with(
         }
 
         let code = status.as_u16();
-        if !proceeded
-            && (code == 429
-                || code == 401
-                || code == 403
-                || (500..600).contains(&code)
-                || (any_error_status_fails && !status.is_success()))
-        {
+        let list_ended = code == 404 && state.past_first_page && !is_sub_fetch;
+        if !proceeded && !status.is_success() && !list_ended {
             let ra = retry_after.map(|s| s.to_string()).unwrap_or_default();
             return Err(format!("{HTTP_STATUS_ERR_PREFIX}{code}:{ra}"));
         }

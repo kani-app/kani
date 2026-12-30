@@ -329,3 +329,39 @@ async fn a_live_source_sees_its_declared_defaults_until_the_user_saves_a_value()
     let svc = start_in(dir.path()).await;
     assert_eq!(seen(&svc), chosen, "after a restart");
 }
+
+async fn block(svc: &AppService, id: i64) {
+    for _ in 0..5 {
+        let job = kani_app::jobs::test_jobs::FailingDownloadJob::network(id);
+        let job = svc.job_manager.submit(job).await.unwrap();
+        while svc.job_manager.status(job).await.unwrap().status != "failed" {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+    assert_eq!(svc.job_manager.circuit_state(id).as_deref(), Some("open"));
+}
+
+async fn stored_blocks(svc: &AppService, id: i64) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM source_circuit_breakers WHERE source_id = ?")
+        .bind(id)
+        .fetch_one(&svc.db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_fixed_version_and_a_reload_both_lift_the_block_on_downloads() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = start_in(dir.path()).await;
+    let id = install(&svc, "fixture.yaml", yaml("1.0.0", "").as_bytes()).await;
+
+    block(&svc, id).await;
+    install(&svc, "fixture.yaml", yaml("1.0.1", "").as_bytes()).await;
+    assert_eq!(svc.job_manager.circuit_state(id), None);
+    assert_eq!(stored_blocks(&svc, id).await, 0);
+
+    block(&svc, id).await;
+    svc.reload_source(id).await.unwrap();
+    assert_eq!(svc.job_manager.circuit_state(id), None);
+    assert_eq!(stored_blocks(&svc, id).await, 0);
+}

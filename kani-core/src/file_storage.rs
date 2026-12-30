@@ -97,6 +97,15 @@ async fn read_if_present(path: &std::path::Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
+impl ArtifactSnapshot {
+    pub fn holds(&self, artifact: &[u8]) -> bool {
+        [&self.yaml, &self.wasm]
+            .into_iter()
+            .flatten()
+            .any(|stored| stored == artifact)
+    }
+}
+
 pub async fn snapshot_artifacts(wasm_storage_path: &str, name: &str) -> Result<ArtifactSnapshot> {
     Ok(ArtifactSnapshot {
         yaml: read_if_present(&confined_artifact_path(wasm_storage_path, name, "yaml")?).await?,

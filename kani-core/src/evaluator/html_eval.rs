@@ -468,6 +468,7 @@ pub async fn extract_html_paginated(
                 .push((pagination.offset_param.clone(), offset_value));
         }
 
+        state.past_first_page |= current_chunk_offset > 0;
         let chunk_result = extract_html(state, None, &chunk_bp).await?;
 
         let empty = vec![];

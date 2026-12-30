@@ -69,12 +69,13 @@ when it is installed again: Kani ignores a file for it found in the extension di
 
 **Settings → Sources health** shows load state, recent failures, circuit breakers, browser support,
 and relevant limits. Reload asks Kani to replace the in-memory backend from the on-disk artifact.
-Use it after an operator has deliberately replaced a local development artifact.
+Use it after an operator has deliberately replaced a local development artifact. Reloading a source, or
+installing a new version of it, also lifts a block caused by repeated failures.
 
 When a source stops working:
 
 1. Check whether its upstream site is reachable and changed.
-2. Inspect source health and the recorded error.
+2. Open the source's page: it says why the last listing failed. Source health shows how often it fails.
 3. Refresh its trusted repository and review any update.
 4. Test search, manga details, chapters, and pages after updating.
 5. Preserve the previous artifact until the new version is proven.

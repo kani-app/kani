@@ -32,7 +32,7 @@ test('a pasted YAML definition becomes a source that can be browsed, and repaire
   const id = (await kani.admin.call('GET', '/sources')).find((s) => s.name === 'shelf-pasted').id;
   await kani.grant(id);
   await page.goto(`/source/${id}`);
-  await expect(page.getByText(/Failed to load manga|Not found/i).first()).toBeVisible();
+  await expect(page.getByText('Failed to load manga. The site has nothing at this address. It may have moved.')).toBeVisible();
 
   await paste(good);
   await page.goto(`/source/${id}`);
@@ -54,4 +54,16 @@ test('a series whose source was deleted can be moved to another source', async (
   await expect(dialog.getByText('Migration complete!')).toBeVisible();
   const moved = await kani.admin.call('GET', `/manga/${id}/details`);
   expect(JSON.stringify(moved)).toContain('shelf-');
+});
+
+test('a site that refuses Kani says so, and does not sign the person out', async ({ page, kani }) => {
+  const id = await kani.source('refusing');
+  kani.site.state.refuse.add('refusing');
+  await page.goto(`/source/${id}`);
+  await expect(page.getByText('Failed to load manga. The site refused the request.')).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/source/${id}`));
+
+  kani.site.state.refuse.clear();
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByRole('link', { name: kani.site.titles[0].title }).first()).toBeVisible();
 });

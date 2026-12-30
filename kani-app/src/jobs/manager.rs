@@ -1266,6 +1266,18 @@ impl JobManager {
         self.circuit_breakers.remove(&source_id);
     }
 
+    pub(crate) async fn lift_block(&self, source_id: i64) -> crate::error::Result<()> {
+        self.circuit_breakers.remove(&source_id);
+        sqlx::query!(
+            "DELETE FROM source_circuit_breakers WHERE source_id = ?",
+            source_id
+        )
+        .execute(&self.pool)
+        .await?;
+        self.new_job_notify.notify_one();
+        Ok(())
+    }
+
     pub(crate) fn invalidate_all_source_semaphores(&self) {
         self.per_source_semaphores.clear();
     }

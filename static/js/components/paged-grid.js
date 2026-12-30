@@ -20,6 +20,12 @@ import { startLoading, finishLoading } from './page-loading-bar.js';
  * }} PagedGridOptions
  */
 
+/** @param {any} error */
+function failureReason(error) {
+  if (!error?.code || error.code === 'internal_error') return '';
+  return error.hint ?? error.message;
+}
+
 /**
  * Runs one fetch-render cycle for a manga grid. `opts.fetchPage` must close
  * over the caller's own AbortSignal so a stale response throws AbortError
@@ -73,7 +79,7 @@ export async function fetchPagedGrid(opts) {
     }
     finishLoading();
     if (!onError?.(e, gridEl)) {
-      gridEl.appendChild(createErrorState({ message: errorMessage, onRetry }));
+      gridEl.appendChild(createErrorState({ message: [errorMessage, failureReason(e)].filter(Boolean).join(' '), onRetry }));
     }
     return { error: true };
   }

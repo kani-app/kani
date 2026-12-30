@@ -59,8 +59,12 @@ fn source_error_message(e: &kani_shared::extension::ExtensionError) -> String {
 
 fn source_error_hint(kind: ExtensionErrorKind) -> Option<&'static str> {
     match kind {
-        ExtensionErrorKind::Auth => {
-            Some("This source requires login. Configure credentials in source settings.")
+        ExtensionErrorKind::Auth => Some(
+            "The site refused the request. It may be blocking Kani, or need a login in the \
+             source's settings.",
+        ),
+        ExtensionErrorKind::NotFound => {
+            Some("The site has nothing at this address. It may have moved.")
         }
         ExtensionErrorKind::RateLimited => {
             Some("The source is rate limiting Kani. Try again soon.")

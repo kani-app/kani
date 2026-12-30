@@ -85,7 +85,7 @@ function catalogue() {
 
 export async function startSite(host, port = 0) {
   const titles = catalogue();
-  const state = { down: new Set(), failPages: new Set(), slow: 0 };
+  const state = { down: new Set(), failPages: new Set(), refuse: new Set(), slow: 0 };
   const find = (id) => titles.find((t) => t.id === id);
   let base = '';
 
@@ -112,6 +112,7 @@ export async function startSite(host, port = 0) {
       return { pages: Array.from({ length: 5 }, (_, p) => ({ url: `${base}/page/${id.slice(1)}/${chapter}/${p + 1}.png` })) };
     }
     if (state.down.has(parts[0])) return null;
+    if (state.refuse.has(parts[0])) return 403;
     if (parts[1] === 'popular') return listing(titles, url.searchParams);
     if (parts[1] === 'search') {
       const q = (url.searchParams.get('q') ?? '').toLowerCase();

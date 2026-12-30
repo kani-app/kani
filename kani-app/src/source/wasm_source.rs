@@ -264,6 +264,7 @@ impl OwnedSourceInstance {
         filters: &[kani_shared::types::ActiveFilter],
     ) -> Result<kani_core::wasm::kani::extension::types::MangaList> {
         let wit_filters = kani_core::wasm::filter_conversions::to_wit_active_filters(filters);
+        self.store.data_mut().past_first_page = page > 1;
         kani_core::execute_wasm!(self, call_get_popular_manga, page, page_size, &wit_filters)
     }
 
@@ -275,6 +276,7 @@ impl OwnedSourceInstance {
         filters: &[kani_shared::types::ActiveFilter],
     ) -> Result<kani_core::wasm::kani::extension::types::MangaList> {
         let wit_filters = kani_core::wasm::filter_conversions::to_wit_active_filters(filters);
+        self.store.data_mut().past_first_page = page > 1;
         kani_core::execute_wasm!(
             self,
             call_search_manga,
@@ -299,6 +301,7 @@ impl OwnedSourceInstance {
         page_size: Option<i32>,
         sort: Option<String>,
     ) -> Result<kani_core::wasm::kani::extension::types::ChapterList> {
+        self.store.data_mut().past_first_page = page > 1;
         kani_core::execute_wasm!(
             self,
             call_get_chapter_list,
