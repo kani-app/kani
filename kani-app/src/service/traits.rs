@@ -1068,6 +1068,12 @@ pub trait TrackerDomain: Send + Sync {
         manga_id: MangaId,
         notify: bool,
     ) -> Result<()>;
+    async fn set_manga_followed(
+        &self,
+        user_id: UserId,
+        manga_id: MangaId,
+        followed: bool,
+    ) -> Result<()>;
     async fn set_reading_direction(
         &self,
         user_id: UserId,
@@ -1210,6 +1216,15 @@ impl TrackerDomain for AppService {
         notify: bool,
     ) -> Result<()> {
         self.set_manga_notify(user_id, manga_id, notify).await
+    }
+
+    async fn set_manga_followed(
+        &self,
+        user_id: UserId,
+        manga_id: MangaId,
+        followed: bool,
+    ) -> Result<()> {
+        self.set_manga_followed(user_id, manga_id, followed).await
     }
 
     async fn set_reading_direction(
@@ -2079,6 +2094,14 @@ mod tests {
             _user_id: UserId,
             _manga_id: MangaId,
             _notify: bool,
+        ) -> Result<()> {
+            unimplemented!()
+        }
+        async fn set_manga_followed(
+            &self,
+            _user_id: UserId,
+            _manga_id: MangaId,
+            _followed: bool,
         ) -> Result<()> {
             unimplemented!()
         }

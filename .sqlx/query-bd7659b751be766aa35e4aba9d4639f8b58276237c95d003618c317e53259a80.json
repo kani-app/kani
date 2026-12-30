@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS (SELECT 1 FROM followed_series WHERE user_id = ? AND manga_id = ?)\n               AS \"followed!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "followed!: bool",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "bd7659b751be766aa35e4aba9d4639f8b58276237c95d003618c317e53259a80"
+}

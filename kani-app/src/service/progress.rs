@@ -328,6 +328,7 @@ impl AppService {
             total_chapters,
             tracking_enabled,
             notify_new_chapters,
+            followed: self.is_followed(user_id, manga_id).await?,
             reading_direction: reading_direction.unwrap_or_else(|| "rtl".to_string()),
             reader_prefs,
         })

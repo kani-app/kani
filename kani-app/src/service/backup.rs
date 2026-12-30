@@ -915,6 +915,8 @@ impl AppService {
             // source, chapters above all: without them there is nothing to
             // read, and nothing for chapter progress below to attach to.
             if is_new {
+                self.set_manga_followed(user_id, MangaId(manga_id), true)
+                    .await?;
                 self.after_manga_added(
                     MangaId(manga_id),
                     source_id,

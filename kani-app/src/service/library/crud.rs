@@ -93,14 +93,11 @@ impl AppService {
              (SELECT il.status FROM manga_import_links il WHERE il.manga_id = m.id) \
                AS import_link_status, \
              COUNT(*) OVER() AS total_count, \
-             (SELECT COUNT(*) FROM chapters c2 \
-              LEFT JOIN user_manga_tracking umt2 ON umt2.manga_id = m.id AND umt2.user_id = ",
+             (SELECT COUNT(*) FROM new_chapters n WHERE n.manga_id = m.id AND n.user_id = ",
         );
         qb.push_bind(user_id);
         qb.push(
-            " WHERE c2.manga_id = m.id \
-              AND c2.discovered_at IS NOT NULL \
-              AND c2.discovered_at > COALESCE(umt2.last_seen_at, m.created_at)) AS new_chapter_count \
+            ") AS new_chapter_count \
              FROM series m JOIN sources s ON m.source_id = s.id",
         );
 
@@ -429,44 +426,6 @@ impl AppService {
         .fetch_optional(&self.db_read)
         .await
         .map_err(Into::into)
-    }
-
-    /// Returns the 50 most recent chapter updates (paginated). Returns (items, has_next_page, total_pages).
-    pub async fn get_recent_updates(
-        &self,
-        page: i32,
-    ) -> Result<(Vec<kani_shared::types::RecentUpdateItem>, bool, Option<u32>)> {
-        let offset = (page - 1) * 50;
-        let mut items = sqlx::query_as!(
-            kani_shared::types::RecentUpdateItem,
-            "SELECT m.id as manga_id, m.source_id, m.name as \"manga_name!: String\", m.cover_url, m.local_cover_path, m.cover_hash,
-                    s.base_url, c.id as chapter_id, c.chapter_number,
-                    c.name as chapter_name, c.discovered_at,
-                    (c.download_status = 2) as \"is_downloaded: bool\"
-             FROM chapters c
-             JOIN series m ON c.manga_id = m.id
-             JOIN sources s ON m.source_id = s.id
-             WHERE c.discovered_at IS NOT NULL AND m.deleted_at IS NULL
-             ORDER BY c.discovered_at DESC, c.chapter_number DESC LIMIT 51 OFFSET ?",
-            offset
-        )
-        .fetch_all(&self.db_read)
-        .await?;
-
-        let has_next_page = items.len() > 50;
-        if has_next_page {
-            items.truncate(50);
-        }
-
-        let total_count = sqlx::query_scalar!(
-            "SELECT COUNT(*) FROM chapters c JOIN manga m ON m.id = c.manga_id \
-             WHERE c.discovered_at IS NOT NULL AND m.deleted_at IS NULL"
-        )
-        .fetch_one(&self.db_read)
-        .await?;
-        let total_pages = Some(((total_count as i64 + 49) / 50).max(0) as u32);
-
-        Ok((items, has_next_page, total_pages))
     }
 
     pub async fn update_local_metadata(

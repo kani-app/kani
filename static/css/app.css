@@ -1625,7 +1625,7 @@
     & .sidebar-brand { justify-content: center; padding-inline: 8px; }
     & .sidebar-nav { padding-inline: 6px; }
     & .nav-item { justify-content: center; padding-inline: 0; gap: 0; }
-    & .nav-badge {
+    & .nav-item .nav-badge {
       position: absolute; top: 2px; right: 4px;
       margin-left: 0; padding: 0 4px;
     }
@@ -1646,6 +1646,11 @@
     font-size: var(--text-2xs); font-family: var(--font-mono);
     background: var(--color-surface-3); color: var(--color-text-muted);
     padding: 1px 6px; border-radius: 99px;
+  }
+  .tab-link { position: relative; }
+  .tab-link .nav-badge {
+    position: absolute; top: 4px; left: calc(50% + 6px);
+    margin-left: 0; padding: 0 4px;
   }
 
 

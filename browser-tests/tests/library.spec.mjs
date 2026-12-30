@@ -158,18 +158,57 @@ test('open pages show a new series and new chapters without a reload', async ({ 
   await updates.close();
 });
 
-test('going back to the library shows what was just seen', async ({ page, kani }) => {
+test('a chapter stays new until it is read or dismissed', async ({ page, kani }) => {
+  const { id, title } = await kani.series();
+  await page.waitForTimeout(1100);
+  kani.site.release(title.id, 2);
+  await kani.admin.call('POST', `/manga/${id}/scan`);
+  const card = page.locator(`[data-manga-id="${id}"]`);
+  const menu = page.getByRole('navigation').getByRole('link', { name: 'Updates' });
+
+  await page.goto('/');
+  await expect(card.getByLabel('2 new chapters')).toBeVisible();
+  await expect(menu.getByLabel(/ new$/)).toBeVisible();
+  const spare = await menu.getByLabel(/ new$/).evaluate((el) => {
+    const number = document.createRange();
+    number.selectNodeContents(el);
+    return el.getBoundingClientRect().width - number.getBoundingClientRect().width;
+  });
+  expect(spare).toBeLessThan(13);
+  const before = Number(await menu.getByLabel(/ new$/).textContent());
+  await cover(page, title.title).click();
+  await expect(page.getByRole('button', { name: 'Dismiss 2 new' })).toBeVisible();
+  await page.goBack();
+  await expect(card.getByLabel('2 new chapters')).toBeVisible();
+
+  const newest = Math.max(...(await kani.admin.chapters(id)));
+  await page.goto(`/manga/${id}`);
+  await kani.admin.call('PUT', '/chapters/read_status', { chapter_ids: [newest], is_read: true });
+  await page.reload();
+  await page.getByRole('button', { name: 'Dismiss 1 new' }).click();
+  await expect(page.getByRole('button', { name: /^Dismiss/ })).toHaveCount(0);
+  await expect(page.getByRole('listbox', { name: 'Chapters' }).getByText('New', { exact: true })).toHaveCount(0);
+  if (before > 2) await expect(menu.getByLabel(`${before - 2} new`)).toBeVisible();
+  else await expect(menu.getByLabel(/ new$/)).toHaveCount(0);
+});
+
+test('Updates shows the series a person follows, and all of them on request', async ({ page, kani }) => {
   const { id, title } = await kani.series();
   await page.waitForTimeout(1100);
   kani.site.release(title.id, 1);
   await kani.admin.call('POST', `/manga/${id}/scan`);
-  const card = page.locator(`[data-manga-id="${id}"]`);
+  const main = page.getByRole('main');
 
-  await page.goto('/');
-  await expect(card.getByLabel('1 new chapter')).toBeVisible();
-  await cover(page, title.title).click();
-  await expect(page.getByRole('heading', { name: title.title, level: 1 })).toBeVisible();
-  await page.goBack();
-  await expect(card).toBeVisible();
-  await expect(card.getByLabel('1 new chapter')).toHaveCount(0);
+  await page.goto('/updates');
+  await expect(main.getByText(title.title).first()).toBeVisible();
+  await kani.admin.call('PUT', `/manga/${id}/tracking`, { followed: false });
+  await page.reload();
+  await expect(main.getByRole('tab', { name: 'Followed' })).toBeVisible();
+  await page.waitForLoadState('networkidle').catch(() => {});
+  await expect(main.getByText(title.title)).toHaveCount(0);
+  await main.getByRole('tab', { name: 'All series' }).click();
+  await expect(main.getByText(title.title).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Dismiss new' }).click();
+  await expect(page.getByRole('button', { name: 'Dismiss new' })).toHaveCount(0);
+  await expect(main.getByText(title.title).first()).toBeVisible();
 });

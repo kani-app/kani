@@ -163,7 +163,7 @@ Use the module that owns the required state. Each module provides the same
   (populated from `getCurrentUser()` at boot and after a server restart),
   plus `hasPermission`/`initPermissions`.
 - `static/js/cache.js` — SSE-fed server state: `chaptersProgress`,
-  `scanNotifications`, `refreshState`, `libraryInvalidation`,
+  `attention`, `refreshState`, `libraryInvalidation`,
   `sourcesInvalidation`, `scanResult`, `scanningMangaIds`. A few keys
   cross-tab broadcast (see `_BROADCAST_KEYS`).
 - `static/js/ui-state.js` — UI-local, not server-derived, not cross-tab:

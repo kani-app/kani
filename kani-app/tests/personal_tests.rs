@@ -215,3 +215,32 @@ async fn only_a_new_installation_keeps_the_scan_schedule_for_administrators() {
     );
     assert_eq!(may_change(&new).await, pair("admin"));
 }
+
+#[tokio::test]
+async fn someone_alone_on_their_instance_follows_the_whole_library() {
+    const WHATS_NEW: i64 = 20261231000009;
+    for (alone, expected) in [(true, vec![(11, 1), (11, 3), (11, 4)]), (false, vec![])] {
+        let db = database_before(WHATS_NEW).await;
+        if alone {
+            sqlx::raw_sql("DELETE FROM users WHERE id = 12")
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+        sqlx::raw_sql(
+            "INSERT INTO user_manga_tracking (user_id, manga_id, status) VALUES (11, 2, 2), (11, 3, 4)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+
+        migrate(&db, WHATS_NEW).await;
+
+        let followed: Vec<(i64, i64)> =
+            sqlx::query_as("SELECT user_id, manga_id FROM followed_series ORDER BY 1, 2")
+                .fetch_all(&db)
+                .await
+                .unwrap();
+        assert_eq!(followed, expected);
+    }
+}

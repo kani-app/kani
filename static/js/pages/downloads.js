@@ -16,6 +16,7 @@ import { canRetryDownload, downloadErrorText } from '../download-error.js';
 import { useBulkSelect } from '../hooks/use-bulk-select.js';
 import { useBusy } from '../hooks/use-busy.js';
 import { hasPermission } from '../session.js';
+import { getParam } from '../url-params.js';
 import { t } from '../i18n.js';
 const html = htm.bind(h);
 
@@ -73,14 +74,14 @@ function ActiveRow({ entry, selected, onToggle }) {
 function HistoryRow({ entry, onRetry }) {
   const { busy, run } = useBusy();
   const iconEl =
-    entry.status === 'completed' || entry.status === 'completed_hidden'
+    entry.status === 'completed'
       ? html`<${Icon} svg=${iconCheck} />`
       : entry.status === 'failed'
         ? html`<${Icon} svg=${iconWarning} />`
         : html`<${Icon} svg=${iconX} />`;
 
   const iconColor =
-    entry.status === 'completed' || entry.status === 'completed_hidden' ? 'text-success' :
+    entry.status === 'completed' ? 'text-success' :
     entry.status === 'failed' ? 'text-danger' : 'text-text-muted';
   
   const date = entry.downloadedAt ? new Date(entry.downloadedAt) : null;
@@ -122,7 +123,7 @@ function HistoryRow({ entry, onRetry }) {
 }
 
 function DownloadsPage() {
-  const [activeTab, setActiveTab] = useState(/** @type {'active'|'history'} */ ('active'));
+  const [activeTab, setActiveTab] = useState(/** @type {'active'|'history'} */ (getParam('tab') === 'history' ? 'history' : 'active'));
   const [historySize, setHistorySize] = useState(() => getLocalInt(HISTORY_KEY, 10));
   const [active, setActive] = useState(/** @type {ChapterProgress[]} */ ([]));
   const [history, setHistory] = useState(/** @type {any[]} */ ([]));

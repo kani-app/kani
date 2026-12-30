@@ -298,7 +298,6 @@ function _handleEvent(data) {
       total: Number(data.total),
       failed: Number(data.failed),
       newChapters: totalNew,
-      perManga: new Map(_scanNewChapters),
     });
     _scanNewChapters = new Map();
     setState(key, { type: 'done', total: data.total, failed: data.failed });
@@ -319,14 +318,6 @@ function _handleEvent(data) {
     return;
   }
 
-  // Emitted since upgrade detection shipped and handled by nobody, so a scan
-  // that found replaceable chapters left no trace until the user happened to
-  // open the Upgrades page.
-  if (type === 'upgrades_found') {
-    updateState('upgradesPending', (n) => (Number(n) || 0) + (Number(data.count) || 0));
-    return;
-  }
-
   // The event carries the host and failure count and was broadcast to nothing,
   // so requests to a failing source simply started erroring with no
   // explanation of why or for how long.
@@ -339,28 +330,6 @@ function _handleEvent(data) {
   }
 
   if (type === 'new_chapters') {
-    if (localStorage.getItem('kani_disable_notifications') !== 'true') {
-      const incomingNames = /** @type {string[]} */ (data.chapter_names ?? []);
-      updateState('scanNotifications', (list) => {
-        const existing = list.findIndex((/** @type {{ mangaId: number; }} */ n) => n.mangaId === Number(data.manga_id));
-        if (existing >= 0) {
-          const copy = [...list];
-          copy[existing] = {
-            ...copy[existing],
-            count: copy[existing].count + data.count,
-            chapterNames: [...(copy[existing].chapterNames ?? []), ...incomingNames],
-          };
-          return copy;
-        }
-        return [...list, {
-          mangaId: Number(data.manga_id),
-          mangaName: data.manga_name,
-          count: data.count,
-          chapterNames: incomingNames,
-        }];
-      });
-    }
-
     // Browser push notifications
     const mangaId = Number(data.manga_id);
     // The muted set is loaded once per session, so this holds for every series

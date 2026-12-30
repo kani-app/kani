@@ -522,6 +522,7 @@ impl AppService {
                 }
 
                 tx.commit().await?;
+                self.set_manga_followed(user_id, MangaId(id), true).await?;
                 (id, true)
             };
 

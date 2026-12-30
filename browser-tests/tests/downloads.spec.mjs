@@ -16,8 +16,9 @@ test('a failed download is listed with its reason and can be retried', async ({ 
   kani.site.state.failPages.add(`${title.n}-2`);
   await kani.admin.call('POST', `/chapter/${chapters[1]}/download`);
 
-  await page.goto('/downloads');
-  await page.getByRole('tab', { name: 'History' }).click();
+  await page.goto('/');
+  await page.getByRole('button', { name: /^Notifications: \d/ }).click();
+  await page.getByRole('link', { name: /downloads? failed$/ }).click();
   await expect(page.getByRole('main').getByText(title.title).first()).toBeVisible();
   await expect(page.getByRole('main').getByText('The source could not be reached.')).toBeVisible();
   kani.site.state.failPages.clear();

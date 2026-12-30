@@ -8,7 +8,7 @@ import { getParam, replaceState as urlReplaceState } from '../url-params.js';
 import { scrollPageTop } from '../router.js';
 import { getMangaCoverUrl } from '../api.js';
 import { applyCoverQuality } from '../cover-quality.js';
-import { formatChapterTitle, hasNextPage, escapeHtml, deferredSkeleton } from '../utils.js';
+import { formatChapterTitle, hasNextPage, escapeHtml, deferredSkeleton, withBusy } from '../utils.js';
 import { skeletonUpdateList } from '../components/skeletons.js';
 import { startLoading, finishLoading } from '../components/page-loading-bar.js';
 import { createErrorState } from '../components/error-state.js';
@@ -18,6 +18,8 @@ import { getState as getCache, subscribe } from '../cache.js';
 import { getState as getUiState, updateState as updateUiState } from '../ui-state.js';
 import { mountLibraryChecks } from '../components/library-checks.js';
 import { setPageHeader, clearPageHeader } from '../components/app-header.js';
+import { renderTabs } from '../components/tabs.js';
+import { showApiError } from '../components/toast.js';
 
 
 /**
@@ -36,6 +38,34 @@ function _renderDownloadControl(ch, canDownload) {
   return '';
 }
 
+const _newMark = (/** @type {{ is_new: boolean }} */ ch) => (ch.is_new
+  ? `<span class="shrink-0 rounded-sm bg-surface-3 px-1.5 py-0.5 text-xs font-medium text-text">${t('chapter.badge.new')}</span>`
+  : '');
+
+/**
+ * @param {boolean} hasNew
+ * @param {() => Promise<void>} reload
+ */
+function _setHeader(hasNew, reload) {
+  let action = null;
+  if (hasNew) {
+    action = document.createElement('button');
+    action.type = 'button';
+    action.className = 'btn-secondary btn-sm';
+    action.textContent = t('updates.dismiss_all');
+    const btn = action;
+    action.addEventListener('click', () => withBusy(btn, async () => {
+      try {
+        await api.dismissUpdates(!_showAll);
+        await reload();
+      } catch (e) {
+        showApiError(e);
+      }
+    }));
+  }
+  setPageHeader({ crumbs: [{ label: t('updates.crumb') }], actions: action ? [action] : null });
+}
+
 /** Formats a chapter number for the group subtitle (e.g. 167.5 stays 167.5). */
 function _fmtNum(n) {
   return String(n);
@@ -43,6 +73,7 @@ function _fmtNum(n) {
 
 
 let _page = 1;
+let _showAll = false;
 /** @type {AbortController | null} */
 let _abort = null;
 /** @type {(() => void) | null} */
@@ -55,20 +86,24 @@ let _unsubInvalidation = null;
 let _listEl = null;
 /** @type {(() => void) | null} */
 let _unmountChecks = null;
+/** @type {(() => void) | null} */
+let _destroyTabs = null;
 
 
 /** @param {HTMLElement} container */
 export async function init(container) {
   document.title = 'Recent Updates - Kani';
   _page = parseInt(getParam('page') ?? '1', 10) || 1;
+  _showAll = getParam('all') === '1';
   _listEl = null;
   _unsubProgress?.();
   _unsubProgress = null;
-  setPageHeader({ crumbs: [{ label: t('updates.crumb') }] });
 
+  _setHeader(false, async () => {});
   container.classList.add('page-fixed');
   container.innerHTML = `
     <div class="max-w-page mx-auto w-full max-lg:overflow-x-hidden px-4 md:px-6 py-4 md:py-6 flex flex-col gap-6 page-body-host page-col">
+      <div class="js-tabs"></div>
       <div class="js-checks empty:hidden"></div>
       <div class="js-list page-body flex flex-col gap-6 min-w-0" aria-live="polite" aria-busy="true"></div>
       <div class="js-pagination"></div>
@@ -77,6 +112,22 @@ export async function init(container) {
 
   _listEl = /** @type {HTMLElement} */ (container.querySelector('.js-list'));
   const paginEl = /** @type {HTMLElement} */ (container.querySelector('.js-pagination'));
+
+  const tabs = renderTabs(/** @type {HTMLElement} */ (container.querySelector('.js-tabs')), {
+    tabs: [
+      { id: 'followed', name: t('updates.tab.followed') },
+      { id: 'all', name: t('updates.tab.all') },
+    ],
+    activeId: _showAll ? 'all' : 'followed',
+    onSelect: (id) => {
+      _showAll = id === 'all';
+      _page = 1;
+      tabs.update(id);
+      _updateUrl();
+      if (_listEl) _fetch(_listEl, paginEl);
+    },
+  });
+  _destroyTabs = tabs.destroy;
 
   _unmountChecks = mountLibraryChecks(/** @type {HTMLElement} */ (container.querySelector('.js-checks')));
   _unsubProgress = subscribe('chaptersProgress', _onProgressUpdate);
@@ -89,7 +140,7 @@ export async function init(container) {
 
 
 function _updateUrl() {
-  urlReplaceState(_page > 1 ? { page: _page } : {});
+  urlReplaceState({ ...(_page > 1 && { page: _page }), ...(_showAll && { all: '1' }) });
 }
 
 
@@ -108,7 +159,7 @@ async function _fetch(listEl, paginEl) {
 
   let result;
   try {
-    result = await api.getRecentUpdates(_page, _abort.signal);
+    result = await api.getRecentUpdates(_page, !_showAll, _abort.signal);
   } catch (e) {
     cancelSkeleton();
     if (e?.name === 'AbortError') return;
@@ -132,12 +183,10 @@ async function _fetch(listEl, paginEl) {
     : Array.isArray(result)                             ? result
     : [];
 
+  _setHeader(updates.some((/** @type {any} */ u) => u.is_new), () => _fetch(listEl, paginEl));
+
   if (updates.length === 0) {
-    listEl.appendChild(createEmptyState({
-      icon: iconBookOpen,
-      title: t('updates.empty.title'),
-      subtitle: t('updates.empty.subtitle'),
-    }));
+    listEl.appendChild(createEmptyState({ icon: iconBookOpen, title: t('updates.empty.title') }));
     return;
   }
 
@@ -160,6 +209,7 @@ async function _fetch(listEl, paginEl) {
       chapter_number: item.chapter_number,
       date_uploaded: rawDate,
       is_downloaded: item.is_downloaded ?? false,
+      is_new: item.is_new ?? false,
     });
     const ts = rawDate ? new Date(rawDate).getTime() : 0;
     if (!rawDates.has(dateKey) || ts > /** @type {number} */ (rawDates.get(dateKey))) {
@@ -225,6 +275,7 @@ async function _fetch(listEl, paginEl) {
               ${titleHtml}
               <span class="text-sm text-text-muted truncate mt-0.5">${escapeHtml(ch.title)}</span>
             </div>
+            ${_newMark(ch)}
             <span class="js-dl-ctrl shrink-0">${_renderDownloadControl(ch, canDownload)}</span>
           </div>
         `;
@@ -253,6 +304,7 @@ async function _fetch(listEl, paginEl) {
         li.dataset.chapterId = String(ch.id);
         li.innerHTML = `
           <span class="text-sm text-text flex-1 truncate min-w-0">${escapeHtml(ch.title)}</span>
+          ${_newMark(ch)}
           <span class="js-dl-ctrl shrink-0">${_renderDownloadControl(ch, canDownload)}</span>
         `;
         chList.appendChild(li);
@@ -315,7 +367,7 @@ function _onProgressUpdate(progress) {
     const p = progress?.get(id);
     if (!p) continue;
     const ctrl = /** @type {HTMLElement | null} */ (btn.closest('.js-dl-ctrl'));
-    if (p.status === 'completed' || p.status === 'completed_hidden') {
+    if (p.status === 'completed') {
       const title = btn.dataset.chapterTitle ?? '';
       const ch = { id, title, is_downloaded: true };
       if (ctrl) ctrl.innerHTML = _renderDownloadControl(ch, true);
@@ -351,6 +403,8 @@ export function destroy(container) {
   clearPageHeader();
   _unmountChecks?.();
   _unmountChecks = null;
+  _destroyTabs?.();
+  _destroyTabs = null;
   _abort?.abort();
   _abort = null;
   _destroyPagination?.();

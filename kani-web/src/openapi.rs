@@ -156,6 +156,8 @@ impl Modify for StabilityAddon {
         crate::rest::library::library_duplicates_scan,
         crate::rest::library::library_dismiss_duplicate,
         crate::rest::library::get_recent_updates,
+        crate::rest::library::dismiss_recent_updates,
+        crate::rest::library::get_attention,
         crate::rest::library::global_search_handler,
         // categories
         crate::rest::categories::list_categories,

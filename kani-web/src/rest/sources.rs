@@ -828,13 +828,16 @@ pub(super) async fn get_source_manga_url(
     tag = "sources"
 )]
 pub(super) async fn save_to_library(
-    _: AuthGuard<crate::permissions::guards::LibraryAdd>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::LibraryAdd>,
     State(state): State<AppState>,
     Path((id, manga_id)): Path<(i64, String)>,
     Query(q): Query<SaveToLibraryQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     let manga_row_id = state
         .save_to_library(id, &manga_id, q.force.unwrap_or(false))
+        .await?;
+    state
+        .set_manga_followed(user.id, manga_row_id, true)
         .await?;
     Ok(Json(json!({ "db_id": manga_row_id })))
 }

@@ -78,6 +78,8 @@ impl AppService {
             .add_to_library(source_id, source_manga_id, true, ChapterFetch::All)
             .await?;
 
+        self.set_manga_followed(user_id, manga_id, true).await?;
+
         let tracking = row
             .tracking
             .and_then(|json| serde_json::from_str::<BackupMangaTracking>(&json).ok());

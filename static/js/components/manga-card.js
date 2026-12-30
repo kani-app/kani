@@ -174,31 +174,6 @@ export function setMangaCardScanning(mangaId, isScanning, root = document) {
 }
 
 /**
- * Sets or removes a "new chapters" badge count on a card.
- * Pass `count = 0` to remove the badge.
- * @param {number} mangaId
- * @param {number} count
- * @param {ParentNode} [root]
- */
-export function setNewChapterCount(mangaId, count, root = document) {
-  const card = root.querySelector(`[data-manga-id="${mangaId}"]`);
-  if (!card) return;
-  const coverWrap = card.querySelector('.relative');
-  if (!coverWrap) return;
-  let badge = /** @type {HTMLElement | null} */ (coverWrap.querySelector('.js-new-ch-badge'));
-  if (count <= 0) {
-    badge?.remove();
-    return;
-  }
-  if (!badge) {
-    badge = document.createElement('div');
-    badge.className = 'js-new-ch-badge absolute top-1 left-1 z-10 min-w-[1.25rem] h-5 px-1 flex items-center justify-center rounded-full text-[10px] font-bold bg-accent text-on-accent leading-none';
-    coverWrap.appendChild(badge);
-  }
-  badge.textContent = count > 99 ? '99+' : String(count);
-}
-
-/**
  * Updates the download progress bar overlay on a card within `root`.
  * Pass `pct = null` to remove the bar.
  * @param {number} mangaId

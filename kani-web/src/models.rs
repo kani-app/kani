@@ -228,10 +228,18 @@ fn default_search_scope() -> kani_shared::SearchScope {
 }
 
 #[derive(garde::Validate, serde::Deserialize, Debug, utoipa::ToSchema)]
-pub(crate) struct PageQuery {
+pub(crate) struct RecentUpdatesQuery {
     #[garde(range(min = 1))]
     #[serde(default = "default_page")]
     pub page: i32,
+    #[garde(skip)]
+    #[serde(default)]
+    pub followed: bool,
+}
+
+#[derive(serde::Deserialize, Debug, utoipa::ToSchema)]
+pub(crate) struct DismissUpdatesRequest {
+    pub followed: bool,
 }
 
 fn deserialize_search_scope<'de, D>(deserializer: D) -> Result<kani_shared::SearchScope, D::Error>
@@ -506,6 +514,7 @@ pub(crate) struct SetMangaTrackingRequest {
     pub score: Patch<f64>,
     pub tracking_enabled: Option<bool>,
     pub notify_new_chapters: Option<bool>,
+    pub followed: Option<bool>,
     pub reading_direction: Option<String>,
     pub reader_prefs: Option<String>,
 }

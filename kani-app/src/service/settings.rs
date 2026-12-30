@@ -573,6 +573,7 @@ impl AppService {
         )
         .execute(&self.db)
         .await?;
+        self.cache.invalidate_library();
         Ok(())
     }
 

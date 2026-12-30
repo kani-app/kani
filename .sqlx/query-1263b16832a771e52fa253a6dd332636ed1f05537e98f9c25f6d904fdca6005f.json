@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT m.id as manga_id, m.source_id, m.name as \"manga_name!: String\", m.cover_url, m.local_cover_path, m.cover_hash,\n                    s.base_url, c.id as chapter_id, c.chapter_number,\n                    c.name as chapter_name, c.discovered_at,\n                    (c.download_status = 2) as \"is_downloaded: bool\"\n             FROM chapters c\n             JOIN series m ON c.manga_id = m.id\n             JOIN sources s ON m.source_id = s.id\n             WHERE c.discovered_at IS NOT NULL AND m.deleted_at IS NULL\n             ORDER BY c.discovered_at DESC, c.chapter_number DESC LIMIT 51 OFFSET ?",
+  "query": "SELECT m.id AS manga_id, m.source_id, m.name AS \"manga_name!: String\", m.cover_url,\n                      m.local_cover_path, m.cover_hash, s.base_url, c.id AS chapter_id,\n                      c.chapter_number, c.name AS chapter_name, c.discovered_at,\n                      c.download_status = 2 AS \"is_downloaded!: bool\",\n                      EXISTS (SELECT 1 FROM new_chapters n WHERE n.user_id = ?1 AND n.id = c.id)\n                          AS \"is_new!: bool\"\n               FROM released_chapters r\n               JOIN chapters c ON c.id = r.id\n               JOIN series m ON m.id = c.manga_id\n               JOIN sources s ON s.id = m.source_id\n               WHERE NOT ?2 OR m.id IN (SELECT manga_id FROM followed_series WHERE user_id = ?1)\n               ORDER BY c.discovered_at DESC, c.chapter_number DESC LIMIT ?3 OFFSET ?4",
   "describe": {
     "columns": [
       {
@@ -59,13 +59,18 @@
         "type_info": "Datetime"
       },
       {
-        "name": "is_downloaded: bool",
+        "name": "is_downloaded!: bool",
         "ordinal": 11,
+        "type_info": "Integer"
+      },
+      {
+        "name": "is_new!: bool",
+        "ordinal": 12,
         "type_info": "Integer"
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 4
     },
     "nullable": [
       false,
@@ -79,8 +84,9 @@
       false,
       true,
       true,
+      false,
       false
     ]
   },
-  "hash": "16b256b478597d48dd2a8eaea2a767cd9df6c929d25afb90cb45582a0301b71d"
+  "hash": "1263b16832a771e52fa253a6dd332636ed1f05537e98f9c25f6d904fdca6005f"
 }

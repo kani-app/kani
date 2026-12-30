@@ -337,6 +337,7 @@ pub(super) async fn get_local_manga_details(
         "auto_download":               d.manga.auto_download,
         "auto_scan":                   d.auto_scan,
         "last_check":                  d.last_check,
+        "new_chapter_count":           state.new_chapter_count(user.id, id).await?,
         "scanlator_mode":              d.manga.scanlator_mode,
         "download_all_preferred_only": d.manga.download_all_preferred_only,
         "upgrade_auto_replace":        d.manga.upgrade_auto_replace,

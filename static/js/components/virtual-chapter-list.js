@@ -345,6 +345,9 @@ function ChapterRowInner({ chapter, readerHref, inLibrary, mangaId, onAssignVolu
           ${chapter.is_orphaned && html`
             <span class="inline-flex items-center px-1.5 py-0.5 text-xs font-medium rounded-sm bg-warn/20 text-warn">${t('chapter.badge.orphaned')}</span>
           `}
+          ${chapter.is_new && html`
+            <span class="inline-flex items-center px-1.5 py-0.5 text-xs font-medium rounded-sm bg-surface-3 text-text">${t('chapter.badge.new')}</span>
+          `}
           ${upgradeCandidate && html`
             <button
               type="button"

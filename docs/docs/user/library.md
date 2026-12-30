@@ -22,8 +22,11 @@ size. Filter state is reflected in the URL where appropriate, so a useful
 view can be bookmarked.
 
 The continue-reading shelf shows the titles you have started and not finished, the latest first.
-New-chapter indicators clear when the corresponding updates are seen; they are separate from chapter
-read status.
+
+A chapter counts as new until you read it or dismiss it, and each person has their own count. A card
+shows how many its title has, and Updates in the menu shows the total for the titles you follow. You
+follow a title when you add it, import it, or read one of its chapters, until you drop it. **Show
+under Updates** in its tracking panel changes that.
 
 The same controls collapse into a compact toolbar on smaller screens.
 

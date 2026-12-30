@@ -6,7 +6,7 @@ import htm from 'htm';
 import * as api from '../api.js';
 import { hasPermission } from '../session.js';
 import { navigate } from '../router.js';
-import { getLocal, getLocalInt, setLocal, formatChapterTitle, hasNextPage, isChapterDownloaded } from '../utils.js';
+import { getLocal, getLocalInt, setLocal, formatChapterTitle, hasNextPage, isChapterDownloaded, withBusy } from '../utils.js';
 import { replaceState } from '../url-params.js';
 import { VirtualChapterList, readChapterRowHeight } from '../components/virtual-chapter-list.js';
 import { renderPagination } from '../components/pagination.js';
@@ -329,7 +329,6 @@ export async function init(container, params) {
   }
 
   _mangaData = info;
-  if (_isLocal && _dbId) api.markMangaSeen(_dbId).catch(() => {});
 
   container.innerHTML = '';
   // Desktop and tablet fill the shell exactly and never scroll the page: the
@@ -920,6 +919,7 @@ function _mapChapter(ch) {
     download_error: ch.download_error ?? null,
     upgrade_available: ch.upgrade_available ?? null,
     has_earlier_copy: ch.has_earlier_copy ?? false,
+    is_new: ch.is_new ?? false,
   };
 }
 
@@ -1189,6 +1189,25 @@ async function _fetchChapters(sectionEl) {
         _page = 1; _updateUrl(); _fetchChapters(sectionEl);
       }}
     />`);
+  }
+
+  const newCount = _isLocal ? Number(_mangaData?.new_chapter_count ?? 0) : 0;
+  if (newCount > 0 && _dbId) {
+    const dbId = _dbId;
+    const dismiss = document.createElement('button');
+    dismiss.type = 'button';
+    dismiss.className = 'chip';
+    dismiss.textContent = t('manga.details.dismiss_new', { count: newCount });
+    dismiss.addEventListener('click', () => withBusy(dismiss, async () => {
+      try {
+        await api.markMangaSeen(dbId);
+        await _reloadDetails();
+        if (_dbId === dbId) _fetchChapters(sectionEl);
+      } catch (e) {
+        showApiError(e);
+      }
+    }));
+    controls.appendChild(dismiss);
   }
 
   if (_isLocal) {
