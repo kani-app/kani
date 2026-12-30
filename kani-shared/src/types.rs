@@ -1481,6 +1481,10 @@ pub struct ContinueReadingChapter {
     pub chapter_number: f64,
     pub last_page: i64,
     pub page_count: i64,
+    #[serde(default)]
+    pub downloaded: bool,
+    #[serde(default)]
+    pub started: bool,
 }
 
 #[cfg(all(test, feature = "host"))]

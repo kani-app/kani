@@ -2436,14 +2436,14 @@ async fn a_kept_chapter_the_new_source_does_not_list_is_not_waiting_to_be_read()
             ..Default::default()
         };
         let library = svc.get_library_filtered(user, &filter).await.unwrap().0;
-        let shelf = svc.get_continue_reading_shelf(user, 1).await.unwrap();
+        let shelf = svc.get_continue_reading_shelf(user, 20).await.unwrap();
         let collection = svc
             .evaluate_collection(&SmartCollectionRule::HasUnread, user)
             .await
             .unwrap();
         [library.len(), shelf.len(), collection.len()]
     };
-    assert_eq!(waiting().await, [2, 0, 2]);
+    assert_eq!(waiting().await, [2, 2, 2]);
 
     let moved = svc
         .migrate_manga(manga, target, "tgt-1".into(), true)

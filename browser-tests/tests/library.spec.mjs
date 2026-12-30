@@ -3,12 +3,15 @@ import { expect, test } from '../fixtures.mjs';
 const cover = (page, title) => page.getByRole('main').getByRole('link', { name: title }).first();
 
 test('a chapter released since the last scan shows up in Updates', async ({ page, kani }) => {
-  const { id, title } = await kani.series();
+  const { id, title, chapters } = await kani.series();
+  await kani.admin.call('PUT', '/chapters/read_status', { chapter_ids: chapters, is_read: true });
   const newest = kani.site.release(title.id, 1);
 
   await page.goto(`/manga/${id}`);
+  await expect(page.getByRole('button', { name: 'Up to date' })).toBeVisible();
   await page.getByRole('button', { name: 'Scan', exact: true }).click();
   await expect(page.getByText('1 new chapter found')).toBeVisible();
+  await expect(page.getByRole('button', { name: new RegExp(`^Continue Ch\\. ${newest}$`) })).toBeVisible();
   await expect(page.getByRole('link', { name: new RegExp(`Ch\\. ${newest}\\b`) })).toBeVisible();
   await expect(page.getByRole('tab', { name: `Chapters · ${newest}` })).toBeVisible();
 
@@ -25,7 +28,7 @@ test('a series found by searching every source can be added to the library', asy
   await expect(page.getByRole('heading', { name: title.title, level: 1 })).toBeVisible();
   await page.getByRole('button', { name: 'Add to Library' }).click();
   await page.getByRole('link', { name: 'Go to Library Entry' }).click();
-  await expect(page.getByRole('button', { name: 'Start Reading' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Start Ch\. / })).toBeVisible();
 
   await page.goto('/');
   await page.getByRole('searchbox', { name: 'Search library' }).fill(title.title);
@@ -54,9 +57,9 @@ test('each person sees only their own reading progress', async ({ page, browser,
   const theirs = await context.newPage();
 
   await page.goto(`/manga/${id}`);
-  await expect(page.getByRole('button', { name: 'Continue Reading' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Up to date' })).toBeVisible();
   await theirs.goto(`/manga/${id}`);
-  await expect(theirs.getByRole('button', { name: 'Start Reading' })).toBeVisible();
+  await expect(theirs.getByRole('button', { name: /^Start Ch\. / })).toBeVisible();
   await context.close();
 });
 

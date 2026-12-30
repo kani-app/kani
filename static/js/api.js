@@ -923,6 +923,17 @@ export async function previewDownloadRules(mangaId, kinds) {
 }
 
 
+/**
+ * @template T
+ * @param {Promise<T>} change
+ * @returns {Promise<T>}
+ */
+async function _changesNextChapter(change) {
+  const answer = await change;
+  globalThis.dispatchEvent?.(new Event('kani:next-chapter'));
+  return answer;
+}
+
 /** @param {number} mangaId */
 export async function getScanlatorPrefs(mangaId) {
   return _req('GET', `/manga/${mangaId}/scanlator_preferences`);
@@ -930,17 +941,17 @@ export async function getScanlatorPrefs(mangaId) {
 
 /** @param {number} mangaId @param {string} scanlator @param {number} priority @param {boolean} [blocked] */
 export async function setScanlatorPref(mangaId, scanlator, priority, blocked = false) {
-  return _req('POST', `/manga/${mangaId}/scanlator_preferences`, { body: { scanlator, priority, blocked } });
+  return _changesNextChapter(_req('POST', `/manga/${mangaId}/scanlator_preferences`, { body: { scanlator, priority, blocked } }));
 }
 
 /** @param {number} id */
 export async function deleteScanlatorPref(id) {
-  return _req('DELETE', `/scanlator_preferences/${id}`);
+  return _changesNextChapter(_req('DELETE', `/scanlator_preferences/${id}`));
 }
 
 /** @param {number} mangaId @param {'priority'|'whitelist'} mode */
 export async function setScanlatorMode(mangaId, mode) {
-  return _req('PATCH', `/manga/${mangaId}/scanlator_mode`, { body: { mode } });
+  return _changesNextChapter(_req('PATCH', `/manga/${mangaId}/scanlator_mode`, { body: { mode } }));
 }
 
 /** @param {number} mangaId @returns {Promise<string[]>} */
@@ -987,7 +998,7 @@ export async function setChapterProgress(chapterId, page) {
 
 /** @param {number[]} chapterIds @param {boolean} isRead */
 export async function setChapterReadStatus(chapterIds, isRead) {
-  return _req('PUT', '/chapters/read_status', { body: { chapter_ids: chapterIds, is_read: isRead } });
+  return _changesNextChapter(_req('PUT', '/chapters/read_status', { body: { chapter_ids: chapterIds, is_read: isRead } }));
 }
 
 /** @param {number} mangaId */
@@ -1195,9 +1206,9 @@ export async function getContinueReadingShelf(limit = 12) {
  * @param {boolean} isRead
  */
 export async function markChaptersFrom(mangaId, chapterNumber, isRead) {
-  return _req('POST', `/manga/${mangaId}/chapters/mark_from`, {
+  return _changesNextChapter(_req('POST', `/manga/${mangaId}/chapters/mark_from`, {
     body: { chapter_number: chapterNumber, is_read: isRead },
-  });
+  }));
 }
 
 /**
@@ -1206,9 +1217,9 @@ export async function markChaptersFrom(mangaId, chapterNumber, isRead) {
  * @param {boolean} isRead
  */
 export async function markChaptersUpTo(mangaId, chapterNumber, isRead) {
-  return _req('POST', `/manga/${mangaId}/chapters/mark_up_to`, {
+  return _changesNextChapter(_req('POST', `/manga/${mangaId}/chapters/mark_up_to`, {
     body: { chapter_number: chapterNumber, is_read: isRead },
-  });
+  }));
 }
 
 

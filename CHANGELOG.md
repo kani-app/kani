@@ -28,6 +28,10 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Continue opens the same chapter everywhere: the one you stopped in, or the next unread one after the chapter you last
+  finished, downloaded or not. The button on a series names it.
+- The shelf at the top of the library shows every series you have started, not only those with a finished chapter.
+- Groups you allow or block for the whole library now count for the reader's Next as well.
 - Your edits to a series count everywhere: filters, sorting, search, smart collections, statistics, OPDS, exports,
   duplicates, new downloads and "skip completed". The tag and people links of an edited series find it again.
 - A backup carries your edits, custom covers, notes, bookmarks, collections and saved searches, and restoring brings them

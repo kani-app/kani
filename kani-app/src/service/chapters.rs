@@ -419,26 +419,11 @@ impl AppService {
         chapter_number: f64,
         next: bool,
     ) -> Result<Option<ChapterId>> {
-        let scanlator_mode = self.get_scanlator_mode(manga_id).await?;
-        let scanlator_filter = match scanlator_mode.as_str() {
-            "whitelist" => {
-                " AND EXISTS (SELECT 1 FROM scanlator_preferences sp WHERE sp.manga_id = c.manga_id AND sp.scanlator = c.scanlator)"
-            }
-            _ => {
-                " AND NOT EXISTS (SELECT 1 FROM scanlator_preferences sp \
-                   WHERE (sp.manga_id = c.manga_id OR sp.manga_id IS NULL) \
-                     AND sp.scanlator = c.scanlator AND sp.blocked = 1)"
-            }
-        };
         let (cmp, order) = if next { (">", "ASC") } else { ("<", "DESC") };
         let sql = format!(
-            "SELECT c.id FROM chapters c
-             WHERE c.manga_id = ? AND c.chapter_number {cmp} ?{scanlator_filter}
-             ORDER BY c.chapter_number {order}, COALESCE((
-                 SELECT sp.priority FROM scanlator_preferences sp
-                 WHERE (sp.manga_id = c.manga_id OR sp.manga_id IS NULL)
-                   AND sp.scanlator = c.scanlator
-                 ORDER BY sp.manga_id IS NULL LIMIT 1), -1) DESC LIMIT 1"
+            "SELECT id FROM allowed_chapters WHERE manga_id = ? AND chapter_number {cmp} ? \
+             ORDER BY chapter_number {order}, download_status = 2 DESC, scanlator_priority DESC, id \
+             LIMIT 1"
         );
         let id: Option<i64> = sqlx::query_scalar(&sql)
             .bind(manga_id)
