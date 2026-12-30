@@ -66,6 +66,7 @@ impl Default for TachiyomiImportOptions {
 #[derive(Debug, Serialize)]
 pub struct TachiyomiImportResult {
     pub imported_manga: u32,
+    pub existing_manga: u32,
     /// Read-progress entries whose chapter was not found in the library.
     pub unmatched_progress: u32,
     pub skipped_manga: u32,
@@ -258,6 +259,7 @@ impl AppService {
 
         let mut result = TachiyomiImportResult {
             imported_manga: 0,
+            existing_manga: 0,
             unmatched_progress: 0,
             skipped_manga: 0,
             trashed_manga: 0,
@@ -718,6 +720,7 @@ impl AppService {
 
             new_manga_ids.push(manga_id);
             result.imported_manga += 1;
+            result.existing_manga += u32::from(!is_new);
             let _ = self.refresh_tx.send(AppEvent::ImportProgress {
                 origin: "tachiyomi".into(),
                 completed: processed,

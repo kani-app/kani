@@ -7,6 +7,7 @@ pub struct SimilarMangaHit {
     pub id: MangaId,
     pub name: String,
     pub source_id: i64,
+    pub source_name: String,
     pub similarity: f64,
     pub author_match: bool,
 }
@@ -189,13 +190,15 @@ pub async fn find_similar_manga(
         id: MangaId,
         name: String,
         source_id: i64,
+        source_name: String,
     }
 
     let candidates = if let Some(excl) = exclude_manga_id {
         sqlx::query_as!(
             CandidateRow,
-            "SELECT id AS \"id!: MangaId\", name AS \"name!: String\", source_id AS \"source_id!: i64\" FROM series \
-             WHERE id NOT IN (SELECT id FROM orphaned_manga) AND deleted_at IS NULL AND id != ? AND name LIKE '%' || ? || '%'",
+            "SELECT m.id AS \"id!: MangaId\", m.name AS \"name!: String\", m.source_id AS \"source_id!: i64\", \
+                    s.name AS source_name FROM series m JOIN sources s ON s.id = m.source_id \
+             WHERE m.id NOT IN (SELECT id FROM orphaned_manga) AND m.deleted_at IS NULL AND m.id != ? AND m.name LIKE '%' || ? || '%'",
             excl,
             first_word
         )
@@ -204,8 +207,9 @@ pub async fn find_similar_manga(
     } else {
         sqlx::query_as!(
             CandidateRow,
-            "SELECT id AS \"id!: MangaId\", name AS \"name!: String\", source_id AS \"source_id!: i64\" FROM series \
-             WHERE id NOT IN (SELECT id FROM orphaned_manga) AND deleted_at IS NULL AND name LIKE '%' || ? || '%'",
+            "SELECT m.id AS \"id!: MangaId\", m.name AS \"name!: String\", m.source_id AS \"source_id!: i64\", \
+                    s.name AS source_name FROM series m JOIN sources s ON s.id = m.source_id \
+             WHERE m.id NOT IN (SELECT id FROM orphaned_manga) AND m.deleted_at IS NULL AND m.name LIKE '%' || ? || '%'",
             first_word
         )
         .fetch_all(pool)
@@ -241,6 +245,7 @@ pub async fn find_similar_manga(
                 id: c.id,
                 name: c.name,
                 source_id: c.source_id,
+                source_name: c.source_name,
                 similarity: sim,
                 author_match,
             });

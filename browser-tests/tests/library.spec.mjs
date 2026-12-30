@@ -73,7 +73,8 @@ test('first setup asks whether to look for new chapters automatically', async ({
 });
 
 test('a series found by searching every source can be added to the library', async ({ page, kani }) => {
-  const title = kani.site.titles[70];
+  const title = kani.unusedTitle();
+  title.title = 'Borrowed Thunder';
   await page.goto('/search');
   await page.getByRole('searchbox', { name: 'Search manga' }).fill(title.title);
   await page.getByRole('main').getByRole('link', { name: title.title }).first().click();

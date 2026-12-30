@@ -43,6 +43,11 @@ Kani uses [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Counts on tabs and buttons stay in place when the sidebar is collapsed.
+- Adding a series says what happened: that it was added, that it has no chapters yet and why, or why it failed, with a
+  way to try again. After adding you can put it in categories there and then.
+- The warning about a similar series names the source of each copy, and Cancel gives the Add button back.
+- An import ends with a summary: how many series were added, were there already, need a match, or are in the trash.
+- The page of a series that could not be loaded says why and offers to try again.
 - Every scan does the same, whoever starts it: it reports progress, sends the "scan finished" webhook, looks for better
   versions, and can be stopped. A scan of one series that fails says why.
 - "Scan all" in a category or collection scans only that. Its progress no longer shows on "Refresh details".

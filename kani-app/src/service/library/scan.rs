@@ -167,12 +167,17 @@ impl AppService {
         }
 
         let has_next_page = if chapters != ChapterFetch::None {
-            self.fetch_and_store_chapter_page(source_id, source_manga_id, manga_row_id, 1)
-                .await
-                .unwrap_or_else(|e| {
+            let first = self
+                .fetch_and_store_chapter_page(source_id, source_manga_id, manga_row_id, 1)
+                .await;
+            match first {
+                Ok(more) => more,
+                Err(e) => {
                     tracing::error!("Failed to fetch initial chapters: {}", e);
+                    self.record_check(manga_row_id, &Err(e)).await;
                     false
-                })
+                }
+            }
         } else {
             false
         };
@@ -789,7 +794,7 @@ impl AppService {
         }
     }
 
-    pub(super) async fn last_check(
+    pub async fn last_check(
         &self,
         manga_row_id: MangaId,
     ) -> Result<Option<crate::models::SeriesCheck>> {

@@ -93,3 +93,63 @@ test('a series links to its page on the site, in the same place in the library a
   }
   expect(seen[1]).toEqual(seen[0]);
 });
+
+test('a failed add says why, and an add without chapters can be tried again', async ({ page, kani }) => {
+  const title = kani.unusedTitle();
+  title.title = 'Quiet Arithmetic';
+  const add = page.getByRole('button', { name: 'Add to Library' });
+  await page.goto(`/source/${kani.sources.one}/manga/${title.id}`);
+  await expect(add).toBeVisible();
+
+  await page.route(/\/rest\/sources\/\d+\/save\//, (route) => route.fulfill({ status: 502, json: { error: 'The source did not answer.' } }), { times: 1 });
+  await add.click();
+  await expect(page.getByText('The source did not answer.')).toBeVisible();
+  await expect(add).toBeEnabled();
+
+  kani.site.state.noList.add(title.id);
+  await add.click();
+  await expect(page.getByText(/^Added, but without chapters\. /)).toBeVisible();
+  kani.site.state.noList.clear();
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByText('Added to your library')).toBeVisible();
+  await page.getByRole('link', { name: 'Go to Library Entry' }).click();
+  await expect(page.getByRole('button', { name: /^Start Ch\. / })).toBeVisible();
+});
+
+test('the warning about a similar series names its source, and can be cancelled', async ({ page, kani }) => {
+  const { title } = await kani.series();
+  const add = page.getByRole('button', { name: 'Add to Library' });
+  await page.goto(`/source/${kani.sources.two}/manga/${title.id}`);
+  await add.click();
+  const warning = page.getByRole('group', { name: 'Possible duplicate detected' });
+  await expect(warning.getByText(/^shelf-one · 100% match/)).toBeVisible();
+  await warning.getByRole('button', { name: 'Cancel' }).click();
+  await expect(warning).toHaveCount(0);
+  await expect(add).toBeEnabled();
+  await add.click();
+  await page.getByRole('button', { name: 'Add anyway' }).click();
+  await expect(page.getByRole('link', { name: 'Go to Library Entry' })).toBeVisible();
+});
+
+test('after adding, the series can be put in a category', async ({ page, kani }) => {
+  await kani.admin.call('POST', '/categories', { name: 'Just added', sort_order: 9 });
+  const title = kani.unusedTitle();
+  title.title = 'Forty Umbrellas';
+  await page.goto(`/source/${kani.sources.one}/manga/${title.id}`);
+  await page.getByRole('button', { name: 'Add to Library' }).click();
+  await page.getByRole('button', { name: 'Just added' }).click();
+  await expect(page.getByRole('button', { name: 'Just added', pressed: true })).toBeVisible();
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Just added' }).click();
+  await expect(page.getByRole('main').getByRole('link', { name: title.title }).first()).toBeVisible();
+});
+
+test('a series that cannot be loaded offers to try again', async ({ page, kani }) => {
+  const title = kani.unusedTitle();
+  await page.route(/\/rest\/sources\/\d+\/details\//, (route) => route.fulfill({ status: 502, json: { error: 'No answer.' } }));
+  await page.goto(`/source/${kani.sources.one}/manga/${title.id}`);
+  await expect(page.getByText('The series could not be loaded.')).toBeVisible();
+  await page.unroute(/\/rest\/sources\/\d+\/details\//);
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByRole('heading', { name: title.title, level: 1 })).toBeVisible();
+});

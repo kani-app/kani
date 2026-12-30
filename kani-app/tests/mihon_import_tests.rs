@@ -1138,6 +1138,7 @@ async fn a_relinked_manga_is_recognised_rather_than_imported_again() {
         result.possible_duplicates, 0,
         "a manga already in the library is not a duplicate of itself"
     );
+    assert_eq!(result.existing_manga, 1);
 
     let expected = series
         .chapters

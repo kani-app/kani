@@ -35,3 +35,25 @@ test('cancelling a folder move changes nothing, and only a deliberate choice doe
   await expect.poll(setting).toMatch(/moved$/);
   await expect(save).toBeHidden();
 });
+
+test('an import ends with what happened to every series', async ({ page, kani }) => {
+  await kani.series();
+  await page.goto('/settings?section=library');
+  const backup = await page.evaluate(async () => {
+    const res = await fetch('/rest/library/backup');
+    return { status: res.status, bytes: Array.from(new Uint8Array(await res.arrayBuffer())) };
+  });
+  expect(backup.status).toBe(200);
+  await page.route(/\/rest\/library\/restore$/, (route) => route.fulfill({
+    json: { imported_manga: 5, existing_manga: 2, trashed_manga: 1, pending_imports_added: 4, possible_duplicates: 0, warnings: [] },
+  }));
+  await page.locator('input[type=file][accept=".zip"]').setInputFiles({
+    name: 'backup.zip', mimeType: 'application/zip', buffer: Buffer.from(backup.bytes),
+  });
+  const dialog = page.getByRole('dialog', { name: 'Restore Backup' });
+  await dialog.getByRole('button', { name: 'Import' }).click();
+  await expect(dialog.getByRole('status')).toHaveText(/3 series added.*2 were in your library already.*4 need a match.*1 are in the trash/s);
+  await dialog.getByRole('link', { name: 'Match them' }).click();
+  await expect(page).toHaveURL(/section=manga-management/);
+  await expect(dialog).toHaveCount(0);
+});

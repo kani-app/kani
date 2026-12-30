@@ -55,6 +55,7 @@ async fn find_similar_manga_finds_close_title_match() {
         hit_ids.contains(&id1),
         "'Dragon Ball' should be a hit for 'Dragon Ball Z'"
     );
+    assert!(hits.iter().all(|h| h.source_name == "src"));
 }
 
 #[tokio::test]

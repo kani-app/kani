@@ -321,10 +321,14 @@ export async function init(container, params) {
     }
   } catch (e) {
     container.innerHTML = '';
-    const msg = /** @type {any} */ (e)?.code === 'source_disabled'
-      ? 'Extension is disabled — enable it in Settings > Sources.'
-      : 'Failed to load manga details.';
-    container.appendChild(createErrorState({ message: msg }));
+    if (_abort.signal.aborted) return;
+    const { code, message } = /** @type {any} */ (e) ?? {};
+    container.appendChild(createErrorState({
+      message: code === 'source_disabled'
+        ? t('manga.details.source_disabled')
+        : t('manga.details.load_failed', { reason: message ?? '' }),
+      onRetry: () => { destroy(container); init(container, params); },
+    }));
     return;
   }
 
