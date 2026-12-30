@@ -19,8 +19,7 @@ pub type ExtensionResult<T> = Result<T, ExtensionError>;
 pub const HTTP_STATUS_ERR_PREFIX: &str = "__http_status__:";
 
 /// Decodes an [`HTTP_STATUS_ERR_PREFIX`] marker into a typed [`ExtensionError`],
-/// or returns `None` if `msg` is an ordinary (non-HTTP) error. 404 never reaches
-/// here — the evaluator excludes it so "no more pages" stays an empty result.
+/// or returns `None` if `msg` is an ordinary (non-HTTP) error.
 pub fn classify_status_error(msg: &str) -> Option<ExtensionError> {
     let rest = msg.strip_prefix(HTTP_STATUS_ERR_PREFIX)?;
     let mut parts = rest.splitn(2, ':');
@@ -32,6 +31,7 @@ pub fn classify_status_error(msg: &str) -> Option<ExtensionError> {
             None => ExtensionError::rate_limited(),
         },
         401 | 403 => ExtensionError::auth(format!("HTTP {code}")),
+        404 | 410 => ExtensionError::not_found(format!("HTTP {code}")),
         c if (500..600).contains(&c) => ExtensionError::network(format!("HTTP {c}")),
         c => ExtensionError::parse(format!("HTTP {c}")),
     })
@@ -623,6 +623,10 @@ mod tests {
         assert_eq!(
             classify_status_error("__http_status__:503:").unwrap().kind,
             ExtensionErrorKind::Network
+        );
+        assert_eq!(
+            classify_status_error("__http_status__:404:").unwrap().kind,
+            ExtensionErrorKind::NotFound
         );
     }
 

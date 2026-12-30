@@ -119,6 +119,16 @@ Hook retries count against `metadata.rate_limit.max_hook_requests`. The smart HT
 retries selected rate-limit and gateway failures before `on_status` runs. Do not use a `5xx` hook
 to create an unbounded second retry policy.
 
+Without a hook, any status outside `2xx` fails the request. The exception is a `404` on a later page of a
+list, which ends the list. If a site answers `404` for "no results", accept it on that endpoint:
+
+```yaml
+endpoints:
+  search:
+    on_status:
+      "404": proceed()
+```
+
 ## Sandbox limits
 
 The default operation, string, and array ceilings are controlled by `KANI_RHAI_MAX_OPS`,

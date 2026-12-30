@@ -2410,6 +2410,19 @@ hooks run. An `on_status` hook therefore receives only the final response. Hook 
 separate limit, `metadata.rate_limit.max_hook_requests` (default: 3), for cases such as refreshing
 credentials after a `401`. Do not retry exhausted `429` or `5xx` responses in hooks.
 
+#### Statuses without a hook
+
+Any status outside `2xx` fails the request unless a hook returns `proceed()`. A `404` or `410` is
+reported as "not found". There is one exception: a `404` on a later page of a listing or chapter list
+is the end of that list. A site that answers `404` for "no results" on the first page needs a hook:
+
+```yaml
+endpoints:
+  search:
+    on_status:
+      "404": proceed()
+```
+
 #### Sandbox limits
 
 | Limit | Default | Override (env var) |
@@ -2497,7 +2510,8 @@ declared name. Fetched option sets (§3.4) are cached under the host namespace
 **A version change clears the cache.** When an install, an update, a reload, or the startup scan
 records a version different from the stored one, the host deletes every namespace beginning with
 `"<id>:"` (the extension's own and its hooks') and the source's `fetched_opts:{source_id}`
-namespace. Reinstalling the same version keeps the cache.
+namespace. So does an install whose file differs from the installed one, even under the same
+version. Reinstalling an identical file keeps the cache.
 
 ### 4.3 Capacity limits
 
@@ -2756,7 +2770,7 @@ what it finds as the source's `available_version` and `available_repo_id`, and n
 
 ### 6.6 Author tooling (`kani-cli`)
 
-- `kani-cli keygen` — generate an author keypair (`author.pub` / passphrase-encrypted `author.key`).
+- `kani-cli keygen` — generate an author keypair (`author.pub` / `author.key`); the private key is not encrypted, and an existing key is never replaced.
 - `kani-cli publish` — validate, hash, sign an extension and upsert its `index.json` entry.
 - `kani-cli repo init|add|list|verify` — manage a local repo; `verify` recomputes hashes + checks signatures (non-zero exit on failure, for CI).
 - `kani-cli new <name>` scaffolds a YAML extension; `--rust` scaffolds a Rust/WASM crate instead.

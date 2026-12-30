@@ -232,9 +232,10 @@ impl AppService {
         sqlx::query!("UPDATE sources SET enabled = 1 WHERE id = ?", id)
             .execute(&self.db)
             .await?;
-        let host = self.source_host();
-        host.record(&prepared.metadata, Some(id), None).await?;
-        host.go_live(id, prepared).await
+        self.source_host()
+            .record(&prepared.metadata, Some(id), None)
+            .await?;
+        self.go_live(id, prepared).await
     }
 
     pub async fn approve_unrestricted_access(&self, id: i64, user_id: UserId) -> Result<()> {
@@ -469,14 +470,9 @@ impl AppService {
             .sources
             .get_backend(id)
             .ok_or_else(|| ServiceError::NotFound(format!("Source {id} not found")))?;
-        let t0 = std::time::Instant::now();
         let (mut filter_list, fetched_defs_json) =
             match backend.get_filter_list_with_options().await {
-                Ok(pair) => {
-                    self.record_source_success(id, t0.elapsed().as_millis() as u64)
-                        .await;
-                    pair
-                }
+                Ok(pair) => pair,
                 Err(e) => {
                     self.record_source_error(id).await;
                     return Err(ServiceError::Core(e));

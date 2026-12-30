@@ -41,6 +41,10 @@ Kani uses [Semantic Versioning](https://semver.org/).
 - While `KANI_LIBRARY_DIR` is set, as it is in the Docker image, the library folder can no longer be
   changed in Kani. The change was undone at the next start. Settings in the API include
   `library_path_fixed`.
+- **For extension authors:** a `404`, or any other status outside `2xx`, is now a failure. It used to be read
+  as an empty page. A `404` on a later page of a list still means the list has ended. A site that answers
+  `404` for "no results" needs an `on_status` hook that returns `proceed()`.
+- Installing a changed file under the same version now clears what the source's hooks had cached.
 
 ### Deprecated
 
@@ -49,6 +53,14 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A source whose site had moved or refused Kani showed an empty list or "Internal server error". The page now
+  says what went wrong.
+- Opening a source's page reset its error count in Sources health, even when nothing had been loaded from the
+  site.
+- After repeated failures a source stayed blocked for up to two minutes, even after installing a fixed version
+  or reloading it. Both now lift the block.
+- `kani-cli keygen` replaced an existing private key without asking. It now refuses.
+- `kani-cli build kani-example`, the first command in the Rust guide, answered "extension not found".
 - Replacing a chapter gave up the copy you had before the new one was downloaded. If that failed, the
   chapter was gone. Your copy now stays readable until the new one is complete.
 - Replacing a chapter with your preferred group's version downloaded the same group's version again.

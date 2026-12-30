@@ -3,6 +3,26 @@
 // A 401 response redirects to /login automatically.
 
 /** @param {Response} res */
+async function _throwIfFailed(res) {
+  if (res.ok) return;
+  const text = await res.text().catch(() => '');
+  let body;
+  try { body = JSON.parse(text); } catch { body = { error: text || res.statusText }; }
+  if (res.status === 401 && body?.code !== 'source_auth_required') {
+    if (!_onUnauthenticatedPage()) window.location.href = '/login';
+    throw Object.assign(new Error('Unauthorized'), { status: 401 });
+  }
+  throw Object.assign(new Error(body?.error || `HTTP ${res.status}`), {
+    status: res.status,
+    code: body?.code ?? null,
+    hint: body?.hint ?? null,
+    suggestions: body?.suggestions ?? null,
+    traceId: res.headers.get('x-request-id'),
+    body,
+  });
+}
+
+/** @param {Response} res */
 async function _parseBody(res) {
   const ct = res.headers.get('content-type') ?? '';
   if (ct.includes('application/json')) return res.json();
@@ -93,24 +113,7 @@ async function _req(method, path, opts = {}) {
     if (timer) clearTimeout(timer);
   }
 
-  if (res.status === 401) {
-    if (!_onUnauthenticatedPage()) window.location.href = '/login';
-    throw Object.assign(new Error('Unauthorized'), { status: 401 });
-  }
-
-  if (!res.ok) {
-    let body;
-    try { body = await res.json(); } catch { body = { error: await res.text().catch(() => res.statusText) }; }
-    throw Object.assign(new Error(body?.error || `HTTP ${res.status}`), {
-      status: res.status,
-      code: body?.code ?? null,
-      hint: body?.hint ?? null,
-      suggestions: body?.suggestions ?? null,
-      traceId: res.headers.get('x-request-id'),
-      body,
-    });
-  }
-
+  await _throwIfFailed(res);
   return _parseBody(res);
 }
 
@@ -406,22 +409,7 @@ export async function uploadWasm(file, confirmAuthor) {
     headers: { 'X-CSRF-Token': _csrfToken() },
     body,
   });
-  if (res.status === 401) {
-    if (!_onUnauthenticatedPage()) window.location.href = '/login';
-    throw Object.assign(new Error('Unauthorized'), { status: 401 });
-  }
-  if (!res.ok) {
-    let body;
-    try { body = await res.json(); } catch { body = { error: await res.text().catch(() => res.statusText) }; }
-    throw Object.assign(new Error(body?.error || `HTTP ${res.status}`), {
-      status: res.status,
-      code: body?.code ?? null,
-      hint: body?.hint ?? null,
-      suggestions: body?.suggestions ?? null,
-      traceId: res.headers.get('x-request-id'),
-      body,
-    });
-  }
+  await _throwIfFailed(res);
   return _parseBody(res);
 }
 
@@ -805,15 +793,7 @@ export async function uploadMangaCover(id, file) {
   const body = new FormData();
   body.append('file', file);
   const res = await fetch(`/rest/manga/${id}/cover`, { method: 'POST', credentials: 'include', headers: { 'X-CSRF-Token': _csrfToken() }, body });
-  if (res.status === 401) {
-    if (!_onUnauthenticatedPage()) window.location.href = '/login';
-    throw Object.assign(new Error('Unauthorized'), { status: 401 });
-  }
-  if (!res.ok) {
-    let b;
-    try { b = await res.json(); } catch { b = { error: res.statusText }; }
-    throw Object.assign(new Error(b?.error || `HTTP ${res.status}`), { status: res.status });
-  }
+  await _throwIfFailed(res);
   return res.status === 204 ? null : res.json().catch(() => null);
 }
 

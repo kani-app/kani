@@ -242,6 +242,22 @@ fn keygen_produces_a_different_key_each_time() {
 }
 
 #[test]
+fn keygen_never_replaces_an_existing_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_path_buf();
+    kani_cli::commands::keygen::run(&dir, "author").unwrap();
+    let before = std::fs::read(dir.join("author.key")).unwrap();
+
+    let err = kani_cli::commands::keygen::run(&dir, "author").unwrap_err();
+    assert!(err.to_string().contains("already exists"), "{err}");
+    assert_eq!(std::fs::read(dir.join("author.key")).unwrap(), before);
+
+    std::fs::remove_file(dir.join("author.key")).unwrap();
+    let err = kani_cli::commands::keygen::run(&dir, "author").unwrap_err();
+    assert!(err.to_string().contains("author.pub"), "{err}");
+}
+
+#[test]
 fn keygen_pub_matches_private_key() {
     let tmp = tempfile::tempdir().unwrap();
     kani_cli::commands::keygen::run(&tmp.path().to_path_buf(), "test").unwrap();

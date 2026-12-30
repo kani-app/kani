@@ -1303,7 +1303,23 @@ pub(crate) async fn cleanup_staging_dirs(
 pub(crate) fn unwrap_cache_err(e: Arc<ServiceError>) -> ServiceError {
     match Arc::try_unwrap(e) {
         Ok(err) => err,
-        Err(arc) => ServiceError::Internal(arc.to_string()),
+        Err(shared) => match &*shared {
+            ServiceError::NotFound(m) => ServiceError::NotFound(m.clone()),
+            ServiceError::SourceDisabled(id) => ServiceError::SourceDisabled(*id),
+            ServiceError::RateLimited { retry_after_secs } => ServiceError::RateLimited {
+                retry_after_secs: *retry_after_secs,
+            },
+            ServiceError::Core(kani_core::Error::Extension(e)) => {
+                ServiceError::Core(kani_core::Error::Extension(e.clone()))
+            }
+            ServiceError::Core(kani_core::Error::BrowserCaptureUnavailable { code, message }) => {
+                ServiceError::Core(kani_core::Error::BrowserCaptureUnavailable {
+                    code: code.clone(),
+                    message: message.clone(),
+                })
+            }
+            other => ServiceError::Internal(other.to_string()),
+        },
     }
 }
 

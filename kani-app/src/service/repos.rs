@@ -734,6 +734,7 @@ impl AppService {
         let previous = kani_core::file_storage::snapshot_artifacts(storage, &name)
             .await
             .map_err(ServiceError::Core)?;
+        let changed = !previous.holds(&bytes);
         let staged =
             kani_core::file_storage::stage_install(storage, &name, format, &version, &bytes)
                 .await
@@ -765,7 +766,10 @@ impl AppService {
             }
         };
         staged.finish().await.map_err(ServiceError::Core)?;
-        host.go_live(id, prepared).await?;
+        if changed {
+            crate::cache::invalidate_extension_cache(self.ext_cache.as_ref(), &name, id).await;
+        }
+        self.go_live(id, prepared).await?;
         self.invalidate_library();
 
         let action = if replaces {

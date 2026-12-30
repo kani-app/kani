@@ -416,8 +416,10 @@ impl YamlSource {
         let bp = kani_yaml::build_blueprint(ep, &self.config, endpoint_name, req);
         let mut state = self.make_host_state(budget)?;
 
+        let page = args.get("page").and_then(|p| p.parse().ok()).unwrap_or(1);
+        state.past_first_page = page > 1;
+
         if ep.pagination.is_some() {
-            let page = args.get("page").and_then(|p| p.parse().ok()).unwrap_or(1);
             let page_size = args
                 .get("page_size")
                 .and_then(|p| p.parse().ok())
