@@ -28,6 +28,7 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 - **Refresh all** in the library is now **Refresh details**. It updates covers, titles and descriptions
   and leaves looking for new chapters to a scan.
+- The comparison shown before replacing a chapter no longer has explanatory notes under it.
 - Downloads from a source that refuses access now wait and are tried again after two minutes. Before,
   every queued download from that source failed at once.
 - An extension that asks to contact any website no longer runs until someone who may install sources
