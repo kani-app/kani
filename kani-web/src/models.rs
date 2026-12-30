@@ -425,6 +425,9 @@ pub(crate) struct ChangePasswordRequest {
 pub(crate) struct LoginRequest {
     pub username: String,
     pub password: String,
+    /// Authenticator or backup code, needed when the account uses two-factor authentication.
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 #[derive(serde::Deserialize, Debug, utoipa::ToSchema)]

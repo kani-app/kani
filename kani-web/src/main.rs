@@ -238,6 +238,17 @@ fn named_asset(
     }
 }
 
+// Resolve the data directory. In Docker the working directory is /data, so the
+// default (CWD) is correct without any configuration. Native installs can
+// override with KANI_DATA_DIR.
+fn data_dir() -> std::path::PathBuf {
+    std::env::var("KANI_DATA_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| {
+            std::env::current_dir().expect("Cannot determine current working directory")
+        })
+}
+
 #[tokio::main]
 async fn main() {
     let args = std::env::args_os().skip(1);
@@ -245,6 +256,18 @@ async fn main() {
         Ok(kani_web::cli::Command::Serve) => {}
         Ok(kani_web::cli::Command::Print(text)) => {
             println!("{text}");
+            return;
+        }
+        Ok(kani_web::cli::Command::ResetTwoFactor(username)) => {
+            let data_dir = data_dir();
+            match kani_app::service::totp::reset_totp_by_username(&data_dir, &username).await {
+                Ok(true) => println!("Two-factor authentication is now off for '{username}'."),
+                Ok(false) => println!("Two-factor authentication was not on for '{username}'."),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
             return;
         }
         Err(message) => {
@@ -314,14 +337,7 @@ async fn main() {
 
     tracing::info!("Starting Kani Web Server");
 
-    // Resolve the data directory. In Docker the working directory is /data, so the
-    // default (CWD) is correct without any configuration. Native installs can
-    // override with KANI_DATA_DIR.
-    let data_dir: std::path::PathBuf = std::env::var("KANI_DATA_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| {
-            std::env::current_dir().expect("Cannot determine current working directory")
-        });
+    let data_dir = data_dir();
 
     let state = AppState::new(log_handle, data_dir)
         .await

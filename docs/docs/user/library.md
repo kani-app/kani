@@ -61,9 +61,10 @@ available. Remote refresh, migration, and missing-page downloads require a worki
 
 ## Remove and restore
 
-Removing a manga moves it to trash rather than immediately deleting all data. Restore or purge it
-under **Settings → Trash**. Retention and purge behavior are operator-controlled; downloaded files
-may be removed by associated background work rather than synchronously with the button press.
+Removing a manga moves it to trash rather than immediately deleting all data. Restore it under
+**Settings → Trash**, where an administrator can also delete it for good. Retention and purge behavior
+are operator-controlled; downloaded files may be removed by associated background work rather than
+synchronously with the button press.
 
 See also [Manga and chapters](manga-chapters.md), [Importing and migration](import-migration.md),
 and [Storage](../admin/storage.md).

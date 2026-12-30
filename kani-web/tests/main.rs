@@ -41,6 +41,7 @@ mod quality_api_tests;
 mod reader_prefs_api_tests;
 mod refresh_api_tests;
 mod repo_api_tests;
+mod restore_api_tests;
 mod saved_searches_api_tests;
 mod scanlators_api_tests;
 mod series_lists_api_tests;

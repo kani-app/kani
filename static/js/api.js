@@ -278,6 +278,11 @@ export async function adminTriggerPasswordReset(userId) {
   return _req('POST', `/admin/users/${userId}/password-reset`);
 }
 
+/** @param {number} userId */
+export async function adminResetTotp(userId) {
+  return _req('DELETE', `/admin/users/${userId}/totp`);
+}
+
 
 /** @returns {Promise<{ boot_id: string }>} */
 export async function getBootId() {
@@ -1510,14 +1515,9 @@ export async function disableTotp(code) {
   return _req('POST', '/auth/totp/disable', { body: { code } });
 }
 
-/** @param {string} code */
-export async function stepUpTotp(code) {
-  return _req('POST', '/auth/totp/step-up', { body: { code } });
-}
-
 /** @param {string} code @returns {Promise<{backup_codes:string[]}>} */
 export async function regenerateBackupCodes(code) {
-  return _req('POST', '/auth/totp/backup-codes', { body: { totp_code: code } });
+  return _req('POST', '/auth/totp/backup-codes', { body: { code } });
 }
 
 
@@ -1845,7 +1845,8 @@ export async function previewBackupEncrypted(file, passphrase = '') {
  * @param {File} file
  * @param {{ merge?: boolean, import_manga?: boolean, import_categories?: boolean,
  *            import_download_rules?: boolean, import_tracking?: boolean,
- *            import_chapter_progress?: boolean, import_settings?: boolean }} [opts]
+ *            import_chapter_progress?: boolean, import_settings?: boolean,
+ *            import_repos?: boolean }} [opts]
  * @param {string} [passphrase]
  */
 export async function restoreBackupEncrypted(file, opts = {}, passphrase = '') {

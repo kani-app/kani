@@ -111,8 +111,7 @@ impl AppService {
             "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='user_totp'",
         )
         .fetch_one(&self.db_read)
-        .await
-        .unwrap_or(0);
+        .await?;
 
         if table_exists == 0 {
             return Ok(false);
@@ -123,8 +122,7 @@ impl AppService {
         )
         .bind(user_id)
         .fetch_one(&self.db_read)
-        .await
-        .unwrap_or(0);
+        .await?;
 
         Ok(enabled > 0)
     }

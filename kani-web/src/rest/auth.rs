@@ -45,12 +45,35 @@ pub fn router() -> Router<AppState> {
         .route("/auth/resend-verification", post(resend_verification))
 }
 
+fn lockout_response(
+    result: &crate::rate_limit::RateLimitResult,
+) -> Option<axum::response::Response> {
+    use crate::rate_limit::RateLimitResult;
+    let (retry_after_secs, locked_by) = match result {
+        RateLimitResult::Allowed => return None,
+        RateLimitResult::LockedOutByIdentity { retry_after_secs } => (retry_after_secs, "identity"),
+        RateLimitResult::LockedOutByIp { retry_after_secs } => (retry_after_secs, "ip"),
+    };
+    Some(
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            [("Retry-After", retry_after_secs.to_string().as_str())],
+            Json(json!({
+                "error": "too_many_attempts",
+                "retry_after_seconds": retry_after_secs,
+                "locked_by": locked_by,
+            })),
+        )
+            .into_response(),
+    )
+}
+
 #[utoipa::path(
     post, path = "/rest/auth/login",
     request_body = LoginRequest,
     responses(
         (status = 200, description = "Login successful — sets a session cookie"),
-        (status = 401, description = "Invalid credentials"),
+        (status = 401, description = "Invalid credentials, or `code_required` when the password is right and a two-factor code is missing or wrong"),
         (status = 429, description = "Too many failed attempts"),
     ),
     tag = "auth"
@@ -60,66 +83,44 @@ pub(super) async fn auth_login(
     State(state): State<AppState>,
     client_ip: crate::client_ip::ClientIp,
     Json(form): Json<LoginRequest>,
-) -> impl IntoResponse {
+) -> Result<axum::response::Response, AppError> {
     let ip = client_ip.to_key();
     let username = form.username.clone();
 
     // The pre-flight check must not record an attempt; successful logins do not
     // contribute to the failure window.
-    use crate::rate_limit::RateLimitResult;
     let pre_check = state.rate_limiter.check_lockout(&username, &ip).await;
-    if let RateLimitResult::LockedOutByIdentity { retry_after_secs }
-    | RateLimitResult::LockedOutByIp { retry_after_secs } = pre_check
-    {
-        let locked_by = match pre_check {
-            RateLimitResult::LockedOutByIdentity { .. } => "identity",
-            _ => "ip",
-        };
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            [("Retry-After", retry_after_secs.to_string().as_str())],
-            Json(json!({
-                "error": "too_many_attempts",
-                "retry_after_seconds": retry_after_secs,
-                "locked_by": locked_by,
-            })),
-        )
-            .into_response();
+    if let Some(locked) = lockout_response(&pre_check) {
+        return Ok(locked);
     }
 
     let creds = Credentials {
         username: form.username,
         password: form.password.into(),
     };
-    match auth.authenticate(creds).await {
-        Ok(Some(user)) => {
-            // A successful authentication resets the identity's failure window.
-            state
-                .rate_limiter
-                .record_and_check(&username, &ip, true)
-                .await;
-            match auth.login(&user).await {
-                Ok(_) => {
-                    if let Err(e) = auth.session.cycle_id().await {
-                        tracing::warn!("Failed to cycle session ID after login: {}", e);
-                    }
-                    tracing::info!(user_id = user.id.0, username = %user.username, "User logged in");
-                    state
-                        .audit(Some(user.id), "auth.login", Some(&user.username), None)
-                        .await;
-                    (StatusCode::OK, Json(json!({"ok": true}))).into_response()
-                }
-                Err(e) => {
-                    tracing::error!("Session login error: {}", e);
-                    (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        Json(json!({"error": "Server error"})),
-                    )
-                        .into_response()
-                }
-            }
+    let user = auth
+        .authenticate(creds)
+        .await
+        .map_err(|e| AppError::Other(format!("Auth backend error: {e}")))?;
+
+    let code = form.code.as_deref().map(str::trim).unwrap_or_default();
+    let refusal = match &user {
+        None => Some(json!({ "error": "Invalid credentials" })),
+        Some(user) if !state.is_totp_enabled(user.id).await? => None,
+        Some(_) if code.is_empty() => {
+            return Ok((
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "Two-factor code required", "code_required": true })),
+            )
+                .into_response());
         }
-        Ok(None) => {
+        Some(user) if state.verify_second_factor(user.id, code).await? => None,
+        Some(_) => Some(json!({ "error": "Incorrect two-factor code", "code_required": true })),
+    };
+
+    let user = match (user, refusal) {
+        (Some(user), None) => user,
+        (_, refusal) => {
             // Record the failure before deciding whether this attempt triggered lockout.
             let post_check = state
                 .rate_limiter
@@ -129,39 +130,27 @@ pub(super) async fn auth_login(
             state
                 .audit(None, "auth.login.failed", Some(&username), None)
                 .await;
-            if let RateLimitResult::LockedOutByIdentity { retry_after_secs }
-            | RateLimitResult::LockedOutByIp { retry_after_secs } = post_check
-            {
-                let locked_by = match post_check {
-                    RateLimitResult::LockedOutByIdentity { .. } => "identity",
-                    _ => "ip",
-                };
-                return (
-                    StatusCode::TOO_MANY_REQUESTS,
-                    [("Retry-After", retry_after_secs.to_string().as_str())],
-                    Json(json!({
-                        "error": "too_many_attempts",
-                        "retry_after_seconds": retry_after_secs,
-                        "locked_by": locked_by,
-                    })),
-                )
-                    .into_response();
-            }
-            (
-                StatusCode::UNAUTHORIZED,
-                Json(json!({"error": "Invalid credentials"})),
-            )
-                .into_response()
+            return Ok(lockout_response(&post_check).unwrap_or_else(|| {
+                (StatusCode::UNAUTHORIZED, Json(refusal.unwrap_or_default())).into_response()
+            }));
         }
-        Err(e) => {
-            tracing::error!("Auth backend error: {}", e);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": "Server error"})),
-            )
-                .into_response()
-        }
+    };
+
+    state
+        .rate_limiter
+        .record_and_check(&username, &ip, true)
+        .await;
+    auth.login(&user)
+        .await
+        .map_err(|e| AppError::Other(format!("Session login error: {e}")))?;
+    if let Err(e) = auth.session.cycle_id().await {
+        tracing::warn!("Failed to cycle session ID after login: {}", e);
     }
+    tracing::info!(user_id = user.id.0, username = %user.username, "User logged in");
+    state
+        .audit(Some(user.id), "auth.login", Some(&user.username), None)
+        .await;
+    Ok((StatusCode::OK, Json(json!({ "ok": true }))).into_response())
 }
 
 #[utoipa::path(
@@ -560,9 +549,7 @@ pub(super) async fn totp_step_up(
     auth: AuthSession,
     Json(body): Json<TotpCodeRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    let verified = state.verify_totp_code(user.id, &body.code).await?
-        || state.verify_totp_backup_code(user.id, &body.code).await?;
-    if !verified {
+    if !state.verify_second_factor(user.id, &body.code).await? {
         return Err(AppError::ValidationError("Incorrect TOTP code".into()));
     }
     let _ = auth.session.insert("totp_verified", true).await;

@@ -371,3 +371,35 @@ async fn every_opds_entry_point_challenges_an_anonymous_reader() {
         );
     }
 }
+
+#[tokio::test]
+async fn opds_refuses_a_password_once_two_factor_is_on_but_still_takes_a_token() {
+    let state = test_state().await;
+    let (username, password) = create_admin(&state).await;
+    let (id, _) = common::enable_two_factor(&state, username).await;
+    let token = state
+        .service
+        .create_token(
+            id,
+            "reader",
+            None,
+            kani_app::service::api_tokens::TokenKind::Opds,
+            None,
+        )
+        .await
+        .unwrap()
+        .raw_token;
+    let app = build_test_app_with_opds(state).await;
+
+    for (secret, expected) in [
+        (password, StatusCode::UNAUTHORIZED),
+        (token.as_str(), StatusCode::OK),
+    ] {
+        let res = app
+            .clone()
+            .oneshot(opds_basic_auth_req("/opds", username, secret))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), expected);
+    }
+}
