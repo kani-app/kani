@@ -5,7 +5,7 @@ import htm from 'htm';
 import * as api from '../api.js';
 import { hasPermission } from '../session.js';
 import { getState, setState, updateState, subscribe } from '../cache.js';
-import { navigate, scrollPageTop } from '../router.js';
+import { isReturning, keepScroll, navigate } from '../router.js';
 import { debounce, hasNextPage, deferredSkeleton, addPullToRefresh, withBusy } from '../utils.js';
 import { getTileSize, setTileSize } from '../tile-size.js';
 import { showConfirm, Modal, mountIntoModalRoot } from '../components/modal.js';
@@ -27,7 +27,7 @@ import { openBulkMigrationDialogue } from '../components/bulk-migration-dialogue
 import { renderPagination } from '../components/pagination.js';
 import { renderMangaGrid, createMangaCard, mangaGridCell, setMangaCardScanning, setMangaCardDownloadProgress, setNewChapterCount } from '../components/manga-card.js';
 import { skeletonGridItems } from '../components/skeletons.js';
-import { FALLBACK_PAGE_SIZE, MAX_PAGE_SIZE, gridCapacity, gridFitEnabled, observeCapacity } from '../grid-columns.js';
+import { createGridPlace } from '../grid-place.js';
 import { startLoading, finishLoading } from '../components/page-loading-bar.js';
 import { createErrorState } from '../components/error-state.js';
 import { createEmptyState } from '../components/empty-state.js';
@@ -56,7 +56,7 @@ let _hideNoUnread = false;
 let _hideCompletedStatus = false;
 let _sortOrder = 'up';
 let _page = 1;
-let _pageSize = 0;
+const PAGE_SIZE = 60;
 /** @type {import('../tile-size.js').TileSize} */
 let _tileSize = 'md';
 
@@ -72,28 +72,11 @@ function _matchCaption(m) {
   if (m.match_field === 'description') return t('library.match.description', { text: m.match_text });
   return null;
 }
-/** @type {(() => void)|null} */ let _stopColumnWatch = null;
+/** @type {ReturnType<typeof createGridPlace>|null} */ let _place = null;
 
 /** @returns {HTMLElement|null} */
 function _mangaGridEl() {
   return /** @type {HTMLElement|null} */ (_gridEl?.querySelector('.manga-grid') ?? null);
-}
-
-/** @returns {HTMLElement|null} The element the grid may not overflow. */
-function _boundsEl() {
-  return /** @type {HTMLElement|null} */ (_container?.querySelector('.js-scroll') ?? null);
-}
-
-/**
- * The page holds exactly what fits. Where the shell does not pin the page to
- * the viewport the question has no answer, so a fixed batch is used instead.
- */
-function _syncPageSize() {
-  const next = gridFitEnabled() && !_isInfinite()
-    ? gridCapacity(_mangaGridEl(), _boundsEl())
-    : 0;
-  if (next > 0) _pageSize = Math.min(next, MAX_PAGE_SIZE);
-  else if (_pageSize < 1) _pageSize = FALLBACK_PAGE_SIZE;
 }
 
 function _isInfinite() {
@@ -258,7 +241,7 @@ export async function init(container) {
       <!-- Search bar (mobile only — on desktop it lives inline in the controls row) -->
       <div class="js-search-slot-mobile lg:hidden"></div>
 
-      <!-- Controls row: search (desktop) + Filters toggle + sort + page size + display -->
+      <!-- Controls row: search (desktop) + Filters toggle + sort + card size + display -->
       <div class="flex items-center gap-2">
         <div class="js-search-slot-desktop hidden lg:block lg:flex-1"></div>
         <button
@@ -274,7 +257,7 @@ export async function init(container) {
           <span class="icon-sm text-text-muted transition-transform js-filter-chevron">${iconChevronDown}</span>
         </button>
         <div class="js-sort-mount hidden lg:block shrink-0"></div>
-        <div class="js-tile-size-mount hidden sm:block w-28 shrink-0"></div>
+        <div class="js-tile-size-mount w-28 shrink-0"></div>
         <div class="js-display-mount shrink-0"></div>
       </div>
 
@@ -283,11 +266,9 @@ export async function init(container) {
 
       <!-- Filter panel — moved into a sheet when open, never shown in flow -->
       <div id="library-filters" class="js-filters hidden flex-col gap-2">
-        <!-- Sort + page size. Inline in the controls row on desktop, so these
-             mounts stay empty there. -->
+        <!-- Sort. Inline in the controls row on desktop. -->
         <div class="flex items-center gap-2 lg:hidden">
           <div class="js-sort-mount flex-1"></div>
-          <div class="js-tile-size-mount w-28 shrink-0 sm:hidden"></div>
         </div>
         <!-- One column, uniform widths. The ragged mix of intrinsic and
              full-width pills had no edge to follow down either side. -->
@@ -452,20 +433,11 @@ export async function init(container) {
   });
 
   // Show skeleton only if data takes > 150 ms
-  _syncPageSize();
   _cancelInitSkeleton = deferredSkeleton(() => {
     const grid = _mangaGridEl();
-    if (grid) grid.innerHTML = skeletonGridItems(_pageSize);
+    if (grid) grid.innerHTML = skeletonGridItems(PAGE_SIZE);
   });
-  // Infinite mode does not fit: its batch is fixed, and refetching on resize
-  // would discard every batch already appended.
-  if (!_isInfinite()) {
-    _stopColumnWatch = observeCapacity(_gridEl, _mangaGridEl, _boundsEl, () => {
-      _syncPageSize();
-      _page = 1;
-      _fetchLibrary();
-    }, _pageSize);
-  }
+  _place = createGridPlace(container, { watch: [_gridEl, shelfEl], returning: isReturning() });
 
   const [tags, authors, artists, categories, collectionsRaw, sourcesRaw] = await Promise.allSettled([
     api.getTags(), api.getAuthors(), api.getArtists(), api.getCategories(),
@@ -643,14 +615,8 @@ export async function init(container) {
         onChange=${(/** @type {import('../tile-size.js').TileSize} */ size) => {
           _tileSize = size;
           setTileSize(size);
-          // The new track width only exists after the browser has laid the grid
-          // out again, so measure on the next frame rather than this one.
-          requestAnimationFrame(() => {
-            _syncPageSize();
-            _page = 1;
-            _renderTileSize();
-            _fetchLibrary();
-          });
+          _place?.hold();
+          _renderTileSize();
         }}
       />`, mountEl);
     }
@@ -769,7 +735,7 @@ export async function init(container) {
     });
   }
 
-  _fetchLibrary();
+  _fetchLibrary({ reload: true });
 
   // Refreshing has to reset the page: _fetchLibrary appends while _page > 1, so
   // calling it bare re-appends whatever page the list happens to be on.
@@ -809,7 +775,7 @@ function _fetchLibrary({ reload = false } = {}) {
   const infinite = _isInfinite();
   const isAppend = infinite && _page > 1 && !reload;
   const batches = infinite && reload ? _page : 1;
-  const pageSize = _pageSize * batches;
+  const pageSize = PAGE_SIZE * batches;
   _placePagination(infinite);
 
   _abort?.abort();
@@ -855,6 +821,13 @@ function _fetchLibrary({ reload = false } = {}) {
       : [];
     for (const m of items) _mangaById.set(Number(m.id), { id: Number(m.id), title: m.title, cover_url: m.cover_url ?? null });
 
+    if (reload && !infinite && items.length === 0 && _page > 1) {
+      _page = 1;
+      _updateUrl(true);
+      _fetchLibrary();
+      return;
+    }
+
     // Clear old content only once new data is ready — prevents blank-flash flicker
     _cancelInitSkeleton?.();
     _cancelInitSkeleton = null;
@@ -897,6 +870,13 @@ function _fetchLibrary({ reload = false } = {}) {
 
     // Remove dim only after new content is in place
     _gridEl.classList.remove('opacity-50', 'pointer-events-none');
+    if (reload) {
+      if (_place?.hold()) keepScroll();
+    } else if (isAppend) {
+      _place?.save();
+    } else {
+      _place?.reset();
+    }
 
     const hasNext = hasNextPage(result, items.length, pageSize);
     if (infinite) {
@@ -906,7 +886,7 @@ function _fetchLibrary({ reload = false } = {}) {
         page: _page,
         hasNext,
         total: result?.total_pages ?? undefined,
-        onPageChange: (p) => { _page = p; _updateUrl(); _fetchLibrary(); scrollPageTop(); },
+        onPageChange: (p) => { _page = p; _updateUrl(); _fetchLibrary(); },
       });
       _destroyPagination = destroy;
     }
@@ -994,6 +974,7 @@ function _setupSentinel(hasNext) {
       _sentinelObserver?.disconnect();
       _sentinelObserver = null;
       _page++;
+      _updateUrl(true);
       _fetchLibrary();
     }
   }, { rootMargin: '200px' });
@@ -1137,14 +1118,13 @@ function _renderBulkBar() {
       try { await api.deleteManga(id); done++; } catch { }
     }
     showToast(t('library.bulk.toast.deleted', { count: done }));
-    _page = 1;
-    _fetchLibrary();
+    _fetchLibrary({ reload: true });
   };
 
   const _onMigrate = () => {
     const manga = [..._selected].map(Number).map(id => _mangaById.get(id) ?? { id, title: String(id), cover_url: null });
     _exitSelectMode();
-    openBulkMigrationDialogue({ manga, onMigrated: () => { _page = 1; _fetchLibrary(); } });
+    openBulkMigrationDialogue({ manga, onMigrated: () => _fetchLibrary({ reload: true }) });
   };
 
   const hasSelection = _selected.size > 0;
@@ -1200,8 +1180,7 @@ function _showMangaContextMenu(manga, x, y, cardEl) {
       try {
         await api.deleteManga(manga.id);
         showToast(t('library.toast.removed'));
-        _page = 1;
-        _fetchLibrary();
+        _fetchLibrary({ reload: true });
       } catch { showToast(t('library.toast.remove_failed')); }
     }},
   ];
@@ -1219,8 +1198,7 @@ function _showBulkCategoryModal(mangaIds) {
   showCategoryAssignModal(mangaIds, {
     onApplied: () => {
       _exitSelectMode();
-      _page = 1;
-      _fetchLibrary();
+      _fetchLibrary({ reload: true });
     },
   });
 }
@@ -1272,8 +1250,8 @@ export function destroy(container) {
   _statusMountEl = null;
   _readingStatusMountEl = null;
   _displayMountEls = [];
-  _stopColumnWatch?.();
-  _stopColumnWatch = null;
+  _place?.destroy();
+  _place = null;
   _gridEl = null;
   _paginEl = null;
   _searchEls = null;

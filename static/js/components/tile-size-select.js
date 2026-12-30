@@ -19,7 +19,7 @@ const html = htm.bind(h);
 export function TileSizeSelect({ value, onChange, class: className = '' }) {
   return html`
     <select
-      class="input ${className}"
+      class="input font-medium ${className}"
       aria-label=${t('common.tile_size')}
       value=${value}
       onChange=${(/** @type {Event} */ e) =>

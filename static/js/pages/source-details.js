@@ -10,7 +10,7 @@ import * as api from '../api.js';
 import { hasPermission } from '../session.js';
 import { subscribe as subscribeCache, updateState as updateCacheState } from '../cache.js';
 import { subscribe as subscribeUiState } from '../ui-state.js';
-import { navigate, scrollPageTop } from '../router.js';
+import { isReturning, keepScroll, navigate } from '../router.js';
 import { debounce, hasNextPage, fmtCompactDate, errorCountAriaLabel } from '../utils.js';
 import { getTileSize, setTileSize } from '../tile-size.js';
 import { skeletonSettingsCards, skeletonKeyValueRows } from '../components/skeletons.js';
@@ -22,7 +22,7 @@ import { showApiError, showToast } from '../components/toast.js';
 import { SourcesSidebar, AddSourceModal } from '../components/sources-sidebar.js';
 import { PreferenceRow, PreferenceDetailView } from '../components/preference-row.js';
 import { TileSizeSelect } from '../components/tile-size-select.js';
-import { FALLBACK_PAGE_SIZE, MAX_PAGE_SIZE, gridCapacity, gridFitEnabled, observeCapacity } from '../grid-columns.js';
+import { createGridPlace } from '../grid-place.js';
 import { Icon } from '../components/icon.js';
 import { sourceIconSrc } from '../source-icon.js';
 import { confirmingAuthor, offerApproval, sourceStatusBadge } from '../source-status.js';
@@ -39,33 +39,28 @@ const html = htm.bind(h);
 
 
 let _sourceId = 0;
-let _page = 1;
-let _pageSize = 0;
+const PAGE_SIZE = 30;
+
+/** @returns {{ page: number, abort: AbortController | null, sentinel: IntersectionObserver | null, destroyPager: (() => void) | null }} */
+const _newList = () => ({ page: 1, abort: null, sentinel: null, destroyPager: null });
+let _lists = { popular: _newList(), search: _newList() };
+
+function _stopLists() {
+  for (const list of Object.values(_lists)) {
+    list.abort?.abort();
+    list.sentinel?.disconnect();
+    list.destroyPager?.();
+  }
+  _lists = { popular: _newList(), search: _newList() };
+}
+
+/** @returns {number} The page of the list on screen; the other tabs have none. */
+function _shownPage() {
+  return _activeTab === 'popular' || _activeTab === 'search' ? _lists[_activeTab].page : 1;
+}
 /** @type {import('../tile-size.js').TileSize} */
 let _tileSize = 'md';
-/** @type {Array<() => void>} */ let _stopColumnWatches = [];
-
-/**
- * @param {HTMLElement | null} gridEl A grid container fetchPagedGrid renders into.
- * @returns {HTMLElement | null}
- */
-function _mangaGridIn(gridEl) {
-  return /** @type {HTMLElement|null} */ (gridEl?.querySelector('.manga-grid') ?? null);
-}
-
-/**
- * The page holds exactly what fits. Where the shell does not pin the page to
- * the viewport the question has no answer, so a fixed batch is used instead.
- *
- * @param {HTMLElement | null} gridEl
- */
-function _syncPageSize(gridEl) {
-  const next = gridFitEnabled() && !_isInfinite()
-    ? gridCapacity(_mangaGridIn(gridEl), gridEl)
-    : 0;
-  if (next > 0) _pageSize = Math.min(next, MAX_PAGE_SIZE);
-  else if (_pageSize < 1) _pageSize = FALLBACK_PAGE_SIZE;
-}
+/** @type {ReturnType<typeof createGridPlace>|null} */ let _place = null;
 
 function _isInfinite() {
   return prefersInfiniteScroll('kani_source_pagination');
@@ -76,18 +71,10 @@ let _sourceName = '';
 let _sourceState = { status: 'on' };
 const _isUsable = () => _sourceState.status === 'on';
 let _activeTab = 'popular';
-/** @type {AbortController | null} */
-let _abort = null;
-/** @type {(() => void) | null} */
-let _destroyPaginationSearch = null;
-/** @type {(() => void) | null} */
-let _destroyPaginationPopular = null;
 /** @type {(() => void) | null} */
 let _unsubSourcesInvalidation = null;
 /** @type {(() => void) | null} */
 let _unsubPrefVersion = null;
-/** @type {IntersectionObserver | null} */
-let _sentinelObserver = null;
 /** @type {HTMLElement | null} */
 let _settingsMountEl = null;
 /** @type {HTMLElement | null} */
@@ -705,7 +692,7 @@ function _updateUrl() {
   /** @type {Record<string, string|number|null>} */
   const params = {
     tab: _activeTab,
-    page: _page > 1 ? _page : null,
+    page: _shownPage() > 1 ? _shownPage() : null,
     q: _query || null,
   };
   for (const [filterId, state] of Object.entries(_filters)) {
@@ -733,7 +720,7 @@ function _updateBreadcrumb() {
  */
 export async function init(container, { id }) {
   _sourceId = Number(id);
-  _page = 1;
+  _stopLists();
   const _urlParams = new URLSearchParams(location.search);
   _query = _urlParams.get('q') ?? '';
   _tileSize = getTileSize();
@@ -771,7 +758,9 @@ export async function init(container, { id }) {
 
   // Restore page numbers from URL
   const _pageParam = _urlParams.get('page');
-  if (_pageParam) _page = Math.max(1, parseInt(_pageParam, 10) || 1);
+  if (_pageParam && (_activeTab === 'popular' || _activeTab === 'search')) {
+    _lists[_activeTab].page = Math.max(1, parseInt(_pageParam, 10) || 1);
+  }
 
   // Stash f_* filter params for async restoration after filter defs load
   _pendingFilterParams = {};
@@ -826,7 +815,7 @@ export async function init(container, { id }) {
           <div class="js-panel page-panel hidden" data-panel="search">
             <div class="flex flex-col gap-4 page-col page-fill">
               <div class="flex items-center gap-3 flex-wrap">
-                <div class="relative flex-1 min-w-48 max-w-sm">
+                <div class="relative flex-1 min-w-48">
                   <span class="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none icon-sm" aria-hidden="true">${iconSearch}</span>
                   <input
                     type="search"
@@ -835,8 +824,8 @@ export async function init(container, { id }) {
                     aria-label="${t('source.search.aria')}"
                   />
                 </div>
+                <button type="button" class="js-filter-btn input flex items-center justify-center gap-1.5 max-sm:order-last w-full sm:w-auto shrink-0" aria-label="${t('source.filters.open')}" style="display:none">${t('library.filters')}</button>
                 <div class="js-tile-size-mount w-28 shrink-0"></div>
-                <button type="button" class="js-filter-btn input flex items-center justify-center gap-1.5 w-full sm:w-auto shrink-0" aria-label="${t('source.filters.open')}" style="display:none">${t('library.filters')}</button>
               </div>
               <div class="js-search-grid page-body" aria-live="polite" aria-busy="false"><div class="manga-grid"></div></div>
               <div class="js-search-pagination"></div>
@@ -949,55 +938,28 @@ export async function init(container, { id }) {
 
   searchEl.addEventListener('input', debounce(() => {
     _query = searchEl.value.trim();
-    _page = 1;
+    _lists.search.page = 1;
     _updateBreadcrumb();
     _updateUrl();
     _fetch(searchGridEl, searchPaginEl, true);
   }, 600));
 
   const _renderTileSize = () => {
-    for (const [mountEl, gridEl, paginEl, isSearch] of /** @type {Array<[HTMLElement, HTMLElement, HTMLElement, boolean]>} */ ([
-      [searchSizeMountEl, searchGridEl, searchPaginEl, true],
-      [popularSizeMountEl, popularGridEl, popularPaginEl, false],
-    ])) {
+    for (const mountEl of [searchSizeMountEl, popularSizeMountEl]) {
       render(html`<${TileSizeSelect}
         value=${_tileSize}
         onChange=${(/** @type {import('../tile-size.js').TileSize} */ size) => {
           _tileSize = size;
           setTileSize(size);
-          _page = 1;
-          _updateUrl();
-          // The new track width only exists after the browser has laid the grid
-          // out again, so refetch on the next frame rather than this one.
-          requestAnimationFrame(() => {
-            _renderTileSize();
-            if (!isSearch) _popularFetched = false;
-            _fetch(gridEl, paginEl, isSearch);
-            if (!isSearch) _popularFetched = true;
-          });
+          _place?.hold();
+          _renderTileSize();
         }}
       />`, mountEl);
     }
   };
   _renderTileSize();
 
-  // Infinite mode does not fit: its batch is fixed, and refetching on resize
-  // would discard every batch already appended.
-  if (!_isInfinite()) {
-    for (const [gridEl, paginEl, isSearch] of /** @type {Array<[HTMLElement, HTMLElement, boolean]>} */ ([
-      [popularGridEl, popularPaginEl, false],
-      [searchGridEl, searchPaginEl, true],
-    ])) {
-      _stopColumnWatches.push(observeCapacity(gridEl, () => _mangaGridIn(gridEl), () => gridEl, () => {
-        // Only the visible tab refetches; the other measures again when shown.
-        if ((_activeTab === 'search') !== isSearch) return;
-        _page = 1;
-        if (!isSearch) _popularFetched = false;
-        _fetch(gridEl, paginEl, isSearch);
-        if (!isSearch) _popularFetched = true;
-      }, _pageSize));
-    }
-  }
+  _place = createGridPlace(container, { watch: [popularGridEl, searchGridEl], returning: isReturning() });
 
   _filterDefs = [];
   _filterModalDestroy?.();
@@ -1024,7 +986,7 @@ export async function init(container, { id }) {
       activeFilters: _filters,
       onChange: (updated) => {
         _filters = updated;
-        _page = 1;
+        _lists.search.page = 1;
         _updateUrl();
         _fetch(searchGridEl, searchPaginEl, true);
       },
@@ -1177,22 +1139,18 @@ async function _mountSettings() {
  * @param {boolean} isSearch - true = search_manga (query+filters), false = get_popular_manga
  */
 async function _fetch(gridEl, paginEl, isSearch) {
-  _syncPageSize(gridEl);
+  const list = isSearch ? _lists.search : _lists.popular;
   const infinite = _isInfinite();
-  const isAppend = infinite && _page > 1;
+  const isAppend = infinite && list.page > 1 && !!gridEl.querySelector('.manga-card');
+  const isFirst = !gridEl.dataset.loaded;
 
-  _abort?.abort();
-  _abort = new AbortController();
-
-  _sentinelObserver?.disconnect();
-  _sentinelObserver = null;
-  if (isSearch) {
-    _destroyPaginationSearch?.();
-    _destroyPaginationSearch = null;
-  } else {
-    _destroyPaginationPopular?.();
-    _destroyPaginationPopular = null;
-  }
+  list.abort?.abort();
+  list.abort = new AbortController();
+  const { signal } = list.abort;
+  list.sentinel?.disconnect();
+  list.sentinel = null;
+  list.destroyPager?.();
+  list.destroyPager = null;
   paginEl.innerHTML = '';
 
   const filtersJson = Object.keys(_filters).length > 0
@@ -1204,16 +1162,21 @@ async function _fetch(gridEl, paginEl, isSearch) {
     )
     : undefined;
 
+  const fetchPage = (/** @type {number} */ page) => isSearch
+    ? api.searchManga(_sourceId, _query, page, PAGE_SIZE, filtersJson, signal)
+    : api.getPopularManga(_sourceId, page, PAGE_SIZE, undefined, signal);
+  const itemsOf = (/** @type {any} */ result) => Array.isArray(result?.manga) ? result.manga
+    : Array.isArray(result)                                                   ? result
+    : [];
+  const firstPage = infinite && !isAppend ? 1 : list.page;
+  const pages = Array.from({ length: list.page - firstPage + 1 }, (_, i) => firstPage + i);
+
   const outcome = await fetchPagedGrid({
     gridEl,
-    pageSize: _pageSize,
+    pageSize: PAGE_SIZE,
     append: isAppend,
-    fetchPage: () => isSearch
-      ? api.searchManga(_sourceId, _query, _page, _pageSize, filtersJson, /** @type {AbortController} */ (_abort).signal)
-      : api.getPopularManga(_sourceId, _page, _pageSize, undefined, /** @type {AbortController} */ (_abort).signal),
-    mapItems: (result) => Array.isArray(result?.manga) ? result.manga
-      : Array.isArray(result)                          ? result
-      : [],
+    fetchPage: () => Promise.all(pages.map(fetchPage)),
+    mapItems: (results) => results.flatMap(itemsOf),
     renderCard: (m) => createMangaCard({
       manga: { id: m.db_id ?? m.id, title: m.title, cover_image_url: m.cover_url ?? null },
       href: `/source/${_sourceId}/manga/${encodeURIComponent(m.source_manga_id ?? m.id)}`,
@@ -1234,63 +1197,57 @@ async function _fetch(gridEl, paginEl, isSearch) {
   if (!outcome) return;
   if ('error' in outcome) { paginEl.innerHTML = ''; return; }
 
-  const { result, items } = outcome;
+  const result = outcome.result[outcome.result.length - 1];
+  gridEl.dataset.loaded = 'true';
+  if (isAppend) _place?.save();
+  else if (!isFirst) _place?.reset();
+  else if (_place?.hold()) keepScroll();
   paginEl.innerHTML = '';
-  const hasNext = hasNextPage(result, items.length, _pageSize);
+  const hasNext = hasNextPage(result, itemsOf(result).length, PAGE_SIZE);
   if (infinite) {
     _setupSourceSentinel(gridEl, paginEl, hasNext, isSearch);
   } else {
-    if (_page > 1 || hasNext) {
+    if (list.page > 1 || hasNext) {
       const { destroy } = renderPagination(paginEl, {
-        page: _page,
+        page: list.page,
         hasNext,
         total: result?.total_pages ?? undefined,
-        onPageChange: (p) => { _page = p; _updateUrl(); _fetch(gridEl, paginEl, isSearch); scrollPageTop(); },
+        onPageChange: (p) => { list.page = p; _updateUrl(); _fetch(gridEl, paginEl, isSearch); },
       });
-      if (isSearch) {
-        _destroyPaginationSearch = destroy;
-      } else {
-        _destroyPaginationPopular = destroy;
-      }
+      list.destroyPager = destroy;
     }
   }
 }
 
 /** Sets up (or clears) the IntersectionObserver sentinel for source-details infinite scroll. */
 function _setupSourceSentinel(gridEl, paginEl, hasNext, isSearch) {
-  _sentinelObserver?.disconnect();
-  _sentinelObserver = null;
+  const list = isSearch ? _lists.search : _lists.popular;
+  list.sentinel?.disconnect();
+  list.sentinel = null;
   if (!hasNext) return;
 
   const sentinel = document.createElement('div');
   sentinel.className = 'js-sentinel h-px';
   paginEl.appendChild(sentinel);
 
-  _sentinelObserver = new IntersectionObserver((entries) => {
+  list.sentinel = new IntersectionObserver((entries) => {
     if (entries[0].isIntersecting) {
-      _sentinelObserver?.disconnect();
-      _sentinelObserver = null;
-      _page++;
+      list.sentinel?.disconnect();
+      list.sentinel = null;
+      list.page++;
       _updateUrl();
       _fetch(gridEl, paginEl, isSearch);
     }
   }, { rootMargin: '200px' });
-  _sentinelObserver.observe(sentinel);
+  list.sentinel.observe(sentinel);
 }
 
 
 /** @param {HTMLElement} container */
 export function destroy(container) {
-  for (const stop of _stopColumnWatches) stop();
-  _stopColumnWatches = [];
-  _abort?.abort();
-  _abort = null;
-  _destroyPaginationSearch?.();
-  _destroyPaginationSearch = null;
-  _destroyPaginationPopular?.();
-  _destroyPaginationPopular = null;
-  _sentinelObserver?.disconnect();
-  _sentinelObserver = null;
+  _place?.destroy();
+  _place = null;
+  _stopLists();
   if (_settingsMountEl) render(null, _settingsMountEl);
   _settingsMountEl = null;
   _settingsMounted = false;
