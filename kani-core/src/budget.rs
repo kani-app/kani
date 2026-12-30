@@ -96,6 +96,7 @@ pub struct OperationBudget {
     started: Instant,
     requests: AtomicU32,
     bytes: AtomicU64,
+    last_address: std::sync::Mutex<Option<String>>,
 }
 
 impl OperationBudget {
@@ -105,6 +106,7 @@ impl OperationBudget {
             started: Instant::now(),
             requests: AtomicU32::new(0),
             bytes: AtomicU64::new(0),
+            last_address: std::sync::Mutex::default(),
         })
     }
 
@@ -114,6 +116,18 @@ impl OperationBudget {
 
     pub fn requests(&self) -> u32 {
         self.requests.load(Ordering::Relaxed)
+    }
+
+    pub fn note_address(&self, url: &str) {
+        *self.last_address.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(crate::wasm::redact_url(url));
+    }
+
+    pub fn last_address(&self) -> Option<String> {
+        self.last_address
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn charge_request(&self) -> Result<(), String> {

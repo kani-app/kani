@@ -634,8 +634,12 @@ pub mod result_conversions {
 /// Converts a guest's error for the host: an exhausted operation budget becomes
 /// [`crate::error::Error::BudgetExceeded`] whichever path raised it, anything else stays an
 /// extension error.
-pub fn guest_error(e: kani::extension::types::ExtensionError) -> crate::error::Error {
-    let ext = ext_error_from_wit(e);
+pub fn guest_error(
+    e: kani::extension::types::ExtensionError,
+    address: Option<String>,
+) -> crate::error::Error {
+    let mut ext = ext_error_from_wit(e);
+    ext.source_url = ext.source_url.or(address);
     if crate::budget::is_budget_exceeded(&ext.message) {
         crate::error::Error::BudgetExceeded(ext.message)
     } else if let Some(target) = ext.message.strip_prefix("__refresh_auth__:") {
@@ -674,7 +678,7 @@ pub fn ext_error_from_wit(
     }
 }
 
-fn redact_url(url: &str) -> String {
+pub(crate) fn redact_url(url: &str) -> String {
     let url = strip_userinfo(url);
     strip_sensitive_params(&url)
 }

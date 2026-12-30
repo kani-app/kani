@@ -29,8 +29,9 @@ impl AppService {
     pub async fn set_preference(&self, source_id: i64, key: &str, value: &str) -> Result<()> {
         sqlx::query!("INSERT INTO source_preferences (source_id, key, value) VALUES (?, ?, ?) ON CONFLICT (source_id, key) DO UPDATE SET value = excluded.value", source_id, key, value)
             .execute(&self.db).await?;
+        let reloaded = self.reload_preferences(source_id).await;
         self.cache.invalidate_source(source_id);
-        self.reload_preferences(source_id).await
+        reloaded
     }
 
     pub(crate) async fn reload_preferences(&self, source_id: i64) -> Result<()> {

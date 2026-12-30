@@ -41,6 +41,9 @@ pub enum ServiceError {
     #[error("The source no longer lists any chapters for this series")]
     NoChaptersListed,
 
+    #[error("The page loaded, but nothing on it matched")]
+    NothingMatched(String),
+
     #[error("Conflict: {0}")]
     Conflict(String),
 
@@ -95,4 +98,65 @@ pub enum ServiceError {
 
     #[error(transparent)]
     RequestError(#[from] rquest::Error),
+}
+
+pub(crate) struct SourceFailure {
+    pub kind: String,
+    pub message: Option<String>,
+    pub address: Option<String>,
+}
+
+impl SourceFailure {
+    pub fn message_for_everyone(self) -> Option<String> {
+        self.message
+            .filter(|_| !matches!(self.kind.as_str(), "internal" | "unknown"))
+    }
+}
+
+impl ServiceError {
+    pub(crate) fn source_failure(&self) -> SourceFailure {
+        match self {
+            Self::NothingMatched(_) | Self::NoChaptersListed => SourceFailure {
+                kind: "empty".into(),
+                message: None,
+                address: None,
+            },
+            Self::Core(kani_core::Error::Extension(e)) => SourceFailure {
+                kind: e.kind.to_string(),
+                message: Some(e.message.clone()),
+                address: e.source_url.clone(),
+            },
+            other => SourceFailure {
+                kind: "internal".into(),
+                message: Some(other.to_string()),
+                address: None,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kani_shared::extension::ExtensionError;
+
+    #[test]
+    fn everyone_reads_what_the_site_answered_but_not_what_broke_inside() {
+        let answered = ServiceError::Core(kani_core::Error::Extension(ExtensionError::network(
+            "HTTP 500".into(),
+        )));
+        assert_eq!(
+            answered.source_failure().message_for_everyone().as_deref(),
+            Some("HTTP 500")
+        );
+        for inside in [
+            ServiceError::Internal("no such table: manga".into()),
+            ServiceError::Core(kani_core::Error::Extension(ExtensionError::internal(
+                "panicked at lib.rs".into(),
+            ))),
+        ] {
+            assert!(inside.source_failure().message.is_some());
+            assert_eq!(inside.source_failure().message_for_everyone(), None);
+        }
+    }
 }

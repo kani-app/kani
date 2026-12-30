@@ -325,8 +325,27 @@ endpoints:
       id: '!!invalid dsl !!'
       title: 'self.text()'
 "#,
-        "DSL parse failed",
+        "in \"!!invalid dsl !!\"",
     );
+}
+
+#[test]
+fn an_expression_that_cannot_be_used_names_its_field_and_the_problem() {
+    let yaml = r#"
+id: err-test
+name: ErrTest
+version: "0.1.0"
+base_url: "https://example.com"
+endpoints:
+  popular:
+    route: "/manga"
+    container: ".item"
+    fields:
+      id: 'self.attr("href")'
+      title: '{"a": "b"}'
+"#;
+    assert_invalid_containing(yaml, "popular.fields.title");
+    assert_invalid_containing(yaml, "in \"{\\\"a\\\": \\\"b\\\"}\"");
 }
 
 #[test]

@@ -58,6 +58,8 @@ export const test = base.extend({
     kani.site.state.slow = 0;
     kani.site.state.failPages.clear();
     kani.site.state.refuse.clear();
+    kani.site.state.noList.clear();
+    kani.site.state.blank.clear();
     await kani.admin.call('DELETE', '/downloads/active');
     if (errors.length > 0) throw new Error(`the page threw:\n${errors.join('\n')}`);
   },

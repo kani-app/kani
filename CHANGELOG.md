@@ -43,6 +43,12 @@ Kani uses [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Counts on tabs and buttons stay in place when the sidebar is collapsed.
+- A source whose page loads but matches nothing is reported as a problem instead of looking healthy and empty, and so is
+  a series whose chapters all disappeared. The empty answer is no longer remembered, so a source recovers with its site.
+- Source health says what failed last, why, and at which address, in the source's settings and in **Sources health**.
+- An address for a source that does not exist says so.
+- Checking an extension names both the field and the problem for every mistake in an expression.
+- Changing a source's preference can no longer leave results from the old setting behind.
 - Adding a series says what happened: that it was added, that it has no chapters yet and why, or why it failed, with a
   way to try again. After adding you can put it in categories there and then.
 - The warning about a similar series names the source of each copy, and Cancel gives the Add button back.

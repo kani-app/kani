@@ -13,6 +13,10 @@ pub struct SourceHealthRow {
     pub last_error_at: Option<String>,
     pub consecutive_error_count: i64,
     pub avg_response_ms: Option<f64>,
+    pub last_error_operation: Option<String>,
+    pub last_error_kind: Option<String>,
+    pub last_error_message: Option<String>,
+    pub last_error_address: Option<String>,
 }
 
 #[derive(Clone, Debug, sqlx::FromRow)]

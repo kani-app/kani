@@ -21,7 +21,7 @@ export function checkProblem({ reason, detail }, source) {
     case 'source_removed': return t('checks.source_removed', { source });
     case 'source_not_loaded': return t('checks.source_not_loaded', { source });
     case 'no_chapters': return t('checks.no_chapters', { source });
-    default: return t('checks.source_error', { source, detail: detail ?? '' });
+    default: return detail ? t('checks.source_error', { source, detail }) : t('checks.source_failed', { source });
   }
 }
 

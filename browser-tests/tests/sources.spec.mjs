@@ -153,3 +153,41 @@ test('a series that cannot be loaded offers to try again', async ({ page, kani }
   await page.getByRole('button', { name: 'Retry' }).click();
   await expect(page.getByRole('heading', { name: title.title, level: 1 })).toBeVisible();
 });
+
+test('a source that lists nothing, or is refused, says so where it is used and in its health', async ({ page, kani }) => {
+  const source = kani.sources.two;
+  const main = page.getByRole('main');
+  kani.site.state.blank.add('two');
+  await page.goto(`/source/${source}`);
+  await expect(main.getByText('The page loaded, but nothing on it matched.')).toBeVisible();
+  await page.goto('/settings?section=sources-health');
+  await expect(main.getByText('Popular series: The page loaded, but nothing on it matched.')).toBeVisible();
+
+  kani.site.state.blank.clear();
+  kani.site.state.refuse.add('two');
+  await page.goto(`/source/${source}`);
+  await expect(main.getByText(/Failed to load manga\./)).toBeVisible();
+  await page.goto('/settings?section=sources-health');
+  await expect(main.getByText(/Popular series: HTTP 403/)).toBeVisible();
+  await expect(main.getByText(/\/popular/)).toBeVisible();
+
+  kani.site.state.refuse.clear();
+  await page.goto(`/source/${source}`);
+  await expect(main.getByRole('link', { name: kani.site.titles[0].title }).first()).toBeVisible();
+  await page.goto('/settings?section=sources-health');
+  await expect(main.getByRole('cell', { name: 'shelf-two' })).toBeVisible();
+  await expect(main.getByText(/Popular series: HTTP 403/)).toHaveCount(0);
+});
+
+test('a source that does not exist says so', async ({ page }) => {
+  await page.route(/\/rest\/sources$/, async (route) => {
+    await expect(page.getByText('This source does not exist.')).toBeVisible();
+    await route.continue();
+  });
+  const listed = page.waitForResponse(/\/rest\/sources$/);
+  await page.goto('/source/999');
+  await expect(page.getByText('This source does not exist.')).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Popular' })).toHaveCount(0);
+  await (await listed).finished();
+  await page.waitForTimeout(200);
+});

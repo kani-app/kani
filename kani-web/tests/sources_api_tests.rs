@@ -491,3 +491,35 @@ async fn replacing_another_authors_source_answers_428_until_confirmed() {
     .await;
     assert_eq!(sources[0]["version"], "2.0.0");
 }
+
+#[tokio::test]
+async fn only_someone_who_manages_sources_sees_an_internal_failure() {
+    let (app, admin, state) = common::admin_app_with_state().await;
+    let source = kani_shared_test::insert_source(&state.db, "broken").await;
+    sqlx::query(
+        "INSERT INTO source_health (source_id, consecutive_error_count, last_error_kind, \
+             last_error_operation, last_error_message) \
+         VALUES (?, 1, 'internal', 'popular', 'a trap in the extension')",
+    )
+    .bind(source)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let (name, password) = common::create_regular_user(&state, "reader").await;
+    let reader = common::login(&app, name, password).await;
+
+    for (cookie, message) in [
+        (&admin, serde_json::json!("a trap in the extension")),
+        (&reader, serde_json::Value::Null),
+    ] {
+        let res = app
+            .clone()
+            .oneshot(authed_get("/rest/sources/health", cookie))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let rows = body_array(res).await;
+        assert_eq!(rows[0]["last_error_kind"], "internal");
+        assert_eq!(rows[0]["last_error_message"], message);
+    }
+}
