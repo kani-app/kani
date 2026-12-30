@@ -805,7 +805,7 @@ export async function init(container, { id }) {
       ></aside>
 
       <!-- Main panel -->
-      <div class="flex-1 min-w-0 flex flex-col page-col">
+      <div class="flex-1 min-w-0 flex flex-col page-col page-pane-beside-list">
 
         <div class="flex-1 max-w-page mx-auto w-full px-4 md:px-6 py-4 md:pt-6 md:pb-0 flex flex-col gap-4 page-col">
           <!-- Tab bar -->
