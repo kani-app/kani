@@ -95,7 +95,7 @@ test('a series links to its page on the site, in the same place in the library a
 });
 
 test('a failed add says why, and an add without chapters can be tried again', async ({ page, kani }) => {
-  const title = kani.site.titles[71];
+  const title = kani.unusedTitle();
   title.title = 'Quiet Arithmetic';
   const add = page.getByRole('button', { name: 'Add to Library' });
   await page.goto(`/source/${kani.sources.one}/manga/${title.id}`);
@@ -133,7 +133,7 @@ test('the warning about a similar series names its source, and can be cancelled'
 
 test('after adding, the series can be put in a category', async ({ page, kani }) => {
   await kani.admin.call('POST', '/categories', { name: 'Just added', sort_order: 9 });
-  const title = kani.site.titles[72];
+  const title = kani.unusedTitle();
   title.title = 'Forty Umbrellas';
   await page.goto(`/source/${kani.sources.one}/manga/${title.id}`);
   await page.getByRole('button', { name: 'Add to Library' }).click();
@@ -145,7 +145,7 @@ test('after adding, the series can be put in a category', async ({ page, kani })
 });
 
 test('a series that cannot be loaded offers to try again', async ({ page, kani }) => {
-  const title = kani.site.titles[73];
+  const title = kani.unusedTitle();
   await page.route(/\/rest\/sources\/\d+\/details\//, (route) => route.fulfill({ status: 502, json: { error: 'No answer.' } }));
   await page.goto(`/source/${kani.sources.one}/manga/${title.id}`);
   await expect(page.getByText('The series could not be loaded.')).toBeVisible();
