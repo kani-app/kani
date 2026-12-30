@@ -78,6 +78,7 @@ function ScanStep({ setup, error, onNext, onCancel }) {
           ${copied ? t('common.copied') : t('common.copy')}
         </button>
       </div>
+      <p class="text-sm text-text-muted">${t('totp.scan.opds')}</p>
       ${error && html`<div class="text-sm text-danger">${error}</div>`}
       <div class="flex gap-2 justify-end mt-2">
         <button type="button" class="btn-ghost btn-sm" onClick=${onCancel}>${t('common.cancel')}</button>

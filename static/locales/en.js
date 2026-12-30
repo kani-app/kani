@@ -932,6 +932,8 @@ export default {
   'totp.setup.start_failed': 'Failed to start setup',
   'totp.verify.wrong_code': 'Incorrect code — check your authenticator app',
   'totp.scan.desc': 'Scan the QR code below with your authenticator app (Google Authenticator, Authy, etc.), or enter the secret manually.',
+  'totp.scan.opds':
+    'Reader apps that sign in to OPDS with your password will need an OPDS token instead. Create one under Clients & API tokens.',
   'totp.scan.qr_alt': 'TOTP QR code',
   'totp.verify.desc': 'Enter the 6-digit code from your authenticator app to confirm setup.',
   'totp.codes.desc_bold': 'Save these backup codes in a safe place.',
@@ -1375,6 +1377,11 @@ export default {
   'auth.login.forgot_password': 'Forgot password?',
   'auth.login.no_account': "Don't have an account?",
   'auth.login.create': 'Create one',
+  'auth.login.code.subtitle': 'Two-factor authentication',
+  'auth.login.code': 'Code',
+  'auth.login.code.hint': 'Enter the 6-digit code from your authenticator app, or one of your backup codes.',
+  'auth.login.code.back': 'Use a different account',
+  'auth.login.error.code': 'That code is wrong or has already been used.',
   'auth.login.error.invalid': 'Invalid username or password.',
   'auth.login.error.unknown': 'Something went wrong. Please try again.',
 
@@ -1453,6 +1460,13 @@ export default {
   'accounts.user.reset_pw.message':
     'Send {username} a password-reset link by email? Their current password keeps working until they use it.',
   'accounts.user.reset_pw.sent': 'Reset link sent.',
+  'accounts.user.two_factor': 'Two-factor',
+  'accounts.user.two_factor.on': 'On',
+  'accounts.user.two_factor.off': 'Off',
+  'accounts.action.reset_totp': 'Reset two-factor',
+  'accounts.user.reset_totp.message':
+    'Switch off two-factor authentication for {username}? They can then sign in with only their password, and can set it up again.',
+  'accounts.user.reset_totp.done': 'Two-factor authentication is off for {username}.',
   'accounts.identity': 'Identity',
   'accounts.user.username': 'Username',
   'accounts.user.email': 'Email',
@@ -1845,7 +1859,7 @@ export default {
   'settings.security.totp.disable': 'Disable',
   'settings.security.totp.desc': 'Add an extra layer of security to your account',
   'settings.security.totp.setup': 'Set up',
-  'settings.security.totp.disable_prompt': 'Enter your TOTP code to disable two-factor authentication:',
+  'settings.security.totp.disable_prompt': 'Enter a code from your authenticator, or one of your backup codes, to switch off two-factor authentication:',
   'settings.security.totp.disable_error': 'Failed to disable TOTP: {msg}',
 
   'settings.server.admin.group': 'Admin actions',
@@ -2320,6 +2334,12 @@ export default {
   'library.restore.source_available': '✓ available',
   'library.restore.source_missing': '✗ not installed',
   'library.restore.merge_option': 'Merge (keep existing data, add new)',
+  'library.restore.replace_warning':
+    'Without merging, every series and everyone\'s reading history is deleted before the backup is restored.',
+  'library.restore.replace_title': 'Replace the library?',
+  'library.restore.replace_confirm':
+    'Every series and everyone\'s reading history will be deleted and replaced with what is in this backup. This cannot be undone.',
+  'library.restore.replace_btn': 'Delete and replace',
   'library.restore.import_manga': 'Import manga ({count})',
   'library.restore.import_categories': 'Import categories',
   'library.restore.import_download_rules': 'Import download rules',

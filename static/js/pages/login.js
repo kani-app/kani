@@ -14,6 +14,8 @@ const html = htm.bind(h);
 function LoginPage() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [needsCode, setNeedsCode] = useState(false);
   const [error, setError] = useState('');
   const [canRegister, setCanRegister] = useState(false);
   const [canReset, setCanReset] = useState(false);
@@ -31,6 +33,10 @@ function LoginPage() {
     getPasswordResetEnabled().then(d => setCanReset(!!d?.enabled)).catch(() => {});
   }, []);
 
+  useEffect(() => {
+    if (needsCode && !busy) document.getElementById('login-code')?.focus();
+  }, [needsCode, busy]);
+
   const submit = (/** @type {Event} */ e) => {
     e.preventDefault();
     run(async () => {
@@ -42,7 +48,7 @@ function LoginPage() {
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username, password }),
+          body: JSON.stringify(needsCode ? { username, password, code } : { username, password }),
           signal: ctrl.signal,
         });
         if (res.ok) {
@@ -50,6 +56,13 @@ function LoginPage() {
           return;
         }
         const data = await res.json().catch(() => ({}));
+        if (res.status === 401 && data.code_required) {
+          setCode('');
+          if (needsCode) setError(t('auth.login.error.code'));
+          else setNeedsCode(true);
+          return;
+        }
+        if (res.status === 401) setNeedsCode(false);
         setError(res.status === 401
           ? t('auth.login.error.invalid')
           : (data.error ?? t('auth.login.error.unknown')));
@@ -62,6 +75,38 @@ function LoginPage() {
       }
     });
   };
+
+  const startOver = () => {
+    setNeedsCode(false);
+    setCode('');
+    setPassword('');
+    setError('');
+  };
+
+  if (needsCode) return html`
+    <${AuthCard} title="Kani" subtitle=${t('auth.login.code.subtitle')}>
+      <${AuthError} message=${error} id="login-error" />
+      <form class="flex flex-col gap-4" novalidate onSubmit=${submit}>
+        <${AuthField}
+          key="login-code"
+          id="login-code"
+          label=${t('auth.login.code')}
+          value=${code}
+          onInput=${setCode}
+          autocomplete="one-time-code"
+          required=${true}
+          describedBy="login-code-hint login-error"
+        />
+        <p id="login-code-hint" class="text-sm text-text-muted">${t('auth.login.code.hint')}</p>
+        <button type="submit" class="btn-primary w-full h-11 mt-2" disabled=${busy || !code.trim()}>
+          ${busy ? t('auth.login.submitting') : t('auth.login.submit')}
+        </button>
+      </form>
+      <p class="text-center text-sm text-text-muted">
+        <button type="button" class="touch-min-h text-text-muted underline hover:text-text" onClick=${startOver}>${t('auth.login.code.back')}</button>
+      </p>
+    </${AuthCard}>
+  `;
 
   return html`
     <${AuthCard} title="Kani" subtitle=${t('auth.login.subtitle')}>

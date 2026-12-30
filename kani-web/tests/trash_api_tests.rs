@@ -54,35 +54,59 @@ async fn purge_trash_all_returns_200_for_authed_user() {
 }
 
 #[tokio::test]
-async fn purge_trash_all_returns_200_for_regular_user() {
+async fn only_an_administrator_can_empty_the_trash_but_anyone_can_restore_from_it() {
     let state = test_state().await;
+    let (admin, admin_password) = create_admin(&state).await;
     let (username, password) = create_regular_user(&state, "bob").await;
-    let app = build_test_app(state).await;
+    let source_id = insert_source(&state.service.db, "test-src").await;
+    let mut ids = Vec::new();
+    for name in ["m1", "m2", "m3"] {
+        let id = insert_manga(&state.service.db, source_id, name, name).await;
+        state
+            .service
+            .trash_manga(id, kani_app::ids::UserId(1))
+            .await
+            .unwrap();
+        ids.push(id.0);
+    }
+    let app = build_test_app(state.clone()).await;
     let cookie = common::login(&app, username, password).await;
+    let admin_cookie = common::login(&app, admin, admin_password).await;
+    let one = format!("/rest/trash/{}", ids[0]);
+    let left = async || -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM manga")
+            .fetch_one(&state.db)
+            .await
+            .unwrap()
+    };
 
+    for uri in ["/rest/trash", one.as_str()] {
+        let res = app
+            .clone()
+            .oneshot(authed_delete(uri, &cookie))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN, "{uri}");
+    }
+    assert_eq!(left().await, 3);
+
+    let restore = format!("/rest/manga/{}/untrash", ids[2]);
     let res = app
-        .oneshot(authed_delete("/rest/trash", &cookie))
+        .clone()
+        .oneshot(authed_post(&restore, &cookie, json!({})))
         .await
         .unwrap();
+    assert!(res.status().is_success(), "{}", res.status());
 
-    assert_eq!(res.status(), StatusCode::OK);
-    let body = body_json(res).await;
-    assert_eq!(body["purged"], 0);
-}
-
-#[tokio::test]
-async fn purge_trash_one_returns_404_for_regular_user_missing_id() {
-    let state = test_state().await;
-    let (username, password) = create_regular_user(&state, "carol").await;
-    let app = build_test_app(state).await;
-    let cookie = common::login(&app, username, password).await;
-
-    let res = app
-        .oneshot(authed_delete("/rest/trash/999999", &cookie))
-        .await
-        .unwrap();
-
-    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    for (uri, expected) in [(one.as_str(), 2), ("/rest/trash", 1)] {
+        let res = app
+            .clone()
+            .oneshot(authed_delete(uri, &admin_cookie))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "{uri}");
+        assert_eq!(left().await, expected, "{uri}");
+    }
 }
 
 #[tokio::test]

@@ -37,6 +37,7 @@ pub fn router() -> Router<AppState> {
             "/admin/users/{id}/password-reset",
             post(admin_trigger_password_reset_handler),
         )
+        .route("/admin/users/{id}/totp", delete(admin_reset_totp))
         .route(
             "/admin/credentials/status",
             get(get_credential_encryption_status_handler),
@@ -720,6 +721,39 @@ pub(super) async fn admin_send_test_email(
         .await
         .map_err(AppError::EmailError)?;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[utoipa::path(
+    delete, path = "/rest/admin/users/{id}/totp",
+    params(("id" = i64, Path, description = "User ID")),
+    responses(
+        (status = 204, description = "Two-factor authentication switched off for the user"),
+        (status = 401, description = "Not authenticated"),
+        (status = 403, description = "Admin permission required"),
+        (status = 404, description = "User not found, or two-factor authentication is not on"),
+    ),
+    security(("session" = [])),
+    tag = "admin"
+)]
+pub(super) async fn admin_reset_totp(
+    AuthGuard(admin, _): AuthGuard<crate::permissions::guards::UserManage>,
+    State(state): State<AppState>,
+    Path(user_id): Path<UserId>,
+) -> Result<impl IntoResponse, AppError> {
+    if !state.reset_totp(user_id).await? {
+        return Err(AppError::NotFound(
+            "Two-factor authentication is not on for this user".into(),
+        ));
+    }
+    state
+        .audit(
+            Some(admin.id),
+            "admin.user.totp_reset",
+            None,
+            Some(json!({ "user_id": user_id })),
+        )
+        .await;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(

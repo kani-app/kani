@@ -51,7 +51,26 @@ origin directly can claim to be Cloudflare.
 ## Accounts, sessions, and two-factor authentication
 
 Users manage passwords, active sessions, TOTP, and backup codes under the Account and Security
-settings sections. Backup codes are shown once. Regenerating them invalidates the previous set.
+settings sections. Two-factor authentication is off until a user switches it on by entering a working
+code from their authenticator app. From then on, signing in needs a code as well as the password. A
+backup code works in place of an authenticator code, once. Backup codes are shown once. Regenerating
+them invalidates the previous set.
+
+OPDS readers cannot enter a code, so OPDS refuses the password of a user with two-factor
+authentication. Give the reader an OPDS token instead, as described under
+[API and OPDS tokens](#api-and-opds-tokens).
+
+A user who has lost both their authenticator and their backup codes has two ways back in:
+
+- An administrator opens **Accounts**, selects the user, and chooses **Reset two-factor**.
+- Someone with access to the server runs `kani-web --reset-two-factor USERNAME` with the same
+  `KANI_DATA_DIR` as the server. In Docker, run it as Kani's own user:
+
+  ```bash
+  docker exec -u kani kani /app/kani-web --reset-two-factor USERNAME
+  ```
+
+Both switch two-factor authentication off for that user, who can then set it up again.
 
 Changing session-timeout settings requires a server restart. Logging out everywhere or revoking a
 specific session is the immediate response to a suspected session compromise.

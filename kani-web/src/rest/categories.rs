@@ -164,6 +164,7 @@ mod tests {
             email: "stub@test.com".into(),
             is_active: true,
             created_at: None,
+            totp_enabled: None,
             roles: vec![],
             password_hash: String::new(),
             change_id: vec![],

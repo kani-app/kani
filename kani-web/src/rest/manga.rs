@@ -200,7 +200,7 @@ pub(super) async fn list_trash_handler(
     tag = "library"
 )]
 pub(super) async fn purge_trash_one_handler(
-    AuthGuard(user, _): AuthGuard<crate::permissions::guards::LibraryDelete>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::ServerManage>,
     State(svc): State<Arc<dyn MangaDomain>>,
     Path(id): Path<MangaId>,
 ) -> Result<impl IntoResponse, AppError> {
@@ -219,7 +219,7 @@ pub(super) async fn purge_trash_one_handler(
     tag = "library"
 )]
 pub(super) async fn purge_trash_all_handler(
-    _: AuthGuard<crate::permissions::guards::LibraryDelete>,
+    _: AuthGuard<crate::permissions::guards::ServerManage>,
     State(svc): State<Arc<dyn MangaDomain>>,
 ) -> Result<impl IntoResponse, AppError> {
     let purged = svc.purge_all_trash().await?;
@@ -1287,6 +1287,7 @@ mod tests {
             email: "test@example.com".into(),
             is_active: true,
             created_at: None,
+            totp_enabled: None,
             roles: vec![],
             password_hash: String::new(),
             change_id: vec![],

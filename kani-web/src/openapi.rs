@@ -346,6 +346,7 @@ impl Modify for StabilityAddon {
         crate::rest::admin::stop_scan,
         crate::rest::admin::admin_send_test_email,
         crate::rest::admin::admin_trigger_password_reset_handler,
+        crate::rest::admin::admin_reset_totp,
         crate::rest::admin::get_credential_encryption_status_handler,
         crate::rest::admin::migrate_credentials_handler,
         crate::rest::admin::admin_logs,

@@ -46,6 +46,8 @@ pub struct User {
     /// the session/auth paths leave it `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub totp_enabled: Option<bool>,
 
     /// Never serialised to the client.
     #[serde(skip)]
@@ -122,6 +124,7 @@ impl AuthBackend {
             change_id: row.change_id,
             is_active: row.is_active,
             created_at: None,
+            totp_enabled: None,
             roles,
         }))
     }
@@ -164,6 +167,7 @@ impl AuthBackend {
             change_id: row.change_id,
             is_active: row.is_active,
             created_at: None,
+            totp_enabled: None,
             roles,
         }))
     }
@@ -327,6 +331,7 @@ impl AuthBackend {
             change_id: Vec<u8>,
             is_active: bool,
             created_at: Option<Option<String>>,
+            totp_enabled: bool,
             roles_csv: Option<Option<String>>,
         }
 
@@ -339,6 +344,8 @@ impl AuthBackend {
                       u.change_id    as "change_id: Vec<u8>",
                       u.is_active    as "is_active: bool",
                       strftime('%Y-%m-%dT%H:%M:%SZ', u.created_at) as "created_at: Option<String>",
+                      EXISTS(SELECT 1 FROM user_totp t
+                             WHERE t.user_id = u.id AND t.verified_at IS NOT NULL) as "totp_enabled!: bool",
                       GROUP_CONCAT(ur.role_slug) as "roles_csv: Option<String>"
                FROM users u
                LEFT JOIN user_roles ur ON ur.user_id = u.id
@@ -364,6 +371,7 @@ impl AuthBackend {
                     change_id: row.change_id,
                     is_active: row.is_active,
                     created_at: row.created_at.flatten(),
+                    totp_enabled: Some(row.totp_enabled),
                     roles,
                 }
             })

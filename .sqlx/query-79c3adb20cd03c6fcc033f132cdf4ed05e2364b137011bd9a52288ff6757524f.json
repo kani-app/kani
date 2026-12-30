@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO user_chapter_tracking (user_id, chapter_id, is_read, last_page_read) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, chapter_id) DO UPDATE SET is_read = MAX(is_read, excluded.is_read), last_page_read = MAX(last_page_read, excluded.last_page_read)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "79c3adb20cd03c6fcc033f132cdf4ed05e2364b137011bd9a52288ff6757524f"
+}

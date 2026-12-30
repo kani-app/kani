@@ -139,7 +139,8 @@ impl AppService {
                 "INSERT INTO user_chapter_tracking \
                  (user_id, chapter_id, is_read, last_page_read) VALUES (?, ?, ?, ?) \
                  ON CONFLICT(user_id, chapter_id) DO UPDATE SET \
-                 is_read = excluded.is_read, last_page_read = excluded.last_page_read",
+                 is_read = MAX(is_read, excluded.is_read), \
+                 last_page_read = MAX(last_page_read, excluded.last_page_read)",
                 user_id,
                 id,
                 is_read,

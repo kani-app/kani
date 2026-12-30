@@ -460,7 +460,7 @@ async fn opds_authenticate(
         password: secrecy::Secret::new(password.to_owned()),
     };
     let user = backend.authenticate(creds).await.ok()??;
-    if !user.is_active {
+    if !user.is_active || state.service.is_totp_enabled(user.id).await.unwrap_or(true) {
         return None;
     }
     Some(OpdsIdentity {

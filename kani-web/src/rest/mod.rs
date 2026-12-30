@@ -152,6 +152,65 @@ const MAX_TACHI_BYTES: usize = 50 * 1024 * 1024;
 /// An invalid explicit bearer token never falls back to session authentication.
 pub(crate) struct AuthGuard<P: AuthRequirement>(pub crate::auth::User, pub PhantomData<P>);
 
+/// The permissions a request may exercise, for handlers whose requirement depends on the body.
+pub(crate) struct Granted {
+    user: crate::auth::User,
+    token_scopes: Option<Vec<crate::permissions::Permission>>,
+    backend: crate::auth::AuthBackend,
+}
+
+impl Granted {
+    pub(crate) async fn allows(&self, perm: crate::permissions::Permission) -> bool {
+        if let Some(scopes) = &self.token_scopes {
+            return scopes.contains(&perm);
+        }
+        self.backend
+            .has_perm(&self.user, perm)
+            .await
+            .unwrap_or(false)
+    }
+}
+
+impl<S> axum::extract::FromRequestParts<S> for Granted
+where
+    S: Send + Sync,
+    AppState: axum::extract::FromRef<S>,
+{
+    type Rejection = AppError;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let AuthGuard(user, _) =
+            AuthGuard::<crate::permissions::IsAuthenticated>::from_request_parts(parts, state)
+                .await?;
+        let app_state = AppState::from_ref(state);
+        let token_scopes = match parts
+            .headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+        {
+            Some(raw) => Some(
+                app_state
+                    .service
+                    .authenticate_api_token(raw)
+                    .await
+                    .map_err(|e| AppError::InternalServerError(e.to_string()))?
+                    .ok_or_else(|| AppError::Unauthorized("Invalid API token".into()))?
+                    .scopes,
+            ),
+            None => None,
+        };
+        Ok(Self {
+            user,
+            token_scopes,
+            backend: crate::auth::AuthBackend::new(app_state.service.db.clone()),
+        })
+    }
+}
+
 impl<S, P> axum::extract::FromRequestParts<S> for AuthGuard<P>
 where
     S: Send + Sync,

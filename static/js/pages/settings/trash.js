@@ -4,6 +4,7 @@ import { h } from 'preact';
 import { useState, useEffect, useCallback } from 'preact/hooks';
 import htm from 'htm';
 import * as api from '../../api.js';
+import { hasPermission } from '../../session.js';
 import { iconTrash } from '../../icons.js';
 import { t } from '../../i18n.js';
 import { showToast, showApiError } from '../../components/toast.js';
@@ -24,6 +25,7 @@ export function TrashSection() {
     }),
   );
   const emptyBusy = useBusy();
+  const canPurge = hasPermission('server:manage');
 
   const load = useCallback(async () => {
     setState((s) => ({ ...s, status: 'loading' }));
@@ -98,14 +100,14 @@ export function TrashSection() {
     <${SettingsGroup}>
       <div class="detail-card-head">
         <span>${n === 1 ? t('trash.count.one', { n }) : t('trash.count.other', { n })}</span>
-        <button
+        ${canPurge && html`<button
           type="button"
           class="btn-danger btn-sm"
           disabled=${emptyBusy.busy}
           onClick=${onEmptyAll}
         >
           ${t('trash.action.empty')}
-        </button>
+        </button>`}
       </div>
       <div class="divide-y divide-border-subtle">
         ${state.items.map(
@@ -122,14 +124,14 @@ export function TrashSection() {
               >
                 ${t('trash.action.restore')}
               </button>
-              <button
+              ${canPurge && html`<button
                 type="button"
                 class="btn-icon text-danger shrink-0"
                 aria-label=${t('trash.action.purge')}
                 onClick=${() => onPurge(m)}
               >
                 ${html([iconTrash])}
-              </button>
+              </button>`}
             </div>
           `,
         )}

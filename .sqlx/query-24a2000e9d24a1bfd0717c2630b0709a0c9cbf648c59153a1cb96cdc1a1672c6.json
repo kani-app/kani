@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT source_manga_id FROM manga WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "source_manga_id",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "24a2000e9d24a1bfd0717c2630b0709a0c9cbf648c59153a1cb96cdc1a1672c6"
+}

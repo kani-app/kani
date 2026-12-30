@@ -506,3 +506,108 @@ async fn restoring_progress_only_reaches_manga_already_in_the_library() {
         "a progress-only restore must reach the library that is already there"
     );
 }
+
+#[tokio::test]
+async fn a_restore_brings_back_every_series_however_alike_their_titles() {
+    let svc = test_service().await;
+    let one = insert_source(&svc.db, "one").await;
+    let two = insert_source(&svc.db, "two").await;
+    for (source, id, title) in [
+        (one, "a", "Solo Leveling"),
+        (one, "b", "Solo Leveling!"),
+        (one, "c", "Solo Leveling Side Story"),
+        (two, "a", "Solo Leveling"),
+    ] {
+        insert_manga(&svc.db, source, id, title).await;
+    }
+    let zip = svc.export_backup(UserId(1), false, None).await.unwrap();
+
+    for merge in [false, true] {
+        let opts = RestoreOptions {
+            merge,
+            ..RestoreOptions::default()
+        };
+        let result = svc
+            .restore_backup(UserId(1), &zip, opts, None)
+            .await
+            .unwrap();
+        assert_eq!(result.imported_manga, 4, "merge={merge}");
+        assert_eq!(result.pending_imports_added, 0, "merge={merge}");
+        let manga: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM manga")
+            .fetch_one(&svc.db)
+            .await
+            .unwrap();
+        assert_eq!(manga, 4, "merge={merge}");
+    }
+
+    sqlx::query("DELETE FROM manga WHERE source_manga_id = 'b'")
+        .execute(&svc.db)
+        .await
+        .unwrap();
+    let opts = RestoreOptions {
+        merge: true,
+        ..RestoreOptions::default()
+    };
+    svc.restore_backup(UserId(1), &zip, opts, None)
+        .await
+        .unwrap();
+    let back: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM manga WHERE source_manga_id = 'b'")
+        .fetch_one(&svc.db)
+        .await
+        .unwrap();
+    assert_eq!(
+        back, 1,
+        "a title match must not stand in for a series that is itself in the backup"
+    );
+}
+
+#[tokio::test]
+async fn merging_an_older_backup_never_takes_progress_away() {
+    let svc = test_service().await;
+    let uid = insert_user(&svc.db, "reader").await;
+    let src = insert_source(&svc.db, "src").await;
+    let manga = insert_manga(&svc.db, src, "m1", "Dragon Ball").await;
+    let mut chapters = Vec::new();
+    for (id, number, read, page) in [("c1", 1.0, false, 3), ("c2", 2.0, true, 9)] {
+        let ch = common::insert_chapter(&svc.db, manga, id, number).await;
+        sqlx::query(
+            "INSERT INTO user_chapter_tracking (user_id, chapter_id, is_read, last_page_read) \
+             VALUES (?, ?, ?, ?)",
+        )
+        .bind(uid)
+        .bind(ch.0)
+        .bind(read)
+        .bind(page)
+        .execute(&svc.db)
+        .await
+        .unwrap();
+        chapters.push(ch.0);
+    }
+    let zip = svc.export_backup(uid, true, None).await.unwrap();
+    for (chapter, read, page) in [(chapters[0], true, 12), (chapters[1], false, 0)] {
+        sqlx::query(
+            "UPDATE user_chapter_tracking SET is_read = ?, last_page_read = ? WHERE chapter_id = ?",
+        )
+        .bind(read)
+        .bind(page)
+        .bind(chapter)
+        .execute(&svc.db)
+        .await
+        .unwrap();
+    }
+
+    let opts = RestoreOptions {
+        merge: true,
+        import_chapter_progress: true,
+        ..RestoreOptions::default()
+    };
+    svc.restore_backup(uid, &zip, opts, None).await.unwrap();
+
+    let rows: Vec<(bool, i64)> = sqlx::query_as(
+        "SELECT is_read, last_page_read FROM user_chapter_tracking ORDER BY chapter_id",
+    )
+    .fetch_all(&svc.db)
+    .await
+    .unwrap();
+    assert_eq!(rows, [(true, 12), (true, 9)]);
+}
