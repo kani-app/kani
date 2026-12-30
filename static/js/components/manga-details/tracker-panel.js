@@ -8,6 +8,9 @@ import { t } from '../../i18n.js';
 import { getState, setState } from '../../ui-state.js';
 import { formatRelativeTime } from '../../utils.js';
 import { showAlert } from '../modal.js';
+import { showApiError } from '../toast.js';
+import { iconX } from '../../icons.js';
+import { Icon } from '../icon.js';
 import { ManageRow } from './manage-row.js';
 import { Select } from '../form/select.js';
 import { NumberInput } from '../form/number-input.js';
@@ -52,9 +55,15 @@ function InternalTrackingCard({ dbId }) {
     if (scoreTimerRef.current) clearTimeout(scoreTimerRef.current);
     scoreTimerRef.current = setTimeout(() => {
       if (!isNaN(val) && val >= 0 && val <= 10) {
-        api.setMangaTracking(dbId, { score: val }).catch(() => {});
+        api.setMangaTracking(dbId, { score: val }).catch(showApiError);
       }
     }, 800);
+  }
+
+  function clearScore() {
+    if (scoreTimerRef.current) clearTimeout(scoreTimerRef.current);
+    setScore('');
+    api.setMangaTracking(dbId, { score: null }).catch(showApiError);
   }
 
   async function handleNotifyChange(e) {
@@ -79,7 +88,7 @@ function InternalTrackingCard({ dbId }) {
       }
     }
     setNotify(val);
-    api.setMangaTracking(dbId, { notify_new_chapters: val }).catch(() => {});
+    api.setMangaTracking(dbId, { notify_new_chapters: val }).catch(showApiError);
     const prefs = new Map(getState('mangaNotifyPrefs'));
     prefs.set(dbId, val);
     setState('mangaNotifyPrefs', prefs);
@@ -106,7 +115,7 @@ function InternalTrackingCard({ dbId }) {
           <input type="checkbox" class="kani-toggle__input" checked=${trackingEnabled} onChange=${e => {
             const val = /** @type {HTMLInputElement} */ (e.target).checked;
             setTrackingEnabled(val);
-            api.setMangaTracking(dbId, { tracking_enabled: val }).catch(() => {});
+            api.setMangaTracking(dbId, { tracking_enabled: val }).catch(showApiError);
           }} />
           <span class="kani-toggle__track"></span>
         </label>
@@ -120,19 +129,25 @@ function InternalTrackingCard({ dbId }) {
           ariaLabel=${t('manga.tracker.status')}
           onChange=${(/** @type {string} */ val) => {
             setStatus(val);
-            api.setMangaTracking(dbId, val ? { status: val } : { status: null }).catch(() => {});
+            api.setMangaTracking(dbId, { status: val || null }).catch(showApiError);
           }}
         />
       <//>
 
       <${ManageRow} label=${t('manga.tracker.score')} desc=${t('manga.tracker.score.desc')}>
-        <${NumberInput}
-          class="shrink-0"
-          value=${score}
-          min=${0} max=${10} step=${0.5}
-          ariaLabel=${t('manga.tracker.score')}
-          onChange=${handleScoreChange}
-        />
+        <div class="flex items-center gap-1 shrink-0">
+          ${score !== '' && html`
+            <button type="button" class="btn-icon" aria-label=${t('manga.tracker.score.clear')} onClick=${clearScore}>
+              <${Icon} svg=${iconX} />
+            </button>
+          `}
+          <${NumberInput}
+            value=${score}
+            min=${0} max=${10} step=${0.5}
+            ariaLabel=${t('manga.tracker.score')}
+            onChange=${handleScoreChange}
+          />
+        </div>
       <//>
 
       <${ManageRow} label=${t('manga.tracker.progress')} desc=${t('manga.tracker.progress.desc')}>

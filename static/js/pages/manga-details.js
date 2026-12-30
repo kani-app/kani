@@ -26,6 +26,7 @@ import { iconDocument, iconX} from '../icons.js';
 import { getCachedChapterIds, onChapterCached } from '../offline.js';
 import { mountMangaHeader } from '../components/manga-details/manga-header.js';
 import { mountLibrarySettingsPanel } from '../components/manga-details/library-settings-panel.js';
+import { mountNotes } from '../components/manga-details/notes-panel.js';
 import { mountMetadataPanel } from '../components/manga-details/metadata-panel.js';
 import { mountTrackerPanel } from '../components/manga-details/tracker-panel.js';
 import { mountVolumesPanel } from '../components/manga-details/volumes-panel.js';
@@ -82,6 +83,7 @@ let _existingDbId = /** @type {number|null} */ (null);
 let _autoScan = false;
 let _mangaData = /** @type {any} */ (null);
 /** @type {(() => void)|null} */ let _paintDetails = null;
+/** @type {(() => void)|null} */ let _unmountNotes = null;
 /** @type {((tab: string) => any)|null} */ let _switchTab = null;
 let _scanlatorMode = 'priority';
 let _downloadAllPreferredOnly = true;
@@ -597,6 +599,8 @@ function _renderTabs(wrap) {
   wrap.appendChild(tabContent);
 
   function switchTab(/** @type {string} */ tab) {
+    _unmountNotes?.();
+    _unmountNotes = null;
     _activeTab = tab;
     _chapterFetch++;
     tabsHandle.update(tab);
@@ -722,38 +726,22 @@ async function _renderManageTab(contentEl) {
   }
 
 
-  if (hasPermission('library:manage')) {
+  if (_isLocal) {
     const notesSection = document.createElement('div');
     notesSection.className = 'flex flex-col gap-3';
-    notesSection.appendChild(mkSectionHeader(t('manga.details.notes.section'), t('manga.details.notes.section.desc')));
+    notesSection.appendChild(mkSectionHeader(t('manga.details.notes.section')));
     const notesCard = mkCard();
-    const notesArea = document.createElement('textarea');
-    notesArea.className = 'input w-full text-sm resize-y min-h-24 p-3';
-    notesArea.placeholder = t('manga.details.notes.placeholder');
-    notesArea.value = _mangaData?.notes ?? '';
-    let _notesSaveTimer = /** @type {ReturnType<typeof setTimeout>|null} */ (null);
-    const notesSaveStatus = document.createElement('span');
-    notesSaveStatus.className = 'text-xs text-muted mt-1 hidden';
-    notesArea.addEventListener('input', () => {
-      if (_notesSaveTimer) clearTimeout(_notesSaveTimer);
-      _notesSaveTimer = setTimeout(async () => {
-        try {
-          await api.updateMangaNotes(_dbId, notesArea.value);
-          notesSaveStatus.textContent = t('manga.details.notes.saved');
-          notesSaveStatus.classList.remove('hidden', 'text-error');
-          notesSaveStatus.classList.add('text-success');
-          setTimeout(() => notesSaveStatus.classList.add('hidden'), 2000);
-        } catch {
-          notesSaveStatus.textContent = t('manga.details.notes.failed');
-          notesSaveStatus.classList.remove('hidden', 'text-success');
-          notesSaveStatus.classList.add('text-error');
-        }
-      }, 500);
-    });
     const notesWrap = document.createElement('div');
     notesWrap.className = 'flex flex-col gap-1 px-4 py-3';
-    notesWrap.appendChild(notesArea);
-    notesWrap.appendChild(notesSaveStatus);
+    const notesHost = document.createElement('div');
+    notesHost.className = 'flex flex-col gap-1';
+    notesWrap.appendChild(notesHost);
+    const dbId = _dbId;
+    _unmountNotes = mountNotes(notesHost, {
+      dbId,
+      note: _mangaData?.notes ?? '',
+      onSaved: (note) => { if (_dbId === dbId && _mangaData) _mangaData.notes = note; },
+    });
 
     if (_chapterNotes.length > 0) {
       const chapNotesDiv = document.createElement('div');
@@ -1661,6 +1649,8 @@ export function destroy(container) {
   _destroyHeader = null;
   _paintDetails = null;
   _switchTab = null;
+  _unmountNotes?.();
+  _unmountNotes = null;
   if (_chapterResizeListener) { window.removeEventListener('resize', _chapterResizeListener); _chapterResizeListener = null; }
   if (_manageResizeListener) { window.removeEventListener('resize', _manageResizeListener); _manageResizeListener = null; }
   if (_listContainerEl) { render(null, _listContainerEl); _listContainerEl = null; }

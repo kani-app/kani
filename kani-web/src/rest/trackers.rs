@@ -67,11 +67,13 @@ pub(super) async fn set_manga_tracking_handler(
     Path(manga_id): Path<MangaId>,
     Json(body): Json<SetMangaTrackingRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    if let Some(status) = body.status {
-        svc.set_manga_status(user.id, manga_id, status).await?;
+    if !body.status.is_keep() {
+        svc.set_manga_status(user.id, manga_id, body.status.value().copied())
+            .await?;
     }
-    if let Some(score) = body.score {
-        svc.set_manga_score(user.id, manga_id, score).await?;
+    if !body.score.is_keep() {
+        svc.set_manga_score(user.id, manga_id, body.score.value().copied())
+            .await?;
     }
     if let Some(enabled) = body.tracking_enabled {
         svc.set_manga_tracking_enabled(user.id, manga_id, enabled)
@@ -539,7 +541,7 @@ mod tests {
             &self,
             _user_id: UserId,
             _manga_id: MangaId,
-            _status: MangaTrackingStatus,
+            _status: Option<MangaTrackingStatus>,
         ) -> kani_app::error::Result<()> {
             unimplemented!()
         }
@@ -547,7 +549,7 @@ mod tests {
             &self,
             _user_id: UserId,
             _manga_id: MangaId,
-            _score: f64,
+            _score: Option<f64>,
         ) -> kani_app::error::Result<()> {
             unimplemented!()
         }

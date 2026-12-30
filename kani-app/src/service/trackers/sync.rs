@@ -110,14 +110,14 @@ impl AppService {
                 && local.status.is_none()
                 && let Some(s) = remote.status
             {
-                self.set_manga_status(user_id, manga_id, s).await?;
+                self.set_manga_status(user_id, manga_id, Some(s)).await?;
             }
 
             if remote.score.is_some()
                 && local.score.is_none()
                 && let Some(s) = remote.score
             {
-                self.set_manga_score(user_id, manga_id, s).await?;
+                self.set_manga_score(user_id, manga_id, Some(s)).await?;
             }
 
             if remote.chapters_read > local.chapters_read {

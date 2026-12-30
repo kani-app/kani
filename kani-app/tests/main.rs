@@ -36,6 +36,7 @@ mod mihon_import_tests;
 mod opds_pse_tests;
 mod page_cache_coherence_tests;
 mod path_migration_tests;
+mod personal_tests;
 mod progress_tests;
 mod quality_tests;
 mod reader_prefs_tests;

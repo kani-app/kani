@@ -30,6 +30,7 @@ impl AppService {
                 "Chapter {chapter_id} not found"
             )));
         }
+        let mut tx = self.db.begin().await?;
         sqlx::query(
             r#"INSERT INTO user_chapter_tracking (user_id, chapter_id, last_page_read, is_read, last_read_at)
                VALUES (?1, ?2, ?3,
@@ -43,8 +44,18 @@ impl AppService {
         .bind(user_id)
         .bind(chapter_id)
         .bind(page)
-        .execute(&self.db)
+        .execute(&mut *tx)
         .await?;
+        sqlx::query!(
+            "INSERT INTO user_manga_tracking (user_id, manga_id, status)
+             SELECT ?1, manga_id, 0 FROM chapters WHERE id = ?2
+             ON CONFLICT (user_id, manga_id) DO UPDATE SET status = 0 WHERE status IS NULL",
+            user_id,
+            chapter_id
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
         self.cache.invalidate_stats(user_id);
         Ok(())
     }
@@ -85,9 +96,9 @@ impl AppService {
         &self,
         user_id: UserId,
         manga_id: MangaId,
-        status: kani_shared::types::MangaTrackingStatus,
+        status: Option<kani_shared::types::MangaTrackingStatus>,
     ) -> Result<()> {
-        let status_int = status as i64;
+        let status_int = status.map(|s| s as i64);
 
         sqlx::query!(
             r#"
@@ -285,31 +296,29 @@ impl AppService {
         .fetch_one(&self.db_read)
         .await?;
 
+        let default_enabled = self.settings.read().await.default_tracking_enabled;
         let (status, score, tracking_enabled, notify_new_chapters, reading_direction, reader_prefs) =
             match tracking {
                 Some(row) => {
                     let status = match row.status {
-                        0 => Some(kani_shared::types::MangaTrackingStatus::Reading),
-                        1 => Some(kani_shared::types::MangaTrackingStatus::OnHold),
-                        2 => Some(kani_shared::types::MangaTrackingStatus::Dropped),
-                        3 => Some(kani_shared::types::MangaTrackingStatus::PlanToRead),
-                        4 => Some(kani_shared::types::MangaTrackingStatus::Completed),
-                        5 => Some(kani_shared::types::MangaTrackingStatus::Rereading),
+                        Some(0) => Some(kani_shared::types::MangaTrackingStatus::Reading),
+                        Some(1) => Some(kani_shared::types::MangaTrackingStatus::OnHold),
+                        Some(2) => Some(kani_shared::types::MangaTrackingStatus::Dropped),
+                        Some(3) => Some(kani_shared::types::MangaTrackingStatus::PlanToRead),
+                        Some(4) => Some(kani_shared::types::MangaTrackingStatus::Completed),
+                        Some(5) => Some(kani_shared::types::MangaTrackingStatus::Rereading),
                         _ => None,
                     };
                     (
                         status,
                         row.score,
-                        row.tracking_enabled,
+                        row.tracking_enabled.unwrap_or(default_enabled),
                         row.notify_new_chapters.unwrap_or(true),
                         row.reading_direction,
                         row.reader_prefs,
                     )
                 }
-                None => {
-                    let default = self.settings.read().await.default_tracking_enabled;
-                    (None, None, default, true, None, None)
-                }
+                None => (None, None, default_enabled, true, None, None),
             };
 
         Ok(kani_shared::types::MangaTracking {
@@ -328,7 +337,7 @@ impl AppService {
         &self,
         user_id: UserId,
         manga_id: MangaId,
-        score: f64,
+        score: Option<f64>,
     ) -> Result<()> {
         sqlx::query!(
             r#"
@@ -535,6 +544,58 @@ impl AppService {
         .execute(&self.db)
         .await?;
         Ok(true)
+    }
+
+    pub async fn get_manga_note(
+        &self,
+        user_id: UserId,
+        manga_id: MangaId,
+    ) -> Result<Option<String>> {
+        let note = sqlx::query_scalar!(
+            "SELECT note FROM user_manga_notes WHERE user_id = ? AND manga_id = ?",
+            user_id,
+            manga_id,
+        )
+        .fetch_optional(&self.db_read)
+        .await?;
+        Ok(note)
+    }
+
+    pub async fn update_manga_notes(
+        &self,
+        user_id: UserId,
+        manga_id: MangaId,
+        notes: Option<String>,
+    ) -> Result<()> {
+        match notes.filter(|note| !note.trim().is_empty()) {
+            Some(note) => {
+                let saved = sqlx::query!(
+                    "INSERT INTO user_manga_notes (user_id, manga_id, note)
+                     SELECT ?, id, ? FROM manga WHERE id = ?
+                     ON CONFLICT (user_id, manga_id) DO UPDATE SET note = excluded.note",
+                    user_id,
+                    note,
+                    manga_id
+                )
+                .execute(&self.db)
+                .await?;
+                if saved.rows_affected() == 0 {
+                    return Err(ServiceError::NotFound(format!(
+                        "Manga {manga_id} not found"
+                    )));
+                }
+            }
+            None => {
+                sqlx::query!(
+                    "DELETE FROM user_manga_notes WHERE user_id = ? AND manga_id = ?",
+                    user_id,
+                    manga_id
+                )
+                .execute(&self.db)
+                .await?;
+            }
+        }
+        Ok(())
     }
 
     pub async fn get_chapter_note(

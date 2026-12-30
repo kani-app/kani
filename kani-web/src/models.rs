@@ -492,9 +492,12 @@ pub(crate) struct SetReadStatusRequest {
 
 #[derive(serde::Deserialize, Debug, utoipa::ToSchema)]
 pub(crate) struct SetMangaTrackingRequest {
+    #[serde(default)]
     #[schema(value_type = Option<String>)]
-    pub status: Option<kani_shared::types::MangaTrackingStatus>,
-    pub score: Option<f64>,
+    pub status: Patch<kani_shared::types::MangaTrackingStatus>,
+    #[serde(default)]
+    #[schema(value_type = Option<f64>)]
+    pub score: Patch<f64>,
     pub tracking_enabled: Option<bool>,
     pub notify_new_chapters: Option<bool>,
     pub reading_direction: Option<String>,

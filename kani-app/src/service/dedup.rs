@@ -546,7 +546,7 @@ pub(crate) async fn merge_manga(pool: &SqlitePool, keep_id: i64, discard_id: i64
            FROM user_manga_tracking umt
            WHERE umt.manga_id = ?
            ON CONFLICT(user_id, manga_id) DO UPDATE
-             SET status = MAX(excluded.status, status),
+             SET status = COALESCE(status, excluded.status),
                  score  = COALESCE(score, excluded.score)"#,
         keep_id,
         discard_id

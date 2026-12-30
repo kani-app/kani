@@ -252,6 +252,12 @@ export const COMPONENTS = [
     ]
   },
   {
+    "module": "components/manga-details/notes-panel.js",
+    "exports": [
+      "mountNotes"
+    ]
+  },
+  {
     "module": "components/manga-details/scanlator-prefs-panel.js",
     "exports": [
       "mountScanlatorPrefsPanel"

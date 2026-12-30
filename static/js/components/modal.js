@@ -32,6 +32,8 @@ let _titleCount = 0;
 export function Modal({ open, onClose, title, wide = false, sheet = false, footer, focusContainer = false, children }) {
   const dialogRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const triggerRef = useRef(/** @type {Element | null} */ (null));
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   const [titleId] = useState(() => `modal-title-${++_titleCount}`);
 
   // Store trigger element and restore focus on close
@@ -52,7 +54,7 @@ export function Modal({ open, onClose, title, wide = false, sheet = false, foote
     _openStack.push(token);
     /** @param {KeyboardEvent} e */
     const onKey = (e) => {
-      if (e.key === 'Escape' && _openStack[_openStack.length - 1] === token) onClose();
+      if (e.key === 'Escape' && _openStack[_openStack.length - 1] === token) closeRef.current();
     };
     document.addEventListener('keydown', onKey);
     return () => {
@@ -60,7 +62,7 @@ export function Modal({ open, onClose, title, wide = false, sheet = false, foote
       if (i !== -1) _openStack.splice(i, 1);
       document.removeEventListener('keydown', onKey);
     };
-  }, [open, onClose]);
+  }, [open]);
 
   // Focus trap: keep focus inside the modal
   useEffect(() => {

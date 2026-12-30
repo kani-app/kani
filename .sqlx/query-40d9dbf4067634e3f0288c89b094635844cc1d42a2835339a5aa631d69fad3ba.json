@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO user_manga_tracking (user_id, manga_id, status, score) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, manga_id) DO UPDATE SET status = COALESCE(status, excluded.status), score = COALESCE(score, excluded.score)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "40d9dbf4067634e3f0288c89b094635844cc1d42a2835339a5aa631d69fad3ba"
+}

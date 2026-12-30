@@ -36,6 +36,7 @@ mod openapi_coverage_tests;
 mod pagination_contract_tests;
 mod permission_contract_tests;
 mod permission_guard_contract_tests;
+mod personal_api_tests;
 mod proxy_tests;
 mod quality_api_tests;
 mod reader_prefs_api_tests;

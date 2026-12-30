@@ -344,7 +344,7 @@ pub(super) async fn get_local_manga_details(
         "scanlator_mode":              d.manga.scanlator_mode,
         "download_all_preferred_only": d.manga.download_all_preferred_only,
         "upgrade_auto_replace":        d.manga.upgrade_auto_replace,
-        "notes":                       d.manga.notes,
+        "notes":                       state.get_manga_note(user.id, id).await?,
         "cover_overridden":            d.manga.cover_overridden,
         "suppressed_chapter_count":    d.manga.suppressed_chapter_count,
         "import_link_status":          d.import_link_status,
@@ -632,7 +632,7 @@ pub(super) async fn toggle_download_all_preferred(
     tag = "manga"
 )]
 pub(super) async fn update_manga_notes(
-    _: AuthGuard<crate::permissions::guards::LibraryManage>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::LibraryView>,
     State(svc): State<Arc<dyn MangaDomain>>,
     Path(manga_id): Path<MangaId>,
     Json(body): Json<serde_json::Value>,
@@ -641,7 +641,7 @@ pub(super) async fn update_manga_notes(
         .get("notes")
         .and_then(|v| v.as_str())
         .map(str::to_owned);
-    svc.update_manga_notes(manga_id, notes).await?;
+    svc.update_manga_notes(user.id, manga_id, notes).await?;
     Ok(Json(json!({})))
 }
 
@@ -1147,6 +1147,7 @@ mod tests {
         }
         async fn update_manga_notes(
             &self,
+            _user_id: UserId,
             _manga_id: MangaId,
             _notes: Option<String>,
         ) -> kani_app::error::Result<()> {

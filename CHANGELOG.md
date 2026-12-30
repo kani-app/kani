@@ -15,6 +15,10 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 - Editing a series' details is one form with Save and Cancel. It starts from the values Kani shows now, asks before
   dropping unsaved changes, and "Use the source's" on a field undoes your edit to it.
+- Notes on a series belong to the person who wrote them, and everyone can keep their own. Until now they were shared,
+  although the page called them private. Existing notes go to the first administrator.
+- A series has no reading status until you choose one or start a chapter. When you update, "Reading" is removed once
+  from series where you have started no chapter and given no score, because opening a series used to set it.
 
 ### Fixed
 
@@ -25,6 +29,12 @@ Kani uses [Semantic Versioning](https://semver.org/).
 - A description typed just before closing the editor was lost, and an edit did not show on the page until a reload.
 - "Set categories" from the library showed nothing ticked and replaced a series' categories. It now shows the current
   ones and changes only those you tick or untick.
+- Opening a series marked it "Reading", and a tracker sync could then replace the status held on AniList or
+  MyAnimeList. The status can also be set back to "Untracked", and a score can be cleared.
+- Pressing Escape right after typing could close the details editor without asking.
+- Notes typed just before leaving a page could be lost or saved to another series.
+- In the library, holding a card could select it and at once deselect it, and a selected series could look
+  unselected and still be deleted. Series that leave the view also leave the selection.
 - If a series' categories, download filters or group preferences could not be loaded, the page showed none, and the
   next click could replace them. It now says so and offers to try again.
 - On a computer, the scrollbar sat inside the page beside its content. It is now at the edge of the window, and

@@ -569,13 +569,6 @@ impl AppService {
         Ok(())
     }
 
-    pub async fn update_manga_notes(&self, manga_id: MangaId, notes: Option<String>) -> Result<()> {
-        sqlx::query!("UPDATE manga SET notes = ? WHERE id = ?", notes, manga_id)
-            .execute(&self.db)
-            .await?;
-        Ok(())
-    }
-
     pub async fn send_test_email_to(&self, to: &str) -> std::result::Result<(), String> {
         let mailer = self
             .mailer()

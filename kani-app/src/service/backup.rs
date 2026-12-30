@@ -58,7 +58,7 @@ pub(crate) struct BackupManga {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct BackupMangaTracking {
-    pub status: i64,
+    pub status: Option<i64>,
     pub score: Option<f64>,
 }
 
@@ -875,7 +875,7 @@ impl AppService {
                     "INSERT INTO user_manga_tracking (user_id, manga_id, status, score) \
                          VALUES (?, ?, ?, ?) \
                          ON CONFLICT(user_id, manga_id) DO UPDATE SET \
-                         status = CASE WHEN status = 0 THEN excluded.status ELSE status END, \
+                         status = COALESCE(status, excluded.status), \
                          score = COALESCE(score, excluded.score)",
                     user_id,
                     manga_id,
