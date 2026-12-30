@@ -9,6 +9,9 @@ quality: an unstable endpoint may be entirely reliable and still move without no
 optional response fields. It may not remove or repurpose an existing field, change a status code,
 change a default, or move to another path. Breaking any of those requires a major version.
 
+**Security fixes are the exception.** A fix for a security problem may refuse a request that used to
+succeed, or ask for something more, in a minor or patch release. The changelog lists it under Security.
+
 **Unstable.** No compatibility promise. The operation may change shape, move, or disappear in any
 release, including a patch. Build against it only if you are prepared to track releases.
 
