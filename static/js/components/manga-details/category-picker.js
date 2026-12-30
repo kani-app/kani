@@ -22,7 +22,7 @@ export function mountCategoryPicker(bodyEl, allCats, mangaCats, dbId) {
 }
 
 /** @param {{ allCats: any[], mangaCats: any[], dbId: number }} props */
-function CategoryPicker({ allCats, mangaCats, dbId }) {
+export function CategoryPicker({ allCats, mangaCats, dbId }) {
   const [memberIds, setMemberIds] = useState(() => new Set(mangaCats.map(c => c.id)));
 
   if (allCats.length === 0) {
@@ -49,7 +49,7 @@ function CategoryPicker({ allCats, mangaCats, dbId }) {
   }
 
   return html`
-    <div class="flex flex-wrap gap-2 p-1">
+    <div class="flex flex-wrap gap-2">
       ${allCats.map(cat => html`
         <button
           key=${cat.id}

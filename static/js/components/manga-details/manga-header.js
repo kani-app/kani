@@ -2,6 +2,8 @@
 // Manga details — hero (cover + meta + description) + CTA button group.
 // Handles responsive layout swap between mobile and desktop.
 
+import { h, render } from 'preact';
+import htm from 'htm';
 import * as api from '../../api.js';
 import { t } from '../../i18n.js';
 import { hasPermission } from '../../session.js';
@@ -11,7 +13,11 @@ import { createCoverImage } from '../cover-image.js';
 import { showToast, showApiError } from '../toast.js';
 import { showConfirm } from '../modal.js';
 import { restoreSeries } from '../trash-series.js';
+import { mountAddResult } from '../add-result.js';
+import { useBusy } from '../../hooks/use-busy.js';
 import { subscribeJob } from '../../sse.js';
+
+const html = htm.bind(h);
 
 /** Tears down an open description panel when the hero is rebuilt. */
 let _destroyDesc = /** @type {(() => void)|null} */ (null);
@@ -89,6 +95,7 @@ function _showExternalLinkDialog(url) {
  *   mangaId: string,
  *   existingDbId: () => number|null,
  *   addedDbId: () => number|null,
+ *   added?: { dbId: number, problem: { reason: string | null, detail: string | null } | null },
  *   getChapters: () => any[],
  *   onNextChapterChange: (listener: () => void) => void,
  *   onDownloadAll: () => Promise<{ jobId: string | null }>,
@@ -607,6 +614,7 @@ function _renderBtnGroup(btnGroupEl, info, source, ctx) {
       goBtn.href = `/manga/${existId}`;
       goBtn.addEventListener('click', e => { e.preventDefault(); navigate(`/manga/${existId}`); });
       btnGroupEl.appendChild(goBtn);
+      if (ctx.added) mountAddResult(btnGroupEl, { dbId: ctx.added.dbId, source: source?.name ?? '', problem: ctx.added.problem });
     } else if (hasPermission('library:add')) {
       const addBtn = document.createElement('button');
       addBtn.type = 'button';
@@ -625,18 +633,21 @@ function _renderBtnGroup(btnGroupEl, info, source, ctx) {
           },
         });
       };
+      const showAdded = (/** @type {{ db_id: number, last_check?: any }} */ { db_id, last_check }) => {
+        onAddedToLibrary(db_id);
+        ctx.added = { dbId: db_id, problem: last_check ?? null };
+        _renderBtnGroup(btnGroupEl, info, source, ctx);
+      };
       addBtn.addEventListener('click', async () => {
         addBtn.disabled = true;
         try {
-          const res = await api.saveToLibrary(sid, mangaId);
-          const newDbId = res?.db_id ?? res?.id ?? null;
-          if (newDbId) {
-            onAddedToLibrary(newDbId);
-            _renderBtnGroup(btnGroupEl, info, source, ctx);
-          }
+          showAdded(await api.saveToLibrary(sid, mangaId));
         } catch (err) {
           if (err?.status === 409 && err?.suggestions) {
-            _showDuplicateModal(err.suggestions, sid, mangaId, onAddedToLibrary, btnGroupEl, info, source, ctx);
+            _askAboutDuplicates(err.suggestions, btnGroupEl, {
+              onAdd: async () => showAdded(await api.saveToLibrary(sid, mangaId, true)),
+              onCancel: () => { addBtn.disabled = false; },
+            });
           } else {
             addBtn.disabled = false;
             if (err?.code === 'in_trash') await offerRestore(err.body);
@@ -650,59 +661,45 @@ function _renderBtnGroup(btnGroupEl, info, source, ctx) {
 }
 
 /**
- * Show an inline duplicate-warning dialog below the add button.
- * @param {Array<{id: number, name: string, similarity: number, author_match: boolean}>} suggestions
+ * @param {Array<{ id: number, name: string, source_name: string, similarity: number, author_match: boolean }>} suggestions
+ * @param {HTMLElement} parent
+ * @param {{ onAdd: () => Promise<void>, onCancel: () => void }} actions
  */
-function _showDuplicateModal(suggestions, sid, mangaId, onAddedToLibrary, btnGroupEl, info, source, ctx) {
-  const overlay = document.createElement('div');
-  overlay.className = 'mt-3 p-3 rounded-lg bg-surface-2 border border-border-subtle text-sm flex flex-col gap-2';
-
-  const top = document.createElement('div');
-  top.className = 'font-medium text-warn';
-  top.textContent = t('manga.header.duplicate.title');
-  overlay.appendChild(top);
-
-  for (const s of suggestions.slice(0, 3)) {
-    const row = document.createElement('div');
-    row.className = 'flex items-center justify-between gap-2';
-    const nameLink = document.createElement('a');
-    nameLink.href = `/manga/${s.id}`;
-    nameLink.className = 'text-text-muted underline underline-offset-2 decoration-border hover:text-accent truncate';
-    nameLink.textContent = s.name;
-    nameLink.addEventListener('click', e => { e.preventDefault(); navigate(`/manga/${s.id}`); });
-    const meta = document.createElement('span');
-    meta.className = 'text-text-muted text-xs shrink-0';
-    meta.textContent = `${Math.round(s.similarity * 100)}% match${s.author_match ? ' · author' : ''}`;
-    row.appendChild(nameLink);
-    row.appendChild(meta);
-    overlay.appendChild(row);
-  }
-
-  const actions = document.createElement('div');
-  actions.className = 'flex gap-2 pt-1';
-
-  const forceBtn = document.createElement('button');
-  forceBtn.type = 'button';
-  forceBtn.className = 'btn-primary btn-sm';
-  forceBtn.textContent = t('manga.header.duplicate.add_anyway');
-  forceBtn.addEventListener('click', async () => {
-    forceBtn.disabled = true;
-    try {
-      const res = await api.saveToLibrary(sid, mangaId, true);
-      const newDbId = res?.db_id ?? res?.id ?? null;
-      overlay.remove();
-      if (newDbId) { onAddedToLibrary(newDbId); _renderBtnGroup(btnGroupEl, info, source, ctx); }
-    } catch (e) { forceBtn.disabled = false; showApiError(e); }
-  });
-
-  const cancelBtn = document.createElement('button');
-  cancelBtn.type = 'button';
-  cancelBtn.className = 'btn-secondary btn-sm';
-  cancelBtn.textContent = t('common.cancel');
-  cancelBtn.addEventListener('click', () => overlay.remove());
-
-  actions.appendChild(forceBtn);
-  actions.appendChild(cancelBtn);
-  overlay.appendChild(actions);
-  btnGroupEl.appendChild(overlay);
+function _askAboutDuplicates(suggestions, parent, { onAdd, onCancel }) {
+  const mount = document.createElement('div');
+  parent.appendChild(mount);
+  const close = () => { render(null, mount); mount.remove(); };
+  const Question = () => {
+    const { busy, run } = useBusy();
+    const add = () => run(async () => {
+      try {
+        await onAdd();
+      } catch (e) {
+        showApiError(e);
+      }
+    });
+    return html`
+      <div class="mt-3 p-3 rounded-lg bg-surface-2 border border-border-subtle text-sm flex flex-col gap-2" role="group"
+        aria-label=${t('manga.header.duplicate.title')}>
+        <p class="font-medium text-warn">${t('manga.header.duplicate.title')}</p>
+        ${suggestions.slice(0, 3).map((s) => html`
+          <div key=${s.id} class="flex items-center justify-between gap-2">
+            <a href=${`/manga/${s.id}`} class="text-text-muted underline underline-offset-2 decoration-border hover:text-accent truncate">${s.name}</a>
+            <span class="text-text-muted text-xs shrink-0">
+              ${[
+                s.source_name,
+                t('manga.header.duplicate.match', { percent: Math.round(s.similarity * 100) }),
+                s.author_match && t('manga.header.duplicate.author'),
+              ].filter(Boolean).join(' · ')}
+            </span>
+          </div>
+        `)}
+        <div class="flex gap-2 pt-1">
+          <button type="button" class="btn-primary btn-sm" disabled=${busy} onClick=${add}>${t('manga.header.duplicate.add_anyway')}</button>
+          <button type="button" class="btn-secondary btn-sm" onClick=${() => { close(); onCancel(); }}>${t('common.cancel')}</button>
+        </div>
+      </div>
+    `;
+  };
+  render(html`<${Question} />`, mount);
 }

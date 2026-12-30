@@ -2481,6 +2481,30 @@ async fn a_kept_chapter_the_new_source_does_not_list_is_not_waiting_to_be_read()
 }
 
 #[tokio::test]
+async fn an_add_whose_chapters_could_not_be_fetched_says_so_until_they_are() {
+    let origin = TestOrigin::start().await;
+    let svc = test_service().await;
+    let source = insert_source(&svc.db, "target-source").await;
+    wire_migration_target(&svc, source, &origin.base());
+    origin.set(
+        "/target/m1",
+        Response::json(r#"{"manga":[{"id":"m1","title":"New Series"}]}"#),
+    );
+    origin.set("/target/m1/chapters", Response::status(500));
+
+    let manga = svc.save_to_library(source, "m1", false).await.unwrap();
+    let check = svc.last_check(manga).await.unwrap().unwrap();
+    assert_eq!(check.reason.as_deref(), Some("source_error"));
+
+    origin.set(
+        "/target/m1/chapters",
+        Response::json(r#"{"chapters":[{"id":"c1","number":1}]}"#),
+    );
+    svc.check_manga(manga).await.unwrap();
+    assert_eq!(svc.last_check(manga).await.unwrap().unwrap().reason, None);
+}
+
+#[tokio::test]
 async fn a_move_to_a_source_that_lists_no_chapters_is_refused() {
     let origin = TestOrigin::start().await;
     let svc = test_service().await;

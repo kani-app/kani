@@ -69,6 +69,16 @@ export default {
   'chapter.list.add_to_library': 'Add to library to read',
   'chapter.list.downloading': 'Downloading…',
   'chapter.list.download_to_read': 'Download to read',
+  'add.done': 'Added to your library',
+  'add.no_chapters': 'Added, but without chapters. {problem}',
+  'import.result.added': '{count} series added',
+  'import.result.existing': '{count} were in your library already',
+  'import.result.pending': '{count} need a match',
+  'import.result.match': 'Match them',
+  'import.result.trashed': '{count} are in the trash and were not imported',
+  'import.result.trash': 'Open the trash',
+  'manga.details.source_disabled': 'This source is switched off. Switch it on under Sources.',
+  'manga.details.load_failed': 'The series could not be loaded. {reason}',
   'chapter.badge.new': 'New',
   'manga.details.dismiss_new': 'Dismiss {count} new',
   'nav.badge': '{count} new',
@@ -1164,6 +1174,8 @@ export default {
   'manga.header.go_to_entry': 'Go to Library Entry',
   'manga.header.add_to_library': 'Add to Library',
   'manga.header.duplicate.title': 'Possible duplicate detected',
+  'manga.header.duplicate.match': '{percent}% match',
+  'manga.header.duplicate.author': 'same author',
   'manga.header.duplicate.add_anyway': 'Add anyway',
 
   'manga.scanlator.select_placeholder': 'Select scanlator…',
@@ -2344,11 +2356,8 @@ export default {
   'library.restore.import_settings': 'Import settings',
   'library.restore.import_collections': 'Import collections and saved searches',
   'library.restore.import_repos': 'Import repositories ({count})',
-  'library.restore.success': 'Backup restored: {count} manga imported.',
   'library.restore.unmatched_progress':
     '{count} read-progress entries matched no chapter in the library.',
-  'library.import.trashed':
-    '{count} manga in the trash were not imported. Restore them from the trash first.',
   'library.tachiyomi.label': 'Import from Tachiyomi / Mihon',
   'library.tachiyomi.desc': 'Import a .tachibk backup file.',
   'library.tachiyomi.choose_file': 'Choose file (.tachibk)',
@@ -2359,7 +2368,6 @@ export default {
   'library.tachiyomi.pending_note': '~{count} will go to Pending Imports',
   'library.tachiyomi.source_matched': '✓ matched',
   'library.tachiyomi.source_unmatched': '✗ unmatched',
-  'library.tachiyomi.success': 'Import complete: {count} manga added.',
 
   'common.unknown': 'unknown',
 

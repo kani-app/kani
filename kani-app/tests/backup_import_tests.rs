@@ -45,6 +45,34 @@ async fn restore_backup_reimports_manga_after_wipe() {
 }
 
 #[tokio::test]
+async fn a_restore_tells_added_series_from_those_already_there() {
+    let svc = service_with_user().await;
+    let src = insert_source(&svc.db, "src").await;
+    insert_manga(&svc.db, src, "m1", "Dragon Ball").await;
+    insert_manga(&svc.db, src, "m2", "One Piece").await;
+    let zip = svc.export_backup(UserId(1), false, None).await.unwrap();
+    sqlx::query("DELETE FROM manga WHERE source_manga_id = 'm2'")
+        .execute(&svc.db)
+        .await
+        .unwrap();
+
+    let result = svc
+        .restore_backup(
+            UserId(1),
+            &zip,
+            RestoreOptions {
+                merge: true,
+                ..RestoreOptions::default()
+            },
+            None,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!((result.imported_manga, result.existing_manga), (2, 1));
+}
+
+#[tokio::test]
 async fn restore_backup_unknown_source_adds_pending_import() {
     let svc1 = service_with_user().await;
     let src = insert_source(&svc1.db, "src").await;

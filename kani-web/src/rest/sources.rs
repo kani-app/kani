@@ -819,7 +819,7 @@ pub(super) async fn get_source_manga_url(
         ("force" = Option<bool>, Query, description = "Force add even if already in library"),
     ),
     responses(
-        (status = 200, description = "Manga saved to library; returns db_id"),
+        (status = 200, description = "Manga saved to library; returns db_id, and last_check when its chapters could not be fetched"),
         (status = 401, description = "Not authenticated"),
         (status = 403, description = "Insufficient permissions"),
         (status = 409, description = "A similar series is in the library, or this one is in the trash"),
@@ -839,7 +839,8 @@ pub(super) async fn save_to_library(
     state
         .set_manga_followed(user.id, manga_row_id, true)
         .await?;
-    Ok(Json(json!({ "db_id": manga_row_id })))
+    let check = state.last_check(manga_row_id).await?;
+    Ok(Json(json!({ "db_id": manga_row_id, "last_check": check })))
 }
 
 #[utoipa::path(

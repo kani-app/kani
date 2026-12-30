@@ -11,6 +11,13 @@ export const COMPONENTS = [
     ]
   },
   {
+    "module": "components/add-result.js",
+    "exports": [
+      "ImportResult",
+      "mountAddResult"
+    ]
+  },
+  {
     "module": "components/app-header.js",
     "exports": [
       "clearPageHeader",
@@ -217,6 +224,7 @@ export const COMPONENTS = [
   {
     "module": "components/manga-details/category-picker.js",
     "exports": [
+      "CategoryPicker",
       "mountCategoryPicker"
     ]
   },

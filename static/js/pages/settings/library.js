@@ -12,6 +12,7 @@ import { SettingsGroup, SettingsRow, ToggleRow, NumberRow } from './_shared.js';
 import { useBusy } from '../../hooks/use-busy.js';
 import { t } from '../../i18n.js';
 import { EmptyState } from '../../components/empty-state.js';
+import { ImportResult } from '../../components/add-result.js';
 import { FolderPicker } from '../../components/folder-picker.js';
 
 const html = htm.bind(h);
@@ -261,6 +262,19 @@ function CheckboxList({ defs, opts, setOpts }) {
   )}`;
 }
 
+function ImportDone({ title, result, onClose }) {
+  return html`
+    <${Modal}
+      open=${true}
+      title=${title}
+      onClose=${onClose}
+      footer=${html`<button type="button" class="btn-primary btn-sm" onClick=${onClose}>${t('common.done')}</button>`}
+    >
+      <${ImportResult} result=${result} />
+    <//>
+  `;
+}
+
 function RestoreModal({ file, preview, passphrase = '', onClose }) {
   const canReplace = hasPermission('server:manage');
   const canRestoreSettings = !!preview.has_settings && hasPermission('settings:edit_advanced');
@@ -278,6 +292,7 @@ function RestoreModal({ file, preview, passphrase = '', onClose }) {
   });
   const [loading, setLoading] = useState(false);
   const [progress] = useImportProgress(loading, 'kani_backup');
+  const [result, setResult] = useState(/** @type {any} */ (null));
 
   /** @type {Array<[string, string, boolean]>} */
   const checkDefs = [
@@ -304,17 +319,15 @@ function RestoreModal({ file, preview, passphrase = '', onClose }) {
     setLoading(true);
     try {
       const r = await api.restoreBackupEncrypted(file, opts, passphrase);
-      showToast(t('library.restore.success', { count: r.imported_manga }), { type: 'success' });
-      if (r.trashed_manga > 0) {
-        showToast(t('library.import.trashed', { count: r.trashed_manga }), { type: 'warn' });
-      }
-      onClose();
+      setResult(r);
     } catch (e) {
       showApiError(e);
     } finally {
       setLoading(false);
     }
   };
+
+  if (result) return html`<${ImportDone} title=${t('library.restore.modal.title')} result=${result} onClose=${onClose} />`;
 
   return html`
     <${Modal}
@@ -371,6 +384,7 @@ function TachiyomiImportModal({ file, preview, onClose }) {
   });
   const [loading, setLoading] = useState(false);
   const [progress] = useImportProgress(loading, 'tachiyomi');
+  const [result, setResult] = useState(/** @type {any} */ (null));
 
   /** @type {Array<[string, string, boolean]>} */
   const checkDefs = [
@@ -384,14 +398,7 @@ function TachiyomiImportModal({ file, preview, onClose }) {
     setLoading(true);
     try {
       const r = await api.importTachiyomiBackup(file, opts);
-      showToast(t('library.tachiyomi.success', { count: r.imported_manga }), { type: 'success' });
-      if (r.unmatched_progress > 0) {
-        showToast(t('library.restore.unmatched_progress', { count: r.unmatched_progress }), { type: 'warn' });
-      }
-      if (r.trashed_manga > 0) {
-        showToast(t('library.import.trashed', { count: r.trashed_manga }), { type: 'warn' });
-      }
-      onClose();
+      setResult(r);
     } catch (e) {
       showApiError(e);
     } finally {
@@ -403,6 +410,8 @@ function TachiyomiImportModal({ file, preview, onClose }) {
     preview.pending_import_estimate > 0
       ? ` · ${t('library.tachiyomi.pending_note', { count: preview.pending_import_estimate })}`
       : '';
+
+  if (result) return html`<${ImportDone} title=${t('library.tachiyomi.modal.title')} result=${result} onClose=${onClose} />`;
 
   return html`
     <${Modal}

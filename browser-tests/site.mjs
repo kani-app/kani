@@ -85,7 +85,7 @@ function catalogue() {
 
 export async function startSite(host, port = 0) {
   const titles = catalogue();
-  const state = { down: new Set(), failPages: new Set(), refuse: new Set(), slow: 0 };
+  const state = { down: new Set(), failPages: new Set(), refuse: new Set(), noList: new Set(), slow: 0 };
   const find = (id) => titles.find((t) => t.id === id);
   let base = '';
 
@@ -121,6 +121,7 @@ export async function startSite(host, port = 0) {
     const title = parts[1] === 'title' ? find(parts[2]) : null;
     if (!title) return null;
     if (parts[3] !== 'chapters') return { ...title, cover: title.cover ? `${base}/cover/${title.n}.png` : null, chapters: undefined };
+    if (state.noList.has(title.id)) return 500;
     const page = Number(url.searchParams.get('page') ?? 1);
     const size = Number(url.searchParams.get('size') ?? 100);
     const newest = [...title.chapters].reverse();
