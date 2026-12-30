@@ -407,9 +407,7 @@ impl AppService {
                 (SELECT json_group_array(name) FROM manga_local_authors
                  WHERE manga_id = m.id AND role = 'artist') as "local_artists: String",
                 (SELECT json_group_array(name) FROM manga_local_tags
-                 WHERE manga_id = m.id) as "local_tags: String",
-                EXISTS(SELECT 1 FROM manga_local_authors WHERE manga_id = m.id) as "has_local_people: bool",
-                EXISTS(SELECT 1 FROM manga_local_tags WHERE manga_id = m.id) as "has_local_tags: bool"
+                 WHERE manga_id = m.id) as "local_tags: String"
                FROM manga m WHERE m.id = ?"#,
             id
         )
@@ -439,7 +437,7 @@ impl AppService {
             .and_then(|s| serde_json::from_str(s).ok())
             .unwrap_or_default();
 
-        let eff_authors = if record.has_local_people {
+        let eff_authors = if manga.authors_overridden {
             loc_authors
                 .iter()
                 .map(|n| NamedItem {
@@ -450,7 +448,7 @@ impl AppService {
         } else {
             src_authors.clone()
         };
-        let eff_artists = if record.has_local_people {
+        let eff_artists = if manga.artists_overridden {
             loc_artists
                 .iter()
                 .map(|n| NamedItem {
@@ -461,7 +459,7 @@ impl AppService {
         } else {
             src_artists.clone()
         };
-        let eff_tags = if record.has_local_tags {
+        let eff_tags = if manga.tags_overridden {
             loc_tags
                 .iter()
                 .map(|n| NamedItem {
@@ -475,6 +473,8 @@ impl AppService {
 
         Ok(crate::models::LocalMangaDetails {
             auto_scan: manga.auto_scan,
+            has_local_people: manga.authors_overridden || manga.artists_overridden,
+            has_local_tags: manga.tags_overridden,
             manga,
             source,
             authors: eff_authors,
@@ -486,8 +486,6 @@ impl AppService {
             local_authors: loc_authors,
             local_artists: loc_artists,
             local_tags: loc_tags,
-            has_local_people: record.has_local_people,
-            has_local_tags: record.has_local_tags,
             import_link_status: sqlx::query_scalar!(
                 "SELECT status FROM manga_import_links WHERE manga_id = ?",
                 id
@@ -556,71 +554,96 @@ impl AppService {
         Ok((items, has_next_page, total_pages))
     }
 
-    /// Updates the local metadata override columns for a manga.
-    /// Pass `None` for any field to leave it unchanged.
-    /// For people/tags, pass `Some(vec![])` to clear the override entirely.
     pub async fn update_local_metadata(
         &self,
         manga_id: MangaId,
         update: crate::models::LocalMetadataUpdate,
         user_id: UserId,
     ) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+        let (keep_name, name) = (update.local_name.is_keep(), update.local_name.value());
+        let (keep_description, description) = (
+            update.local_description.is_keep(),
+            update.local_description.value(),
+        );
+        let (keep_status, status) = (update.local_status.is_keep(), update.local_status.value());
         sqlx::query!(
-            "UPDATE manga SET local_name = ?, local_description = ?, local_status = ? WHERE id = ?",
-            update.local_name,
-            update.local_description,
-            update.local_status,
+            "UPDATE manga SET
+                local_name = CASE WHEN ? THEN local_name ELSE ? END,
+                local_description = CASE WHEN ? THEN local_description ELSE ? END,
+                local_status = CASE WHEN ? THEN local_status ELSE ? END
+             WHERE id = ?",
+            keep_name,
+            name,
+            keep_description,
+            description,
+            keep_status,
+            status,
             manga_id,
         )
-        .execute(&self.db)
+        .execute(&mut *tx)
         .await?;
 
-        if update.authors.is_some() || update.artists.is_some() {
-            sqlx::query!(
-                "DELETE FROM manga_local_authors WHERE manga_id = ?",
-                manga_id
-            )
-            .execute(&self.db)
-            .await?;
-
-            if let Some(authors) = &update.authors {
-                for name in authors {
-                    sqlx::query!(
-                        "INSERT INTO manga_local_authors (manga_id, name, role) VALUES (?, ?, 'author')",
-                        manga_id,
-                        name,
-                    )
-                    .execute(&self.db)
-                    .await?;
-                }
+        for (role, people) in [("author", &update.authors), ("artist", &update.artists)] {
+            if people.is_keep() {
+                continue;
             }
-            if let Some(artists) = &update.artists {
-                for name in artists {
-                    sqlx::query!(
-                        "INSERT INTO manga_local_authors (manga_id, name, role) VALUES (?, ?, 'artist')",
-                        manga_id,
-                        name,
-                    )
-                    .execute(&self.db)
-                    .await?;
-                }
+            let overridden = people.value().is_some();
+            sqlx::query!(
+                "UPDATE manga SET
+                    authors_overridden = CASE WHEN ? = 'author' THEN ? ELSE authors_overridden END,
+                    artists_overridden = CASE WHEN ? = 'artist' THEN ? ELSE artists_overridden END
+                 WHERE id = ?",
+                role,
+                overridden,
+                role,
+                overridden,
+                manga_id,
+            )
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query!(
+                "DELETE FROM manga_local_authors WHERE manga_id = ? AND role = ?",
+                manga_id,
+                role
+            )
+            .execute(&mut *tx)
+            .await?;
+            for name in people.value().into_iter().flatten() {
+                sqlx::query!(
+                    "INSERT INTO manga_local_authors (manga_id, name, role) VALUES (?, ?, ?)",
+                    manga_id,
+                    name,
+                    role,
+                )
+                .execute(&mut *tx)
+                .await?;
             }
         }
 
-        if let Some(tags) = &update.tags {
+        if !update.tags.is_keep() {
+            let overridden = update.tags.value().is_some();
+            sqlx::query!(
+                "UPDATE manga SET tags_overridden = ? WHERE id = ?",
+                overridden,
+                manga_id
+            )
+            .execute(&mut *tx)
+            .await?;
             sqlx::query!("DELETE FROM manga_local_tags WHERE manga_id = ?", manga_id)
-                .execute(&self.db)
+                .execute(&mut *tx)
                 .await?;
-            for name in tags {
+            for name in update.tags.value().into_iter().flatten() {
                 sqlx::query!(
                     "INSERT INTO manga_local_tags (manga_id, name) VALUES (?, ?)",
                     manga_id,
                     name,
                 )
-                .execute(&self.db)
+                .execute(&mut *tx)
                 .await?;
             }
         }
+        tx.commit().await?;
 
         self.update_manga_fts(manga_id).await.unwrap_or_else(|e| {
             tracing::warn!("FTS update failed for manga {manga_id}: {e}");

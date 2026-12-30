@@ -2,6 +2,7 @@ use crate::common;
 use common::{insert_manga, insert_source, test_service};
 use kani_app::ids::UserId;
 use kani_app::models::LocalMetadataUpdate;
+use kani_app::patch::Patch;
 use kani_app::service::library::LibraryFilter;
 
 async fn search(svc: &kani_app::service::AppService, query: &str) -> Vec<String> {
@@ -74,12 +75,8 @@ async fn fts_local_author_found_after_update_local_metadata() {
     svc.update_local_metadata(
         manga_id,
         LocalMetadataUpdate {
-            local_name: None,
-            local_description: None,
-            local_status: None,
-            authors: Some(vec!["Kubo Tite".to_string()]),
-            artists: None,
-            tags: None,
+            authors: Patch::Set(vec!["Kubo Tite".to_string()]),
+            ..Default::default()
         },
         UserId(1),
     )
@@ -99,12 +96,8 @@ async fn fts_local_name_searchable_after_update_local_metadata() {
     svc.update_local_metadata(
         manga_id,
         LocalMetadataUpdate {
-            local_name: Some("Brilliant Bleach".to_string()),
-            local_description: None,
-            local_status: None,
-            authors: None,
-            artists: None,
-            tags: None,
+            local_name: Patch::Set("Brilliant Bleach".to_string()),
+            ..Default::default()
         },
         UserId(1),
     )

@@ -32,7 +32,7 @@ The same controls collapse into a compact toolbar on smaller screens.
 
 Categories are explicit labels assigned to titles. Create, rename, order, and remove them under
 **Settings → Library**, then assign them from a manga page or the library's bulk-selection bar.
-Deleting a category does not delete its manga.
+Deleting a category does not delete its manga. Everyone on the server shares the same categories.
 
 Collections are reusable groupings defined under **Settings → Collections**. Saved searches retain
 a set of library filters so it can be reopened without rebuilding the query. Use categories for

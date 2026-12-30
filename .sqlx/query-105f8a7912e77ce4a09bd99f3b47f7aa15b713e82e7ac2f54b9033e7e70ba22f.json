@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO manga_categories (manga_id, category_id)\n             SELECT m.value, c.value FROM json_each(?) m, json_each(?) c",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "105f8a7912e77ce4a09bd99f3b47f7aa15b713e82e7ac2f54b9033e7e70ba22f"
+}

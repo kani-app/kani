@@ -68,12 +68,8 @@ async fn invalidate_library_clears_cache_and_emits_sse_event() {
     svc.update_local_metadata(
         m1,
         kani_app::models::LocalMetadataUpdate {
-            local_name: Some("Alpha Updated".to_string()),
-            local_description: None,
-            local_status: None,
-            authors: None,
-            artists: None,
-            tags: None,
+            local_name: kani_app::patch::Patch::Set("Alpha Updated".to_string()),
+            ..Default::default()
         },
         UserId(1),
     )

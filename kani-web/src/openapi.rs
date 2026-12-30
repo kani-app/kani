@@ -164,6 +164,8 @@ impl Modify for StabilityAddon {
         crate::rest::categories::delete_category_handler,
         crate::rest::categories::get_manga_categories,
         crate::rest::categories::set_manga_categories,
+        crate::rest::categories::change_category_members,
+        crate::rest::categories::count_category_members,
         // manga
         crate::rest::manga::get_manga,
         crate::rest::manga::delete_manga,
@@ -451,6 +453,8 @@ impl Modify for StabilityAddon {
             crate::models::RenameCategoryRequest,
             crate::models::ReorderCategoriesRequest,
             crate::models::SetMangaCategoriesRequest,
+            crate::models::ChangeCategoryMembersRequest,
+            crate::models::CountCategoryMembersRequest,
             crate::models::SetScanlatorPrefRequest,
             crate::models::SetScanlatorModeRequest,
             crate::models::SetReadStatusRequest,

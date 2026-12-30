@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT (SELECT COUNT(*) FROM json_each(?) WHERE value NOT IN (SELECT id FROM categories))\n                    + (SELECT COUNT(*) FROM json_each(?) WHERE value NOT IN (SELECT id FROM manga))\n               AS \"missing!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "missing!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "591f63bd45eaa69111b94f61d9ae9b7e2f791788f2635a291bba5d664bdc5cef"
+}

@@ -21,32 +21,36 @@ export function mountCategoryPicker(bodyEl, allCats, mangaCats, dbId) {
   render(html`<${CategoryPicker} allCats=${allCats} mangaCats=${mangaCats} dbId=${dbId} />`, mount);
 }
 
+/** @param {{ allCats: any[], mangaCats: any[], dbId: number }} props */
 function CategoryPicker({ allCats, mangaCats, dbId }) {
-  const all = Array.isArray(allCats) ? allCats : [];
-  const [memberIds, setMemberIds] = useState(
-    () => new Set((Array.isArray(mangaCats) ? mangaCats : []).map(c => c.id ?? c))
-  );
+  const [memberIds, setMemberIds] = useState(() => new Set(mangaCats.map(c => c.id)));
 
-  if (all.length === 0) {
+  if (allCats.length === 0) {
     return html`<${EmptyState} title=${t('manga.categories.empty')} />`;
   }
 
+  /** @param {number} catId @param {boolean} on */
+  const mark = (catId, on) => setMemberIds(prev => {
+    const next = new Set(prev);
+    if (on) next.add(catId); else next.delete(catId);
+    return next;
+  });
+
+  /** @param {number} catId */
   async function handleToggle(catId) {
-    const wasIn = memberIds.has(catId);
-    const next = new Set(memberIds);
-    if (wasIn) next.delete(catId); else next.add(catId);
-    setMemberIds(next);
+    const on = !memberIds.has(catId);
+    mark(catId, on);
     try {
-      await api.setMangaCategories(dbId, [...next]);
+      await api.changeMangaCategories([dbId], on ? { add: [catId] } : { remove: [catId] });
     } catch (err) {
-      setMemberIds(memberIds);
+      mark(catId, !on);
       showApiError(err);
     }
   }
 
   return html`
     <div class="flex flex-wrap gap-2 p-1">
-      ${all.map(cat => html`
+      ${allCats.map(cat => html`
         <button
           key=${cat.id}
           type="button"

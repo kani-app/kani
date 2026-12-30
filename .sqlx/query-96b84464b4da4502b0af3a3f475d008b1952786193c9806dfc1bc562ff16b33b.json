@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE manga SET\n                local_name = CASE WHEN ? THEN local_name ELSE ? END,\n                local_description = CASE WHEN ? THEN local_description ELSE ? END,\n                local_status = CASE WHEN ? THEN local_status ELSE ? END\n             WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "96b84464b4da4502b0af3a3f475d008b1952786193c9806dfc1bc562ff16b33b"
+}

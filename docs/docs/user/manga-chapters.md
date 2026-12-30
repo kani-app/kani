@@ -9,7 +9,7 @@ controls, and per-title automation.
 
 Kani stores the source title, description, authors, artists, tags, status, and cover when a title
 is added or refreshed. Local overrides let authorised users replace individual fields without
-losing the source value. Clearing an override returns that field to source-managed behavior.
+losing the source value. **Use the source's** on a field returns it to source-managed behavior.
 
 Metadata providers can enrich a title independently from its chapter source when one is installed
 and configured. Review the preview before applying enrichment.

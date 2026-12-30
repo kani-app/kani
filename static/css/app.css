@@ -1251,11 +1251,11 @@
     transition: background var(--motion-fast) ease, border-color var(--motion-fast) ease;
   }
   .kani-checkbox__box svg { width: 0.7rem; height: 0.7rem; opacity: 0; }
-  .kani-checkbox input:checked + .kani-checkbox__box {
+  .kani-checkbox input:is(:checked, :indeterminate) + .kani-checkbox__box {
     background: var(--color-accent);
     border-color: var(--color-accent);
   }
-  .kani-checkbox input:checked + .kani-checkbox__box svg { opacity: 1; }
+  .kani-checkbox input:is(:checked, :indeterminate) + .kani-checkbox__box svg { opacity: 1; }
   .kani-checkbox input:focus-visible + .kani-checkbox__box {
     box-shadow: var(--shadow-focus-ring);
   }

@@ -1,6 +1,7 @@
 //! Database models and application-layer data types.
 
 use crate::ids::{ChapterId, MangaId, SourceId};
+use crate::patch::Patch;
 use kani_shared::types::{DownloadRule, DownloadRuleKind, NamedItem, Source};
 use serde::{Deserialize, Serialize};
 
@@ -165,6 +166,9 @@ pub struct Manga {
     pub upgrade_auto_replace: bool,
     pub suppressed_chapter_count: i64,
     pub chapters_listed: bool,
+    pub authors_overridden: bool,
+    pub artists_overridden: bool,
+    pub tags_overridden: bool,
 }
 
 /// DB row fetched when listing chapters for a manga.
@@ -242,17 +246,14 @@ pub struct ContinueReadingItem {
     pub page_count: i64,
 }
 
-/// Payload for updating local metadata overrides on a manga.
-/// `None` for scalar fields means "no change"; pass an explicit `None`-wrapped `Option<String>`
-/// as `Some(None)` if you need to clear — but the REST layer serialises nulls as `None` directly.
-/// For people/tags lists: `None` = no change, `Some(vec![])` = clear override.
+#[derive(Debug, Clone, Default)]
 pub struct LocalMetadataUpdate {
-    pub local_name: Option<String>,
-    pub local_description: Option<String>,
-    pub local_status: Option<i64>,
-    pub authors: Option<Vec<String>>,
-    pub artists: Option<Vec<String>>,
-    pub tags: Option<Vec<String>>,
+    pub local_name: Patch<String>,
+    pub local_description: Patch<String>,
+    pub local_status: Patch<i64>,
+    pub authors: Patch<Vec<String>>,
+    pub artists: Patch<Vec<String>>,
+    pub tags: Patch<Vec<String>>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -530,6 +531,9 @@ mod tests {
             upgrade_auto_replace: false,
             suppressed_chapter_count: 0,
             chapters_listed: false,
+            authors_overridden: false,
+            artists_overridden: false,
+            tags_overridden: false,
         }
     }
 

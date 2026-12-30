@@ -27,11 +27,12 @@ const _SKIP_PREFIX = 'kani-confirm-skip-';
  */
 /** Stack of currently-open Modals (tokens); the last entry owns Escape. */
 const _openStack = /** @type {object[]} */ ([]);
+let _titleCount = 0;
 
 export function Modal({ open, onClose, title, wide = false, sheet = false, footer, focusContainer = false, children }) {
   const dialogRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const triggerRef = useRef(/** @type {Element | null} */ (null));
-  const titleId = 'modal-title';
+  const [titleId] = useState(() => `modal-title-${++_titleCount}`);
 
   // Store trigger element and restore focus on close
   useEffect(() => {

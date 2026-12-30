@@ -1,6 +1,7 @@
 //! Server-specific models (database entities and API request/response types).
 
 use kani_app::ids::{ChapterId, MangaId};
+use kani_app::patch::Patch;
 use serde::Deserialize;
 
 fn validate_https_url(value: &str, _: &()) -> garde::Result {
@@ -59,12 +60,24 @@ pub(crate) struct RefreshMangaRequest {
 
 #[derive(serde::Deserialize, Debug, utoipa::ToSchema)]
 pub(crate) struct UpdateLocalMetadataRequest {
-    pub local_name: Option<String>,
-    pub local_description: Option<String>,
-    pub local_status: Option<i64>,
-    pub authors: Option<Vec<String>>,
-    pub artists: Option<Vec<String>>,
-    pub tags: Option<Vec<String>>,
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    pub local_name: Patch<String>,
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    pub local_description: Patch<String>,
+    #[serde(default)]
+    #[schema(value_type = Option<i64>)]
+    pub local_status: Patch<i64>,
+    #[serde(default)]
+    #[schema(value_type = Option<Vec<String>>)]
+    pub authors: Patch<Vec<String>>,
+    #[serde(default)]
+    #[schema(value_type = Option<Vec<String>>)]
+    pub artists: Patch<Vec<String>>,
+    #[serde(default)]
+    #[schema(value_type = Option<Vec<String>>)]
+    pub tags: Patch<Vec<String>>,
 }
 
 #[derive(garde::Validate, Deserialize, Debug, utoipa::ToSchema)]
@@ -305,6 +318,22 @@ pub(crate) struct ReorderCategoriesRequest {
 #[derive(serde::Deserialize, Debug, utoipa::ToSchema)]
 pub(crate) struct SetMangaCategoriesRequest {
     pub category_ids: Vec<i64>,
+}
+
+#[derive(serde::Deserialize, Debug, utoipa::ToSchema)]
+pub(crate) struct ChangeCategoryMembersRequest {
+    #[schema(value_type = Vec<i64>)]
+    pub manga_ids: Vec<MangaId>,
+    #[serde(default)]
+    pub add: Vec<i64>,
+    #[serde(default)]
+    pub remove: Vec<i64>,
+}
+
+#[derive(serde::Deserialize, Debug, utoipa::ToSchema)]
+pub(crate) struct CountCategoryMembersRequest {
+    #[schema(value_type = Vec<i64>)]
+    pub manga_ids: Vec<MangaId>,
 }
 
 #[derive(serde::Deserialize, Debug, utoipa::ToSchema)]

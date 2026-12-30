@@ -1,30 +1,22 @@
 // @ts-check
 
 import { h, render } from 'preact';
-import { useState, useRef, useEffect } from 'preact/hooks';
+import { useState, useEffect, useMemo } from 'preact/hooks';
 import htm from 'htm';
 import * as api from '../../api.js';
-import { Modal, mountIntoModalRoot } from '../modal.js';
+import { Modal, mountIntoModalRoot, showConfirm } from '../modal.js';
 import { Combobox } from '../combobox.js';
 import { showApiError } from '../toast.js';
-import { iconPencil, iconRefresh, iconX } from '../../icons.js';
+import { useBusy } from '../../hooks/use-busy.js';
+import { iconPencil, iconRefresh } from '../../icons.js';
 import { mkCard, mkRow, mkItem } from './_shared.js';
 import { hasPermission } from '../../session.js';
 import { getLocal, setLocal } from '../../utils.js';
 import { subscribeJob } from '../../sse.js';
+import { MANGA_STATUSES } from '../../manga-status.js';
 import { t } from '../../i18n.js';
 
 const html = htm.bind(h);
-
-
-const STATUS_OPTIONS = () => [
-  { value: '', label: t('manga.status.use_source') },
-  { value: 0, label: t('manga.status.unknown') },
-  { value: 1, label: t('manga.status.ongoing') },
-  { value: 2, label: t('manga.status.completed') },
-  { value: 3, label: t('manga.status.hiatus') },
-  { value: 4, label: t('manga.status.cancelled') },
-];
 
 
 /** @param {{ status: string|null }} props */
@@ -35,21 +27,40 @@ function SaveStatus({ status }) {
   return html`<span class="text-xs text-accent">${t('manga.meta.save.saved')}</span>`;
 }
 
-/** Small dot shown next to a field heading when an override is active. */
-function OverrideDot() {
-  return html`<span class="ml-1.5 inline-block w-1.5 h-1.5 rounded-full bg-accent align-middle" title=${t('manga.meta.override_active')}></span>`;
-}
+/** @param {any} items @returns {string[]} */
+const toNames = (items) => (items ?? []).map((/** @type {any} */ item) => item.name ?? item);
 
+/** @param {any} d */
+const sourceValues = (d) => ({
+  local_name: d.source_name ?? '',
+  local_description: d.source_description ?? '',
+  local_status: d.source_status,
+  authors: toNames(d.source_authors),
+  artists: toNames(d.source_artists),
+  tags: toNames(d.source_tags),
+});
+
+/** @param {any} d */
+const currentValues = (d) => ({
+  local_name: d.title ?? '',
+  local_description: d.description ?? '',
+  local_status: d.local_status ?? d.source_status,
+  authors: toNames(d.authors),
+  artists: toNames(d.artists),
+  tags: toNames(d.tags),
+});
+
+const same = (/** @type {any} */ a, /** @type {any} */ b) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * @param {{
  *   onClose: () => void,
  *   dbId: number,
- *   initialData: any,
- *   onFieldSaved: (patch: any) => void,
+ *   details: any,
+ *   onSaved: () => Promise<void>,
  * }} props
  */
-function MetadataEditModal({ onClose, dbId, initialData: d, onFieldSaved }) {
+function MetadataEditModal({ onClose, dbId, details, onSaved }) {
   const [authorOptions, setAuthorOptions] = useState(/** @type {Array<{id:number,name:string}>} */([]));
   const [artistOptions, setArtistOptions] = useState(/** @type {Array<{id:number,name:string}>} */([]));
   const [tagOptions, setTagOptions] = useState(/** @type {Array<{id:number,name:string}>} */([]));
@@ -59,503 +70,155 @@ function MetadataEditModal({ onClose, dbId, initialData: d, onFieldSaved }) {
     api.getFilterTags().then(setTagOptions).catch(() => {});
   }, []);
 
-  const [coverOverridden, setCoverOverridden] = useState(d.cover_overridden ?? false);
-  const [coverTs, setCoverTs] = useState(Date.now());
-  const [coverStatus, setCoverStatus] = useState(/** @type {string|null} */(null));
-  const fileInputRef = useRef(/** @type {HTMLInputElement|null} */(null));
+  const [source] = useState(() => sourceValues(details));
+  const [saved, setSaved] = useState(() => currentValues(details));
+  const [values, setValues] = useState(saved);
+  const [cover, setCover] = useState(/** @type {File|'source'|null} */ (null));
+  const [error, setError] = useState('');
+  const { busy, run } = useBusy();
 
-  const [localName, setLocalName] = useState(d.local_name ?? '');
-  const [titleStatus, setTitleStatus] = useState(/** @type {string|null} */(null));
-  const savedName = useRef(d.local_name ?? '');
+  const preview = useMemo(() => (cover instanceof File ? URL.createObjectURL(cover) : null), [cover]);
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
 
-  const [localDesc, setLocalDesc] = useState(d.local_description ?? '');
-  const [descStatus, setDescStatus] = useState(/** @type {string|null} */(null));
-  const descTimer = useRef(/** @type {ReturnType<typeof setTimeout>|null} */(null));
-  const descMounted = useRef(false);
+  const changed = /** @type {Array<keyof typeof saved>} */ (Object.keys(saved))
+    .filter(field => !same(values[field], saved[field]));
+  const dirty = changed.length > 0 || cover !== null;
 
-  const [localStatus, setLocalStatus] = useState(d.local_status != null ? String(d.local_status) : '');
-  const [statusStatus, setStatusStatus] = useState(/** @type {string|null} */(null));
+  /** @param {Partial<typeof saved>} patch */
+  const set = (patch) => setValues(prev => ({ ...prev, ...patch }));
 
-  /** @param {any} arr @returns {string[]} */
-  const toNames = (arr) => (Array.isArray(arr) ? arr : []).map(a => typeof a === 'string' ? a : (a?.name ?? ''));
-  const srcAuthors = toNames(d.source_authors?.length ? d.source_authors : d.authors);
-  const srcArtists = toNames(d.source_artists?.length ? d.source_artists : d.artists);
-  const [authors, setAuthors] = useState(/** @type {string[]} */(d.has_local_people ? toNames(d.local_authors) : srcAuthors));
-  const [artists, setArtists] = useState(/** @type {string[]} */(d.has_local_people ? toNames(d.local_artists) : srcArtists));
-  const [hasLocalPeople, setHasLocalPeople] = useState(d.has_local_people ?? false);
-  const [peopleStatus, setPeopleStatus] = useState(/** @type {string|null} */(null));
-
-  const srcTags = toNames(d.source_tags?.length ? d.source_tags : d.tags);
-  const [tags, setTags] = useState(/** @type {string[]} */(d.has_local_tags ? toNames(d.local_tags) : srcTags));
-  const [hasLocalTags, setHasLocalTags] = useState(d.has_local_tags ?? false);
-  const [tagsStatus, setTagsStatus] = useState(/** @type {string|null} */(null));
-
-  const canRefresh = hasPermission('library:refresh');
-  const [pulling, setPulling] = useState(/** @type {string|null} */(null));
-
-  /** @param {(v: string|null) => void} setter @param {string|null} v */
-  function flash(setter, v) {
-    setter(v);
-    setTimeout(() => setter(null), 2500);
-  }
-
-
-  async function handleCoverFile(/** @type {Event} */ e) {
-    const file = /** @type {HTMLInputElement} */(e.target).files?.[0];
-    if (!file) return;
+  async function save() {
+    setError('');
+    const next = { ...values, local_name: values.local_name.trim() || source.local_name };
     try {
-      await api.uploadMangaCover(dbId, file);
-      setCoverOverridden(true);
-      setCoverTs(Date.now());
-      flash(setCoverStatus, 'saved');
-      onFieldSaved({ cover_overridden: true });
-    } catch (err) {
-      showApiError(err);
-    } finally {
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
-  }
-
-  async function handleRemoveCover() {
-    try {
-      await api.clearMangaCoverOverride(dbId);
-      setCoverOverridden(false);
-      setCoverTs(Date.now());
-      flash(setCoverStatus, 'saved');
-      onFieldSaved({ cover_overridden: false });
-    } catch (err) {
-      showApiError(err);
-    }
-  }
-
-
-  async function saveTitle() {
-    const val = localName.trim() || null;
-    const current = val ?? '';
-    if (current === savedName.current) return;
-    try {
-      await api.updateLocalMetadata(dbId, { local_name: val });
-      savedName.current = current;
-      flash(setTitleStatus, 'saved');
-      onFieldSaved({ local_name: val });
-    } catch { flash(setTitleStatus, 'error'); }
-  }
-
-  async function resetTitle() {
-    setLocalName('');
-    savedName.current = '';
-    try {
-      await api.updateLocalMetadata(dbId, { local_name: null });
-      flash(setTitleStatus, 'saved');
-      onFieldSaved({ local_name: null });
-    } catch { flash(setTitleStatus, 'error'); }
-  }
-
-
-  useEffect(() => {
-    if (!descMounted.current) { descMounted.current = true; return; }
-    if (descTimer.current) clearTimeout(descTimer.current);
-    descTimer.current = setTimeout(async () => {
-      const val = localDesc.trim() || null;
-      setDescStatus('saving');
-      try {
-        await api.updateLocalMetadata(dbId, { local_description: val });
-        flash(setDescStatus, 'saved');
-        onFieldSaved({ local_description: val });
-      } catch { flash(setDescStatus, 'error'); }
-    }, 500);
-    return () => { if (descTimer.current) clearTimeout(descTimer.current); };
-  }, [localDesc]);
-
-  async function resetDesc() {
-    if (descTimer.current) clearTimeout(descTimer.current);
-    setLocalDesc('');
-    try {
-      await api.updateLocalMetadata(dbId, { local_description: null });
-      flash(setDescStatus, 'saved');
-      onFieldSaved({ local_description: null });
-    } catch { flash(setDescStatus, 'error'); }
-  }
-
-
-  async function handleStatusChange(/** @type {Event} */ e) {
-    const raw = /** @type {HTMLSelectElement} */(e.target).value;
-    setLocalStatus(raw);
-    const val = raw === '' ? null : parseInt(raw, 10);
-    try {
-      await api.updateLocalMetadata(dbId, { local_status: val });
-      flash(setStatusStatus, 'saved');
-      onFieldSaved({ local_status: val });
-    } catch { flash(setStatusStatus, 'error'); }
-  }
-
-  async function resetStatus() {
-    setLocalStatus('');
-    try {
-      await api.updateLocalMetadata(dbId, { local_status: null });
-      flash(setStatusStatus, 'saved');
-      onFieldSaved({ local_status: null });
-    } catch { flash(setStatusStatus, 'error'); }
-  }
-
-
-  async function savePeople(nextAuthors = authors, nextArtists = artists) {
-    setAuthors(nextAuthors);
-    setArtists(nextArtists);
-    setHasLocalPeople(true);
-    try {
-      await api.updateLocalMetadata(dbId, { authors: nextAuthors, artists: nextArtists });
-      flash(setPeopleStatus, 'saved');
-      onFieldSaved({ local_authors: nextAuthors, local_artists: nextArtists, has_local_people: true });
-    } catch { flash(setPeopleStatus, 'error'); }
-  }
-
-  async function resetPeople() {
-    setAuthors(srcAuthors);
-    setArtists(srcArtists);
-    setHasLocalPeople(false);
-    try {
-      await api.updateLocalMetadata(dbId, { authors: null, artists: null });
-      flash(setPeopleStatus, 'saved');
-      onFieldSaved({ local_authors: [], local_artists: [], has_local_people: false });
-    } catch { flash(setPeopleStatus, 'error'); }
-  }
-
-
-  async function saveTags(next) {
-    setTags(next);
-    setHasLocalTags(true);
-    try {
-      await api.updateLocalMetadata(dbId, { tags: next });
-      flash(setTagsStatus, 'saved');
-      onFieldSaved({ local_tags: next, has_local_tags: true });
-    } catch { flash(setTagsStatus, 'error'); }
-  }
-
-  async function resetTags() {
-    setTags(srcTags);
-    setHasLocalTags(false);
-    try {
-      await api.updateLocalMetadata(dbId, { tags: null });
-      flash(setTagsStatus, 'saved');
-      onFieldSaved({ local_tags: [], has_local_tags: false });
-    } catch { flash(setTagsStatus, 'error'); }
-  }
-
-
-  /** @param {string} fieldName */
-  async function handlePullField(fieldName) {
-    setPulling(fieldName);
-    try {
-      const { job_id } = await api.refreshManga(dbId, { fields: [fieldName], fetch_chapters: false, clear_overrides: true });
-      if (job_id) {
-        subscribeJob(job_id, {
-          onComplete: async () => {
-            const fresh = await api.getMangaDetails(dbId);
-            onFieldSaved(fresh);
-            if (fieldName === 'title') {
-              setLocalName('');
-              savedName.current = '';
-            } else if (fieldName === 'description') {
-              if (descTimer.current) clearTimeout(descTimer.current);
-              setLocalDesc('');
-            } else if (fieldName === 'status') {
-              setLocalStatus('');
-            } else if (fieldName === 'people') {
-              setAuthors(toNames(fresh.source_authors?.length ? fresh.source_authors : fresh.authors));
-              setArtists(toNames(fresh.source_artists?.length ? fresh.source_artists : fresh.artists));
-              setHasLocalPeople(false);
-            } else if (fieldName === 'tags') {
-              setTags(toNames(fresh.source_tags?.length ? fresh.source_tags : fresh.tags));
-              setHasLocalTags(false);
-            } else if (fieldName === 'cover') {
-              setCoverOverridden(false);
-              setCoverTs(Date.now());
-            }
-            setPulling(null);
-          },
-          onFailed: (data) => {
-            showApiError({ message: data?.message ?? t('manga.meta.refresh_failed') });
-            setPulling(null);
-          },
-        });
-      } else {
-        setPulling(null);
+      if (changed.length > 0) {
+        await api.updateLocalMetadata(dbId, Object.fromEntries(
+          changed.map(field => [field, same(next[field], source[field]) ? null : next[field]]),
+        ));
+        setSaved(next);
+        setValues(next);
       }
+      if (cover === 'source') await api.clearMangaCoverOverride(dbId);
+      else if (cover) await api.uploadMangaCover(dbId, cover);
     } catch (e) {
-      showApiError(e);
-      setPulling(null);
+      setError(/** @type {any} */ (e)?.message || t('manga.meta.save.error'));
+      return;
     }
+    await onSaved();
+    onClose();
   }
 
+  async function close() {
+    if (busy) return;
+    if (dirty && !await showConfirm(t('manga.meta.discard.body'), {
+      title: t('manga.meta.discard.title'),
+      confirmLabel: t('manga.meta.discard'),
+      danger: true,
+    })) return;
+    onClose();
+  }
 
-  const titleOverridden = d.local_name != null || !!localName;
-  const descOverridden = d.local_description != null || !!localDesc;
-  const statusOverridden = localStatus !== '';
+  /** @param {Array<keyof typeof saved>} fields */
+  const useSource = (...fields) => fields.some(field => !same(values[field], source[field])) && html`
+    <button type="button" class="btn-ghost btn-sm shrink-0 text-xs text-text-muted" disabled=${busy}
+      onClick=${() => set(Object.fromEntries(fields.map(field => [field, source[field]])))}>
+      ${t('manga.meta.use_source')}
+    </button>
+  `;
 
-  const srcStatusLabel = STATUS_OPTIONS().find(o => String(o.value) === String(d.source_status))?.label;
+  /** @param {string} key @param {any} labelFor @param {any} control */
+  const heading = (key, labelFor, control) => html`
+    <div class="flex items-center justify-between gap-2 min-h-8">
+      <label class="text-sm font-semibold text-text" for=${labelFor}>${t(key)}</label>
+      ${control}
+    </div>
+  `;
 
-  const descPlaceholder = d.source_description
-    ? d.source_description.slice(0, 120) + (d.source_description.length > 120 ? '…' : '')
-    : t('manga.meta.desc.placeholder');
-
+  const showsOwnCover = cover instanceof File || (cover === null && details.cover_overridden);
 
   return html`
-    <${Modal} open=${true} onClose=${onClose} title=${t('manga.meta.title')} wide=${true}
-      footer=${html`<button type="button" class="btn-ghost btn-sm" onClick=${onClose}>${t('common.close')}</button>`}
+    <${Modal} open=${true} onClose=${close} title=${t('manga.meta.title')} wide=${true}
+      footer=${html`
+        ${error && html`<p role="alert" class="text-sm text-danger mr-auto min-w-0">${error}</p>`}
+        <button type="button" class="btn-ghost btn-sm" disabled=${busy} onClick=${onClose}>${t('common.cancel')}</button>
+        <button type="button" class="btn-primary btn-sm" disabled=${busy || !dirty} onClick=${() => run(save)}>
+          ${busy ? t('manga.meta.save.saving') : t('common.save')}
+        </button>
+      `}
     >
-      <!-- Two columns at wide: the cover and status sit beside the text fields,
-           which are what actually need the width. -->
       <div class="flex flex-col lg:flex-row gap-6 lg:gap-8">
 
         <div class="flex flex-col gap-6 lg:w-52 lg:shrink-0">
-        <!-- Cover -->
-        <div class="flex flex-col gap-2">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-sm font-semibold text-text">
-              ${t('manga.meta.cover')}
-              ${coverOverridden && html`<${OverrideDot} />`}
-            </span>
-            <div class="flex items-center gap-2">
-              <${SaveStatus} status=${coverStatus} />
-              ${canRefresh && html`
-                <button type="button"
-                  class="btn-ghost btn-sm text-xs text-text-muted"
-                  disabled=${!!pulling} onClick=${() => handlePullField('cover')}
-                  title=${t('manga.meta.pull.cover')}>
-                  ${pulling === 'cover' ? '…' : t('manga.meta.pull')}
-                </button>
-              `}
-            </div>
-          </div>
-          <div class="flex items-start gap-4 lg:flex-col">
-            <img
-              src=${`/rest/manga/${dbId}/cover?v=${coverTs}`}
-              alt=${t('manga.meta.cover')}
-              class="w-20 h-30 lg:w-full lg:h-auto lg:aspect-[2/3] object-cover rounded-lg border border-border flex-shrink-0 bg-surface-2"
-              onError=${(/** @type {Event} */e) => { /** @type {HTMLImageElement} */(e.target).style.display = 'none'; }}
-            />
-            <div class="flex flex-col gap-2 lg:w-full">
-              <label class="btn-ghost btn-sm cursor-pointer">
-                ${t('manga.meta.choose_image')}
-                <input type="file" accept="image/*" class="sr-only"
-                  ref=${fileInputRef} onChange=${handleCoverFile} />
-              </label>
-              ${coverOverridden && html`
-                <button type="button" class="btn-ghost btn-sm text-danger text-xs"
-                  onClick=${handleRemoveCover}>${t('manga.meta.remove_cover')}</button>
-              `}
-            </div>
-          </div>
-        </div>
-
-        <!-- Status -->
-        <div class="flex flex-col gap-1.5">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-sm font-semibold text-text">
-              ${t('manga.meta.field.status')}
-              ${statusOverridden && html`<${OverrideDot} />`}
-            </span>
-            <div class="flex items-center gap-2 shrink-0">
-              <${SaveStatus} status=${statusStatus} />
-              ${statusOverridden ? html`
-                <button type="button"
-                  class="btn-ghost btn-sm flex items-center gap-1 text-xs text-text-muted"
-                  onClick=${resetStatus}>
-                  <span class="icon-xs" dangerouslySetInnerHTML=${{ __html: iconX }}></span>
-                  ${t('manga.meta.restore')}
-                </button>
-              ` : null}
-              ${canRefresh && statusOverridden && html`
-                <button type="button"
-                  class="btn-ghost btn-sm text-xs text-text-muted"
-                  disabled=${!!pulling} onClick=${() => handlePullField('status')}
-                  title=${t('manga.meta.pull.status')}>
-                  ${pulling === 'status' ? '…' : t('manga.meta.pull')}
-                </button>
-              `}
-            </div>
-          </div>
-          <select class="input w-full text-sm" value=${localStatus}
-            disabled=${pulling === 'status'}
-            onChange=${handleStatusChange}>
-            ${STATUS_OPTIONS().map(opt => html`
-              <option key=${opt.value} value=${String(opt.value)}>${opt.label}</option>
+          <div class="flex flex-col gap-1.5">
+            ${heading('manga.meta.cover', null, showsOwnCover && html`
+              <button type="button" class="btn-ghost btn-sm shrink-0 text-xs text-text-muted" disabled=${busy}
+                onClick=${() => setCover(details.cover_overridden ? 'source' : null)}>
+                ${t('manga.meta.use_source')}
+              </button>
             `)}
-          </select>
-          ${statusOverridden && srcStatusLabel && html`
-            <p class="text-xs text-text-muted">${t('manga.header.source')} ${srcStatusLabel}</p>
-          `}
-        </div>
+            <div class="flex items-start gap-4 lg:flex-col">
+              ${cover === 'source'
+                ? html`<div class="w-20 h-30 lg:w-full lg:h-auto lg:aspect-[2/3] rounded-lg border border-border shrink-0 bg-surface-2"></div>`
+                : html`<img
+                    src=${preview ?? details.cover_url ?? api.getMangaCoverUrl(dbId, 'lg')}
+                    alt=${t('manga.meta.cover')}
+                    class="w-20 h-30 lg:w-full lg:h-auto lg:aspect-[2/3] object-cover rounded-lg border border-border shrink-0 bg-surface-2"
+                    onError=${(/** @type {Event} */ e) => { /** @type {HTMLImageElement} */ (e.target).style.display = 'none'; }}
+                  />`}
+              <label class="btn-ghost btn-sm cursor-pointer lg:w-full">
+                ${t('manga.meta.choose_image')}
+                <input type="file" accept="image/*" class="sr-only" disabled=${busy}
+                  onChange=${(/** @type {any} */ e) => { if (e.target.files?.[0]) setCover(e.target.files[0]); }} />
+              </label>
+            </div>
+          </div>
 
+          <div class="flex flex-col gap-1.5">
+            ${heading('manga.meta.field.status', 'meta-status', useSource('local_status'))}
+            <select id="meta-status" class="input w-full" value=${values.local_status} disabled=${busy}
+              onChange=${(/** @type {any} */ e) => set({ local_status: Number(e.target.value) })}>
+              ${MANGA_STATUSES.map((status, code) => html`
+                <option key=${status} value=${code}>${t(`manga.status.${status}`)}</option>
+              `)}
+            </select>
+          </div>
         </div>
 
         <div class="flex flex-col gap-6 flex-1 min-w-0">
-        <!-- Title -->
-        <div class="flex flex-col gap-1.5">
-          <div class="flex items-center justify-between gap-2">
-            <label class="text-sm font-semibold text-text">
-              ${t('manga.meta.field.title')}
-              ${titleOverridden && html`<${OverrideDot} />`}
-            </label>
-            <div class="flex items-center gap-2">
-              <${SaveStatus} status=${titleStatus} />
-              ${titleOverridden ? html`
-                <button type="button"
-                  class="btn-ghost btn-sm flex items-center gap-1 text-xs text-text-muted"
-                  onClick=${resetTitle}>
-                  <span class="icon-xs" dangerouslySetInnerHTML=${{ __html: iconX }}></span>
-                  ${t('manga.meta.restore')}
-                </button>
-              ` : null}
-              ${canRefresh && titleOverridden && html`
-                <button type="button"
-                  class="btn-ghost btn-sm text-xs text-text-muted"
-                  disabled=${!!pulling} onClick=${() => handlePullField('title')}
-                  title=${t('manga.meta.pull.title')}>
-                  ${pulling === 'title' ? '…' : t('manga.meta.pull')}
-                </button>
-              `}
-            </div>
-          </div>
-          <input type="text" class="input w-full text-sm"
-            value=${localName}
-            placeholder=${d.source_name ?? ''}
-            disabled=${pulling === 'title'}
-            onInput=${(/** @type {Event} */e) => setLocalName(/** @type {HTMLInputElement} */(e.target).value)}
-            onBlur=${saveTitle}
-            onKeyDown=${(/** @type {KeyboardEvent} */e) => { if (e.key === 'Enter') /** @type {HTMLElement} */(e.target).blur(); }}
-          />
-          ${d.local_name != null && html`
-            <p class="text-xs text-text-muted">${t('manga.header.source')} ${d.source_name}</p>
-          `}
-        </div>
-
-        <!-- Description -->
-        <div class="flex flex-col gap-1.5">
-          <div class="flex items-center justify-between gap-2">
-            <label class="text-sm font-semibold text-text">
-              ${t('manga.meta.field.description')}
-              ${descOverridden && html`<${OverrideDot} />`}
-            </label>
-            <div class="flex items-center gap-2">
-              <${SaveStatus} status=${descStatus} />
-              ${descOverridden ? html`
-                <button type="button"
-                  class="btn-ghost btn-sm flex items-center gap-1 text-xs text-text-muted"
-                  onClick=${resetDesc}>
-                  <span class="icon-xs" dangerouslySetInnerHTML=${{ __html: iconX }}></span>
-                  ${t('manga.meta.restore')}
-                </button>
-              ` : null}
-              ${canRefresh && descOverridden && html`
-                <button type="button"
-                  class="btn-ghost btn-sm text-xs text-text-muted"
-                  disabled=${!!pulling} onClick=${() => handlePullField('description')}
-                  title=${t('manga.meta.pull.description')}>
-                  ${pulling === 'description' ? '…' : t('manga.meta.pull')}
-                </button>
-              `}
-            </div>
-          </div>
-          <textarea class="input w-full text-sm resize-y" rows="4"
-            placeholder=${descPlaceholder}
-            value=${localDesc}
-            disabled=${pulling === 'description'}
-            onInput=${(/** @type {Event} */e) => setLocalDesc(/** @type {HTMLTextAreaElement} */(e.target).value)}
-          ></textarea>
-          ${descOverridden && d.source_description != null && html`
-            <p class="text-xs text-text-muted">
-              ${t('manga.header.source')} ${d.source_description.slice(0, 120)}${d.source_description.length > 120 ? '…' : ''}
-            </p>
-          `}
-        </div>
-
-        <!-- Authors & Artists -->
-        <div class="flex flex-col gap-4">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-sm font-semibold text-text">
-              ${t('manga.meta.field.people')}
-              ${hasLocalPeople && html`<${OverrideDot} />`}
-            </span>
-            <div class="flex items-center gap-2">
-              <${SaveStatus} status=${peopleStatus} />
-              ${hasLocalPeople && html`
-                <button type="button"
-                  class="btn-ghost btn-sm flex items-center gap-1 text-xs text-text-muted"
-                  onClick=${resetPeople}>
-                  <span class="icon-xs" dangerouslySetInnerHTML=${{ __html: iconX }}></span>
-                  ${t('manga.meta.restore')}
-                </button>
-              `}
-              ${canRefresh && hasLocalPeople && html`
-                <button type="button"
-                  class="btn-ghost btn-sm text-xs text-text-muted"
-                  disabled=${!!pulling} onClick=${() => handlePullField('people')}
-                  title=${t('manga.meta.pull.people')}>
-                  ${pulling === 'people' ? '…' : t('manga.meta.pull')}
-                </button>
-              `}
-            </div>
-          </div>
           <div class="flex flex-col gap-1.5">
-            <label class="text-xs text-text-muted">${t('manga.meta.field.authors')}</label>
-            <${Combobox}
-              options=${authorOptions}
-              value=${authors}
-              onChange=${(items) => savePeople(items, artists)}
-              placeholder=${t('manga.meta.add_author')}
-              creatable=${true}
-            />
+            ${heading('manga.meta.field.title', 'meta-title', useSource('local_name'))}
+            <input id="meta-title" type="text" class="input w-full text-sm" value=${values.local_name} disabled=${busy}
+              onInput=${(/** @type {any} */ e) => set({ local_name: e.target.value })} />
           </div>
+
           <div class="flex flex-col gap-1.5">
-            <label class="text-xs text-text-muted">${t('manga.meta.field.artists')}</label>
-            <${Combobox}
-              options=${artistOptions}
-              value=${artists}
-              onChange=${(items) => savePeople(authors, items)}
-              placeholder=${t('manga.meta.add_artist')}
-              creatable=${true}
-            />
+            ${heading('manga.meta.field.description', 'meta-description', useSource('local_description'))}
+            <textarea id="meta-description" class="input w-full text-sm resize-y" rows="6"
+              value=${values.local_description} disabled=${busy}
+              onInput=${(/** @type {any} */ e) => set({ local_description: e.target.value })}
+            ></textarea>
           </div>
-        </div>
 
-        <!-- Tags -->
-        <div class="flex flex-col gap-2">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-sm font-semibold text-text">
-              ${t('manga.meta.field.tags')}
-              ${hasLocalTags && html`<${OverrideDot} />`}
-            </span>
-            <div class="flex items-center gap-2">
-              <${SaveStatus} status=${tagsStatus} />
-              ${hasLocalTags && html`
-                <button type="button"
-                  class="btn-ghost btn-sm flex items-center gap-1 text-xs text-text-muted"
-                  onClick=${resetTags}>
-                  <span class="icon-xs" dangerouslySetInnerHTML=${{ __html: iconX }}></span>
-                  ${t('manga.meta.restore')}
-                </button>
-              `}
-              ${canRefresh && hasLocalTags && html`
-                <button type="button"
-                  class="btn-ghost btn-sm text-xs text-text-muted"
-                  disabled=${!!pulling} onClick=${() => handlePullField('tags')}
-                  title=${t('manga.meta.pull.tags')}>
-                  ${pulling === 'tags' ? '…' : t('manga.meta.pull')}
-                </button>
-              `}
-            </div>
+          <div class="flex flex-col gap-1.5">
+            ${heading('manga.meta.field.authors', null, useSource('authors'))}
+            <${Combobox} options=${authorOptions} value=${values.authors} disabled=${busy}
+              onChange=${(/** @type {string[]} */ authors) => set({ authors })}
+              placeholder=${t('manga.meta.add_author')} creatable=${true} />
           </div>
-          <${Combobox}
-            options=${tagOptions}
-            value=${tags}
-            onChange=${saveTags}
-            placeholder=${t('manga.meta.add_tag')}
-            creatable=${true}
-          />
-        </div>
 
+          <div class="flex flex-col gap-1.5">
+            ${heading('manga.meta.field.artists', null, useSource('artists'))}
+            <${Combobox} options=${artistOptions} value=${values.artists} disabled=${busy}
+              onChange=${(/** @type {string[]} */ artists) => set({ artists })}
+              placeholder=${t('manga.meta.add_artist')} creatable=${true} />
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            ${heading('manga.meta.field.tags', null, useSource('tags'))}
+            <${Combobox} options=${tagOptions} value=${values.tags} disabled=${busy}
+              onChange=${(/** @type {string[]} */ tags) => set({ tags })}
+              placeholder=${t('manga.meta.add_tag')} creatable=${true} />
+          </div>
         </div>
 
       </div>
@@ -563,13 +226,8 @@ function MetadataEditModal({ onClose, dbId, initialData: d, onFieldSaved }) {
   `;
 }
 
-
-/** @type {any} */
-let _liveData = null;
-
-
 /**
- * @param {{ dbId: number, onRefreshed: (fresh: any) => void }} props
+ * @param {{ dbId: number, onRefreshed: () => Promise<void> }} props
  */
 function RefreshRow({ dbId, onRefreshed }) {
   const [redownloadCover, setRedownloadCover] = useState(() => getLocal('kani.refreshOpts.cover') !== 'false');
@@ -593,8 +251,7 @@ function RefreshRow({ dbId, onRefreshed }) {
       }
       subscribeJob(job_id, {
         onComplete: async () => {
-          const fresh = await api.getMangaDetails(dbId);
-          onRefreshed(fresh);
+          await onRefreshed();
           flash('saved');
         },
         onFailed: (/** @type {any} */ data) => {
@@ -635,11 +292,9 @@ function RefreshRow({ dbId, onRefreshed }) {
 /**
  * Creates a compact "Edit metadata" row in the Manage tab that opens the modal on click.
  * @param {HTMLElement} containerEl
- * @param {{ dbId: number, mangaData: any }} ctx
+ * @param {{ dbId: number, details: () => any, onChanged: () => Promise<void> }} ctx
  */
-export function mountMetadataPanel(containerEl, { dbId, mangaData }) {
-  _liveData = { ...mangaData };
-
+export function mountMetadataPanel(containerEl, { dbId, details, onChanged }) {
   const card = mkCard();
 
   const btn = document.createElement('button');
@@ -652,8 +307,8 @@ export function mountMetadataPanel(containerEl, { dbId, mangaData }) {
     cleanup = mountIntoModalRoot(html`
       <${MetadataEditModal}
         dbId=${dbId}
-        initialData=${{ ..._liveData }}
-        onFieldSaved=${(/** @type {any} */patch) => { Object.assign(_liveData, patch); }}
+        details=${details()}
+        onSaved=${onChanged}
         onClose=${() => cleanup()}
       />
     `);
@@ -670,7 +325,7 @@ export function mountMetadataPanel(containerEl, { dbId, mangaData }) {
     render(
       html`<${RefreshRow}
         dbId=${dbId}
-        onRefreshed=${(/** @type {any} */ fresh) => { Object.assign(_liveData, fresh); }}
+        onRefreshed=${onChanged}
       />`,
       refreshHost,
     );

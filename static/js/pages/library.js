@@ -16,8 +16,6 @@ import { showCategoryAssignModal } from '../components/library/category-assign-m
 import { mountContinueShelf } from '../components/library/continue-shelf.js';
 import { getParam, pushState, replaceState } from '../url-params.js';
 
-/** @type {Record<string, number>} */
-const STATUS_VALUES = { ongoing: 0, completed: 1, hiatus: 2, cancelled: 3, unknown: 4 };
 import { Combobox } from '../components/combobox.js';
 import { Select } from '../components/form/select.js';
 import { createSearchInput } from '../components/form/search-input.js';
@@ -37,6 +35,7 @@ import { showContextMenu } from '../components/menu.js';
 import { setPageHeader, clearPageHeader } from '../components/app-header.js';
 import { t } from '../i18n.js';
 import { prefersInfiniteScroll } from '../pagination-mode.js';
+import { MANGA_STATUSES } from '../manga-status.js';
 const html = htm.bind(h);
 
 
@@ -556,7 +555,7 @@ export async function init(container) {
     ['last_read_desc', t('library.sort.last_read_desc')],
   ].map(([value, label]) => ({ value, label }));
 
-  const STATUS_OPTIONS = ['', 'ongoing', 'completed', 'hiatus', 'cancelled', 'unknown'].map(v => ({
+  const STATUS_OPTIONS = ['', ...MANGA_STATUSES].map(v => ({
     value: v,
     label: v ? t(`manga.status.${v}`) : t('library.status.all'),
   }));
@@ -799,7 +798,7 @@ function _fetchLibrary({ reload = false } = {}) {
     page,
     page_size: PAGE_SIZE,
     search: _search || undefined,
-    status_filter: _statusFilter ? STATUS_VALUES[_statusFilter] : undefined,
+    status_filter: _statusFilter ? MANGA_STATUSES.indexOf(_statusFilter) : undefined,
     reading_status_filter: _readingStatusFilter ?? undefined,
     hide_no_unread: _hideNoUnread || undefined,
     hide_completed_status: _hideCompletedStatus || undefined,

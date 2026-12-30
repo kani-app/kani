@@ -6,6 +6,8 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/categories", get(list_categories).post(create_category))
         .route("/categories/reorder", put(reorder_categories))
+        .route("/categories/members", patch(change_category_members))
+        .route("/categories/members/count", post(count_category_members))
         .route(
             "/categories/{id}",
             patch(rename_category).delete(delete_category_handler),
@@ -151,6 +153,51 @@ pub(super) async fn set_manga_categories(
     Ok(Json(json!({})))
 }
 
+#[utoipa::path(
+    patch, path = "/rest/categories/members",
+    request_body = ChangeCategoryMembersRequest,
+    responses(
+        (status = 200, description = "The series were added to and taken out of the given categories; their other categories are unchanged"),
+        (status = 401, description = "Not authenticated"),
+        (status = 404, description = "A category or series no longer exists; nothing was changed"),
+    ),
+    security(("session" = [])),
+    tag = "library"
+)]
+pub(super) async fn change_category_members(
+    _: AuthGuard<crate::permissions::guards::LibraryManage>,
+    State(svc): State<Arc<dyn CategoryDomain>>,
+    Json(body): Json<ChangeCategoryMembersRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    svc.change_manga_categories(&body.manga_ids, &body.add, &body.remove)
+        .await?;
+    Ok(Json(json!({})))
+}
+
+#[utoipa::path(
+    post, path = "/rest/categories/members/count",
+    request_body = CountCategoryMembersRequest,
+    responses(
+        (status = 200, description = "For each category that holds any of the given series, how many it holds"),
+        (status = 401, description = "Not authenticated"),
+    ),
+    security(("session" = [])),
+    tag = "library"
+)]
+pub(super) async fn count_category_members(
+    _: AuthGuard<crate::permissions::guards::LibraryView>,
+    State(svc): State<Arc<dyn CategoryDomain>>,
+    Json(body): Json<CountCategoryMembersRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let counts: Vec<_> = svc
+        .category_membership(&body.manga_ids)
+        .await?
+        .into_iter()
+        .map(|(category_id, count)| json!({ "category_id": category_id, "count": count }))
+        .collect();
+    Ok(Json(json!({ "counts": counts })))
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -208,6 +255,20 @@ mod tests {
             &self,
             _manga_id: MangaId,
             _category_ids: Vec<i64>,
+        ) -> kani_app::error::Result<()> {
+            unimplemented!()
+        }
+        async fn category_membership(
+            &self,
+            _manga_ids: &[MangaId],
+        ) -> kani_app::error::Result<Vec<(i64, i64)>> {
+            unimplemented!()
+        }
+        async fn change_manga_categories(
+            &self,
+            _manga_ids: &[MangaId],
+            _add: &[i64],
+            _remove: &[i64],
         ) -> kani_app::error::Result<()> {
             unimplemented!()
         }

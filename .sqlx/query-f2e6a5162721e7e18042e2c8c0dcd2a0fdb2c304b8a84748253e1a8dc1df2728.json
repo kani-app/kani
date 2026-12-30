@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT category_id, COUNT(*) AS \"count!: i64\" FROM manga_categories\n               WHERE manga_id IN (SELECT value FROM json_each(?)) GROUP BY category_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "category_id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "count!: i64",
+        "ordinal": 1,
+        "type_info": "Null"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "f2e6a5162721e7e18042e2c8c0dcd2a0fdb2c304b8a84748253e1a8dc1df2728"
+}

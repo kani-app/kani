@@ -32,10 +32,12 @@ export function mkTitledCard(title, subtitle) {
   h.className = 'text-sm font-semibold text-text';
   h.textContent = title;
   card.appendChild(h);
-  const s = document.createElement('p');
-  s.className = 'text-xs text-text-muted mt-0.5';
-  s.textContent = subtitle;
-  card.appendChild(s);
+  if (subtitle) {
+    const s = document.createElement('p');
+    s.className = 'text-xs text-text-muted mt-0.5';
+    s.textContent = subtitle;
+    card.appendChild(s);
+  }
   const sep = document.createElement('div');
   sep.className = 'border-t border-border-subtle mt-3 mb-4';
   card.appendChild(sep);
