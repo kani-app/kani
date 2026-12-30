@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO manga_local_tags (manga_id, name) SELECT k.id, t.name FROM manga k, manga d JOIN manga_local_tags t ON t.manga_id = d.id WHERE k.id = ? AND d.id = ? AND d.tags_overridden AND NOT k.tags_overridden",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "88cd8160c06d327273b554803706120fa3b5769a9150371bf34e0a4d22f81985"
+}

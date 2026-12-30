@@ -539,9 +539,10 @@ impl AppService {
                     c.downloaded_at, c.download_status, c.download_error
              FROM chapters c
              JOIN manga m ON m.id = c.manga_id
-             WHERE c.download_status = ?1
-                OR (c.download_status = ?2 AND c.download_error IS NOT NULL
-                    AND c.is_orphaned = 0 AND m.deleted_at IS NULL)
+             WHERE m.deleted_at IS NULL
+               AND (c.download_status = ?1
+                    OR (c.download_status = ?2 AND c.download_error IS NOT NULL
+                        AND c.is_orphaned = 0))
              ORDER BY c.download_status = ?1, c.downloaded_at DESC
              LIMIT ?3",
             DownloadStatus::Complete,

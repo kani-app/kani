@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO user_chapter_notes (user_id, chapter_id, note, updated_at) SELECT t.user_id, p.value ->> 1, t.note, t.updated_at FROM json_each(?) p JOIN user_chapter_notes t ON t.chapter_id = p.value ->> 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "dd8e15ee1aa331dcb307e9f3ea239a921be34f5b85c9f7768d573c072fc2998a"
+}

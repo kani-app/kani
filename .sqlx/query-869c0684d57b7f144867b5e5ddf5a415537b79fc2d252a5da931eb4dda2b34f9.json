@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO user_manga_tracking (user_id, manga_id, status, score, tracking_enabled, last_seen_at, reading_direction, notify_new_chapters, reader_prefs) SELECT user_id, ?1, status, score, tracking_enabled, last_seen_at, reading_direction, notify_new_chapters, reader_prefs FROM user_manga_tracking WHERE manga_id = ?2 ON CONFLICT(user_id, manga_id) DO UPDATE SET status = COALESCE(status, excluded.status), score = COALESCE(score, excluded.score), tracking_enabled = COALESCE(tracking_enabled, excluded.tracking_enabled), reader_prefs = COALESCE(reader_prefs, excluded.reader_prefs)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "869c0684d57b7f144867b5e5ddf5a415537b79fc2d252a5da931eb4dda2b34f9"
+}

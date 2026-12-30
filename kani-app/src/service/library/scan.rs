@@ -29,6 +29,21 @@ impl AppService {
 
         let manga = convert_to_shared_manga_info(result);
 
+        let trashed = sqlx::query!(
+            r#"SELECT id, COALESCE(local_name, name) AS "title!: String" FROM manga
+               WHERE source_manga_id = ? AND source_id = ? AND deleted_at IS NOT NULL"#,
+            manga.id,
+            source_id
+        )
+        .fetch_optional(&self.db_read)
+        .await?;
+        if let Some(row) = trashed {
+            return Err(ServiceError::InTrash {
+                manga_id: row.id,
+                title: row.title,
+            });
+        }
+
         if !force {
             let hits = crate::service::dedup::find_similar_manga(
                 &self.db,

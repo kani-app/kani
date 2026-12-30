@@ -197,6 +197,7 @@ async fn delete_manga_removes_row() {
     let src = insert_source(&svc.db, "src").await;
     let manga_id = insert_manga(&svc.db, src, "m1", "To Delete").await;
 
+    svc.trash_manga(manga_id, UserId(1)).await.unwrap();
     svc.delete_manga(manga_id, UserId(1)).await.unwrap();
 
     let result = svc.get_manga_by_id(manga_id).await;

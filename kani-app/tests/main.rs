@@ -42,6 +42,7 @@ mod quality_tests;
 mod reader_prefs_tests;
 mod reading_position_tests;
 mod reading_progress_remap_tests;
+mod removal_tests;
 mod replacement_tests;
 mod repo_artifacts_tests;
 mod repo_install_tests;

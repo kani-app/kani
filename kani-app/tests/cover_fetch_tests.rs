@@ -252,3 +252,29 @@ async fn a_valid_image_cover_is_stored() {
         &bytes[..bytes.len().min(4)]
     );
 }
+
+#[tokio::test]
+async fn adding_a_series_that_is_in_the_trash_points_to_it() {
+    let origin = TestOrigin::start().await;
+    origin.set("/manga/m1", Response::html(DETAILS_HTML));
+    let svc = test_service().await;
+    let source_id = insert_source(&svc.db, "cover-source").await;
+    wire_cover_source(&svc, source_id, &origin);
+    let user = kani_app::ids::UserId(1);
+    let manga = svc.save_to_library(source_id, "m1", false).await.unwrap();
+    svc.trash_manga(manga, user).await.unwrap();
+
+    for force in [false, true] {
+        match svc.save_to_library(source_id, "m1", force).await {
+            Err(kani_app::ServiceError::InTrash { manga_id, .. }) => assert_eq!(manga_id, manga.0),
+            other => panic!("force={force}: {other:?}"),
+        }
+    }
+    assert_eq!(svc.check_in_library(source_id, "m1").await.unwrap(), None);
+
+    svc.untrash_manga(manga, user).await.unwrap();
+    assert_eq!(
+        svc.save_to_library(source_id, "m1", true).await.unwrap(),
+        manga
+    );
+}

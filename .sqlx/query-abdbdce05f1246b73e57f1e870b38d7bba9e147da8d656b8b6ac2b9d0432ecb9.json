@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO user_manga_notes (user_id, manga_id, note) SELECT user_id, ?, note FROM user_manga_notes WHERE manga_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "abdbdce05f1246b73e57f1e870b38d7bba9e147da8d656b8b6ac2b9d0432ecb9"
+}

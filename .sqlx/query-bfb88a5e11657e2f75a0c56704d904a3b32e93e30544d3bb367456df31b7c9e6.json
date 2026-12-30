@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE manga SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL\n           RETURNING COALESCE(local_name, name) AS \"title!: String\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "title!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "bfb88a5e11657e2f75a0c56704d904a3b32e93e30544d3bb367456df31b7c9e6"
+}

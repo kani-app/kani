@@ -44,6 +44,9 @@ pub enum ServiceError {
     #[error("Possible duplicate")]
     PossibleDuplicate(Vec<crate::service::dedup::SimilarMangaHit>),
 
+    #[error("{title} is in the trash")]
+    InTrash { manga_id: i64, title: String },
+
     #[error(transparent)]
     Core(#[from] kani_core::Error),
 

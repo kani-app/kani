@@ -9,12 +9,12 @@ impl AppService {
             PendingImportRow,
             r#"SELECT pi.id, pi.origin, pi.title, pi.source_hint AS "source_hint?: crate::ids::SourceId", pi.source_manga_id,
                       pi.description, pi.cover_url, pi.authors, pi.tags, pi.status,
-                      pi.tracking, pi.chapter_progress, pi.possible_duplicate_of,
-                      m.name AS possible_duplicate_title,
+                      pi.tracking, pi.chapter_progress, m.id AS "possible_duplicate_of?",
+                      COALESCE(m.local_name, m.name) AS possible_duplicate_title,
                       pi.duplicate_similarity,
                       strftime('%Y-%m-%dT%H:%M:%SZ', pi.created_at) AS created_at
                FROM pending_imports pi
-               LEFT JOIN manga m ON m.id = pi.possible_duplicate_of
+               LEFT JOIN manga m ON m.id = pi.possible_duplicate_of AND m.deleted_at IS NULL
                WHERE pi.user_id = ? AND pi.resolved = FALSE
                ORDER BY pi.created_at DESC"#,
             user_id

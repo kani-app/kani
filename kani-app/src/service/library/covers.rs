@@ -210,7 +210,8 @@ impl AppService {
             r#"SELECT m.id, m.cover_url as "cover_url!", s.base_url
                FROM manga m
                JOIN sources s ON s.id = m.source_id
-               WHERE m.local_cover_path IS NULL
+               WHERE m.deleted_at IS NULL
+                 AND m.local_cover_path IS NULL
                  AND m.cover_url IS NOT NULL
                  AND m.cover_overridden = FALSE"#
         )
@@ -309,6 +310,32 @@ impl AppService {
         self.invalidate_library();
         self.audit(Some(user_id), "manga.cover.upload", None, None)
             .await;
+        Ok(())
+    }
+
+    pub(crate) async fn carry_over_cover(&self, keep: MangaId, from: MangaId) -> Result<()> {
+        let rel = sqlx::query_scalar!(
+            r#"SELECT d.local_cover_path AS "path!: String" FROM manga k, manga d
+               WHERE k.id = ? AND d.id = ? AND d.cover_overridden AND NOT k.cover_overridden
+                 AND d.local_cover_path IS NOT NULL"#,
+            keep,
+            from
+        )
+        .fetch_optional(&self.db_read)
+        .await?;
+        let Some(rel) = rel else { return Ok(()) };
+        let library_path = self.settings.read().await.library_path.clone();
+        let own = format!("covers/{keep}_local.jpg");
+        self.clear_thumbnails(keep).await;
+        tokio::fs::copy(library_path.join(rel), library_path.join(&own)).await?;
+        sqlx::query!(
+            "UPDATE manga SET local_cover_path = ?, cover_overridden = TRUE WHERE id = ?",
+            own,
+            keep
+        )
+        .execute(&self.db)
+        .await?;
+        self.spawn_thumbnail_generation(keep).await;
         Ok(())
     }
 

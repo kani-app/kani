@@ -172,3 +172,77 @@ test('a selection always matches the cards that look selected', async ({ page, k
   await expect(card(one)).toHaveCount(0);
   await expect(page.getByText('0 selected')).toBeVisible();
 });
+
+test('every way of removing a series moves it to the trash and can be undone', async ({ page, kani }) => {
+  const one = await kani.series();
+  const two = await kani.series();
+  const card = (series) => page.locator(`[data-manga-id="${series.id}"]`);
+  const trashed = async () => (await kani.admin.call('GET', '/trash')).map((m) => m.id);
+  const confirm = async (text) => {
+    const dialog = page.getByRole('dialog', { name: 'Move to trash' });
+    await expect(dialog).toContainText(text);
+    await dialog.getByRole('button', { name: 'Move to trash' }).click();
+  };
+  const undo = async () => {
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(page.getByText(/^Restored/)).toBeVisible();
+    await expect.poll(trashed).not.toContain(one.id);
+  };
+
+  await page.goto('/');
+  await card(one).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Move to trash' }).click();
+  await confirm(`Move "${one.title.title}" to the trash? It leaves the library for everyone.`);
+  await expect(card(one)).toHaveCount(0);
+  expect(await trashed()).toContain(one.id);
+  await undo();
+  await expect(card(one)).toBeVisible();
+
+  await page.reload();
+  for (const series of [one, two]) {
+    if (series === one) {
+      await card(series).click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Select' }).click();
+    } else await card(series).click({ position: { x: 30, y: 60 } });
+  }
+  await page.route(`**/rest/manga/${two.id}`, (route) => route.request().method() === 'DELETE'
+    ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"disk is full"}' })
+    : route.continue());
+  const more = page.getByRole('button', { name: /^More \(/ });
+  if (await more.isVisible()) await more.click();
+  await page.getByRole('button', { name: 'Move to trash' }).or(page.getByRole('menuitem', { name: 'Move to trash' })).first().click();
+  await confirm('Move 2 series to the trash? They leave the library for everyone.');
+  await expect(page.getByText('disk is full')).toBeVisible();
+  await expect(page.getByText(`Moved "${one.title.title}" to the trash.`)).toBeVisible();
+  await expect(card(one)).toHaveCount(0);
+  await expect(card(two)).toBeVisible();
+  await undo();
+
+  await page.goto(`/manga/${one.id}`);
+  await page.getByRole('tab', { name: 'Manage' }).click();
+  await page.getByRole('tab', { name: 'Danger' }).click();
+  await page.getByRole('button', { name: 'Move to trash' }).click();
+  await confirm('It leaves the library for everyone.');
+  await expect.poll(trashed).toContain(one.id);
+  await undo();
+  await expect(page).toHaveURL(new RegExp(`/manga/${one.id}$`));
+});
+
+test('a series in the trash says so and can be brought back from its page or its source', async ({ page, kani }) => {
+  const { id, title } = await kani.series();
+  const trash = () => kani.admin.call('DELETE', `/manga/${id}`);
+  await trash();
+
+  await page.goto(`/manga/${id}`);
+  await expect(page.getByText('This series is in the trash.')).toBeVisible();
+  await page.getByRole('button', { name: 'Restore' }).click();
+  await expect(page.getByText(`Restored "${title.title}".`)).toBeVisible();
+  await expect(page.getByText('This series is in the trash.')).toHaveCount(0);
+
+  await trash();
+  await page.goto(`/source/${kani.sources.one}/manga/${title.id}`);
+  await page.getByRole('button', { name: 'Add to Library' }).click();
+  await page.getByRole('dialog', { name: 'Restore' }).getByRole('button', { name: 'Restore' }).click();
+  await expect(page.getByRole('link', { name: 'Go to Library Entry' })).toHaveAttribute('href', `/manga/${id}`);
+  expect((await kani.admin.call('GET', '/trash')).map((m) => m.id)).not.toContain(id);
+});

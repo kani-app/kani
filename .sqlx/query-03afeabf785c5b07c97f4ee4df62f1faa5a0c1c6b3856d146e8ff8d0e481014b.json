@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO webhook_manga_overrides (webhook_id, manga_id, enabled) SELECT webhook_id, ?, enabled FROM webhook_manga_overrides WHERE manga_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "03afeabf785c5b07c97f4ee4df62f1faa5a0c1c6b3856d146e8ff8d0e481014b"
+}

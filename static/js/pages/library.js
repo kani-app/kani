@@ -32,6 +32,7 @@ import { createEmptyState } from '../components/empty-state.js';
 import { iconBookOpen, iconChevronDown, iconRefresh, iconCheck} from '../icons.js';
 import { showToast, showApiError } from '../components/toast.js';
 import { showContextMenu } from '../components/menu.js';
+import { trashSeries } from '../components/trash-series.js';
 import { setPageHeader, clearPageHeader } from '../components/app-header.js';
 import { t } from '../i18n.js';
 import { prefersInfiniteScroll } from '../pagination-mode.js';
@@ -1106,19 +1107,13 @@ function _renderBulkBar() {
     _showBulkCategoryModal([..._selected]);
   };
 
-  const _onDelete = async () => {
-    const count = _selected.size;
-    const ok = await showConfirm(t('library.remove.message.bulk', { count }), { title: t('library.remove.title'), confirmLabel: t('library.remove.confirm'), danger: true });
-    if (!ok) return;
-    const ids = [..._selected];
-    _exitSelectMode();
-    let done = 0;
-    for (const id of ids) {
-      try { await api.deleteManga(id); done++; } catch { }
-    }
-    showToast(t('library.bulk.toast.deleted', { count: done }));
-    _fetchLibrary({ reload: true });
-  };
+  const _onDelete = () => trashSeries(
+    [..._selected].map(id => ({ id, title: _mangaById.get(id)?.title ?? String(id) })),
+    {
+      onTrashed: () => { _exitSelectMode(); return _fetchLibrary({ reload: true }); },
+      onRestored: _reloadIfShown,
+    },
+  );
 
   const _onMigrate = () => {
     const manga = [..._selected].map(id => _mangaById.get(id) ?? { id, title: String(id), cover_url: null });
@@ -1137,7 +1132,7 @@ function _renderBulkBar() {
       { label: t('library.bulk.mark_unread'), onClick: _onMarkUnread, disabled: !hasSelection },
       { label: t('library.bulk.categories'), onClick: _onCategories, disabled: !hasSelection },
       ...(hasPermission('library:manage') ? [{ label: t('library.bulk.migrate'), title: t('library.bulk.migrate.title'), onClick: _onMigrate, disabled: !hasSelection }] : []),
-      { label: t('library.bulk.delete'), kind: 'danger', onClick: _onDelete, disabled: !hasSelection },
+      ...(hasPermission('library:delete') ? [{ label: t('trash.action.move'), kind: 'danger', onClick: _onDelete, disabled: !hasSelection }] : []),
     ]}
     onCancel=${_exitSelectMode}
   />`, _bulkBarEl);
@@ -1172,19 +1167,17 @@ function _showMangaContextMenu(manga, x, y, cardEl) {
       catch { showToast(t('common.error.failed')); }
     }},
     { label: t('library.menu.set_categories'), action: () => _showBulkCategoryModal([manga.id]) },
-    { divider: true },
-    { label: t('library.menu.remove'), danger: true, action: async () => {
-      const ok = await showConfirm(t('library.remove.message', { title: manga.title }), { title: t('library.remove.title'), confirmLabel: t('library.remove.confirm'), danger: true });
-      if (!ok) return;
-      try {
-        await api.deleteManga(manga.id);
-        showToast(t('library.toast.removed'));
-        _fetchLibrary({ reload: true });
-      } catch { showToast(t('library.toast.remove_failed')); }
-    }},
+    ...(hasPermission('library:delete') ? [{ divider: true }, { label: t('trash.action.move'), danger: true, action: () => trashSeries([manga], {
+      onTrashed: () => _fetchLibrary({ reload: true }),
+      onRestored: _reloadIfShown,
+    }) }] : []),
   ];
 
   _closeCtxMenu = showContextMenu(items, { x, y });
+}
+
+function _reloadIfShown() {
+  if (_container?.isConnected) return _fetchLibrary({ reload: true });
 }
 
 function _closeContextMenu() {

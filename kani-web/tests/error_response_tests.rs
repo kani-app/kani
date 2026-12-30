@@ -15,6 +15,20 @@ fn service_conflict_maps_to_409() {
     assert_eq!(resp.status(), StatusCode::CONFLICT);
 }
 
+#[tokio::test]
+async fn adding_a_trashed_series_answers_409_and_names_it() {
+    let resp = AppError::from(ServiceError::InTrash {
+        manga_id: 7,
+        title: "Seven".into(),
+    })
+    .into_response();
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let body = body_json(resp).await;
+    assert_eq!(body["status"], "in_trash");
+    assert_eq!(body["manga_id"], 7);
+    assert_eq!(body["title"], "Seven");
+}
+
 #[test]
 fn service_forbidden_maps_to_403() {
     let resp = AppError::from(ServiceError::Forbidden("no access".into())).into_response();

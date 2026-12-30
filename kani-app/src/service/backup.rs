@@ -378,7 +378,8 @@ impl AppService {
             "SELECT m.id, m.source_manga_id, m.name, m.status, m.auto_download, m.auto_scan,
                     m.scanlator_mode, s.name AS source_name
              FROM manga m
-             JOIN sources s ON s.id = m.source_id",
+             JOIN sources s ON s.id = m.source_id
+             WHERE m.deleted_at IS NULL",
         )
         .fetch_all(&self.db_read)
         .await?;

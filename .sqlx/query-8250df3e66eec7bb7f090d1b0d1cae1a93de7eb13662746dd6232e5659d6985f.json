@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO manga_local_authors (manga_id, name, role) SELECT k.id, a.name, a.role FROM manga k, manga d JOIN manga_local_authors a ON a.manga_id = d.id WHERE k.id = ? AND d.id = ? AND CASE a.role WHEN 'author' THEN d.authors_overridden AND NOT k.authors_overridden ELSE d.artists_overridden AND NOT k.artists_overridden END",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "8250df3e66eec7bb7f090d1b0d1cae1a93de7eb13662746dd6232e5659d6985f"
+}

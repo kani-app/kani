@@ -219,10 +219,10 @@ pub(super) async fn purge_trash_one_handler(
     tag = "library"
 )]
 pub(super) async fn purge_trash_all_handler(
-    _: AuthGuard<crate::permissions::guards::ServerManage>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::ServerManage>,
     State(svc): State<Arc<dyn MangaDomain>>,
 ) -> Result<impl IntoResponse, AppError> {
-    let purged = svc.purge_all_trash().await?;
+    let purged = svc.purge_all_trash(user.id).await?;
     Ok(Json(json!({ "purged": purged })))
 }
 
@@ -366,6 +366,9 @@ pub(super) async fn get_local_manga_details(
         // RFC 3339 — time's default serde emits an array `new Date()` cannot parse.
         "added_at":                    d.manga.created_at
             .format(&time::format_description::well_known::Rfc3339).ok(),
+        "deleted_at":                  d.manga.deleted_at.and_then(|at| {
+            at.format(&time::format_description::well_known::Rfc3339).ok()
+        }),
     })))
 }
 
@@ -1276,7 +1279,7 @@ mod tests {
         async fn list_trash(&self) -> kani_app::error::Result<Vec<kani_app::models::Manga>> {
             unimplemented!()
         }
-        async fn purge_all_trash(&self) -> kani_app::error::Result<u64> {
+        async fn purge_all_trash(&self, _: UserId) -> kani_app::error::Result<u64> {
             unimplemented!()
         }
     }

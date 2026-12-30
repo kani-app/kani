@@ -709,7 +709,7 @@ pub trait MangaDomain: Send + Sync {
     ) -> Result<uuid::Uuid>;
     async fn queue_import_relink(&self, manga_id: MangaId) -> Result<uuid::Uuid>;
     async fn list_trash(&self) -> Result<Vec<Manga>>;
-    async fn purge_all_trash(&self) -> Result<u64>;
+    async fn purge_all_trash(&self, user_id: UserId) -> Result<u64>;
 }
 
 #[async_trait::async_trait]
@@ -998,8 +998,8 @@ impl MangaDomain for AppService {
         self.list_trash().await
     }
 
-    async fn purge_all_trash(&self) -> Result<u64> {
-        self.purge_all_trash().await
+    async fn purge_all_trash(&self, user_id: UserId) -> Result<u64> {
+        self.purge_all_trash(user_id).await
     }
 }
 
@@ -1959,7 +1959,7 @@ mod tests {
         async fn list_trash(&self) -> Result<Vec<Manga>> {
             unimplemented!()
         }
-        async fn purge_all_trash(&self) -> Result<u64> {
+        async fn purge_all_trash(&self, _user_id: UserId) -> Result<u64> {
             unimplemented!()
         }
     }

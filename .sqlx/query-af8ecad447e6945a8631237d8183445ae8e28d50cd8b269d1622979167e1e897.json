@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT p.id, p.name FROM people p WHERE EXISTS (SELECT 1 FROM manga_people mp JOIN manga m ON m.id = mp.manga_id WHERE mp.person_id = p.id AND mp.role = 'author' AND m.deleted_at IS NULL) ORDER BY p.name",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "af8ecad447e6945a8631237d8183445ae8e28d50cd8b269d1622979167e1e897"
+}

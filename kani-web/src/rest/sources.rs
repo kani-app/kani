@@ -822,6 +822,7 @@ pub(super) async fn get_source_manga_url(
         (status = 200, description = "Manga saved to library; returns db_id"),
         (status = 401, description = "Not authenticated"),
         (status = 403, description = "Insufficient permissions"),
+        (status = 409, description = "A similar series is in the library, or this one is in the trash"),
     ),
     security(("session" = [])),
     tag = "sources"

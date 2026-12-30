@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO user_page_bookmarks (user_id, chapter_id, page_index, created_at) SELECT t.user_id, p.value ->> 1, t.page_index, t.created_at FROM json_each(?) p JOIN user_page_bookmarks t ON t.chapter_id = p.value ->> 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "ae3ad932d27da480fee72b7ff29af5a2a6c11c437f2f34f0704678aa97e4abe2"
+}
