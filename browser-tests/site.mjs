@@ -125,7 +125,7 @@ export async function startSite(host, port = 0) {
     const newest = [...title.chapters].reverse();
     return {
       items: newest.slice((page - 1) * size, page * size).map((c) => ({
-        id: `${title.id}-${c.number}`,
+        id: `${title.id}-${c.upload ?? c.number}`,
         number: c.number,
         title: c.number % 4 === 0 ? `Part ${c.number}` : null,
         volume: Math.ceil(c.number / 8),

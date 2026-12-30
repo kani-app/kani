@@ -697,7 +697,7 @@ export async function init(container, { id }) {
     }
 
     state.pages = Array.isArray(data?.pages)
-      ? data.pages.map(p => api.getChapterPageUrl(chapterId, p.index))
+      ? data.pages.map(p => api.getChapterPageUrl(chapterId, p.index, data.version))
       : [];
     state.chapterInfo = data ?? {};
     _mangaId     = data?.manga_id ?? null;

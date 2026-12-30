@@ -28,7 +28,7 @@ impl AppService {
             )));
         }
 
-        self.enqueue_claimed_chapter(chapter_id).await
+        self.enqueue_claimed_chapter(chapter_id, None).await
     }
 
     pub async fn download_chapters(&self, chapter_ids: &[ChapterId]) -> BulkOutcome {
@@ -76,6 +76,7 @@ impl AppService {
     pub(crate) async fn enqueue_claimed_chapter(
         &self,
         chapter_id: ChapterId,
+        replacement: Option<super::replacement::Replacement>,
     ) -> Result<uuid::Uuid> {
         let result = async {
             let row = sqlx::query!(
@@ -92,7 +93,8 @@ impl AppService {
                 row.manga_id,
                 row.manga_title,
                 row.source_id,
-            );
+            )
+            .replacing(replacement);
             self.job_manager
                 .submit(job)
                 .await
@@ -102,9 +104,10 @@ impl AppService {
 
         if result.is_err() {
             let _ = sqlx::query!(
-                "UPDATE chapters SET download_status = ? WHERE id = ?",
+                "UPDATE chapters SET download_status = ? WHERE id = ? AND download_status = ?",
                 DownloadStatus::Pending,
-                chapter_id
+                chapter_id,
+                DownloadStatus::InProgress
             )
             .execute(&self.db)
             .await;
@@ -307,7 +310,11 @@ impl AppService {
         Ok(())
     }
 
-    pub(crate) async fn build_download_task(&self, chapter_id: ChapterId) -> Result<DownloadTask> {
+    pub(crate) async fn build_download_task(
+        &self,
+        chapter_id: ChapterId,
+        replacement: Option<super::replacement::Replacement>,
+    ) -> Result<DownloadTask> {
         let record = sqlx::query!(
             "SELECT
                 c.source_chapter_id, c.name, c.chapter_number, c.volume, c.language,
@@ -357,11 +364,23 @@ impl AppService {
 
         let library_path = self.settings.read().await.library_path.clone();
         let name = chapter_name(record.volume, record.chapter_number, record.name.clone());
-        let save_path = library_path.join(format!(
-            "{} - {}",
-            kani_core::utilities::sanitize_filename(&record.manga_name),
-            record.manga_id
+        let save_path = library_path.join(super::replacement::series_dir(
+            record.manga_id,
+            &record.manga_name,
         ));
+        let file_stem = self
+            .chapter_file_path(chapter_id, replacement.map(|r| r.held))
+            .await?
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_else(|| name.clone());
+        let replaces = match replacement {
+            Some(r) => {
+                let offered = r.offered_pages.and_then(|n| usize::try_from(n).ok());
+                self.replaces(r.held, offered.unwrap_or(1)).await?
+            }
+            None => None,
+        };
 
         let comic_info = kani_core::comic_info::ComicInfo {
             xmlns_xsi: "http://www.w3.org/2001/XMLSchema-instance",
@@ -386,10 +405,12 @@ impl AppService {
             source_manga_id: record.source_manga_id,
             source_chapter_id: record.source_chapter_id,
             name,
+            file_stem,
             library_path,
             save_path,
             comic_info: Some(comic_info),
             http_client: Some(self.smart_client_for_source(record.source_id).await),
+            replaces,
         })
     }
 

@@ -196,6 +196,7 @@ impl Modify for StabilityAddon {
         crate::rest::manga::enrich_metadata_handler,
         crate::rest::manga::toggle_auto_scan_manga,
         crate::rest::manga::apply_chapter_upgrade,
+        crate::rest::manga::put_back_chapter,
         crate::rest::manga::dismiss_chapter_upgrade,
         crate::rest::manga::untrash_manga_by_token_handler,
         crate::rest::manga::dismiss_suppressed_chapters,

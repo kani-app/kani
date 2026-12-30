@@ -65,7 +65,7 @@ export function mountPanelData({ panelScroll, data, chapterId, mangaId, state, e
       try {
         if (!_pageCache.has(chId)) {
           const d = await api.getChapterPages(chId);
-          _pageCache.set(chId, (d?.pages ?? []).map((/** @type {any} */ p) => api.getChapterPageUrl(chId, p.index)));
+          _pageCache.set(chId, (d?.pages ?? []).map((/** @type {any} */ p) => api.getChapterPageUrl(chId, p.index, d.version)));
         }
         state.pages = /** @type {string[]} */ (_pageCache.get(chId)).slice();
         state.currentPage = Math.min(state.currentPage, Math.max(0, state.pages.length - 1));

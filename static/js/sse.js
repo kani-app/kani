@@ -401,5 +401,5 @@ function _maybeAutoCache(chapterId, pageCount) {
   if (localStorage.getItem('kani_offline_mode') !== 'auto') return;
   if (!navigator.serviceWorker?.controller) return;
   if (pageCount <= 0) return;
-  cacheChapter(chapterId, pageCount);
+  cacheChapter(chapterId);
 }

@@ -932,6 +932,7 @@ function _mapChapter(ch) {
     is_orphaned: ch.is_orphaned ?? false,
     download_error: ch.download_error ?? null,
     upgrade_available: ch.upgrade_available ?? null,
+    has_earlier_copy: ch.has_earlier_copy ?? false,
   };
 }
 
@@ -1476,6 +1477,7 @@ function _renderChapterList() {
     loading=${_chaptersLoading}
     canDownload=${hasPermission('chapter:download')}
     canDelete=${hasPermission('chapter:delete')}
+    onUpgradeApplied=${_refreshChapters}
     allSelectedProp=${_allSelected}
     onLoadMore=${_loadMoreChapters}
     onToggleRead=${(id, isRead) => {

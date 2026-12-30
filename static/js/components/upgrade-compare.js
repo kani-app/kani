@@ -6,6 +6,8 @@ import * as api from '../api.js';
 import { t } from '../i18n.js';
 import { Modal, showConfirm } from './modal.js';
 import { showApiError, showToast } from './toast.js';
+import { subscribeJob } from '../sse.js';
+import { upgradeReasonText } from '../upgrade-reason.js';
 import { useBusy } from '../hooks/use-busy.js';
 
 const html = htm.bind(h);
@@ -13,6 +15,17 @@ const html = htm.bind(h);
 /** @param {any} c */
 function isReassurance(c) {
   return c.kind === 'source_downgraded';
+}
+
+/** @param {any} candidate @param {() => void} onChanged */
+export async function replaceChapter(candidate, onChanged) {
+  const { job_id } = await api.applyChapterUpgrade(
+    candidate.held_chapter_id, candidate.candidate_chapter_id,
+  );
+  subscribeJob(job_id, {
+    onComplete: () => { showToast(t('upgrade.replace.done'), { type: 'success' }); onChanged(); },
+    onFailed: () => showToast(t('upgrade.replace.failed'), { type: 'error' }),
+  });
 }
 
 /** @param {number|null|undefined} px */
@@ -99,9 +112,8 @@ export function UpgradeCompare({ open, candidate, chapterTitle, onClose, onChang
       });
       if (!ok) return;
       try {
-        await api.applyChapterUpgrade(candidate.held_chapter_id);
+        await replaceChapter(candidate, onChanged);
         showToast(t('upgrade.replace.started'), { type: 'success' });
-        onChanged();
         onClose();
       } catch (e) {
         showApiError(e);
@@ -183,7 +195,7 @@ export function UpgradeCompare({ open, candidate, chapterTitle, onClose, onChang
     >
       <div class="flex flex-col gap-3 px-1">
         <p class="text-sm ${reassurance ? 'text-success' : 'text-text-muted'}">
-          ${t(candidate.reason_key)}
+          ${upgradeReasonText(candidate)}
         </p>
         <p class="text-xs text-text-muted">${chapterTitle}</p>
 

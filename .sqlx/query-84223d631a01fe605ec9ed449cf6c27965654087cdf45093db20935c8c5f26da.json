@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE chapters SET download_status = ?, resume_offset = 0, download_error = NULL, delete_status = NULL, downloaded_at = ?, file_path = ?, content_hash = NULL, manifest_json = NULL, file_verified_at = NULL WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "84223d631a01fe605ec9ed449cf6c27965654087cdf45093db20935c8c5f26da"
+}

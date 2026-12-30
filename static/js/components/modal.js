@@ -89,7 +89,7 @@ export function Modal({ open, onClose, title, wide = false, sheet = false, foote
 
   if (!open) return null;
 
-  return html`
+  const dialog = html`
     <div
       class=${'fixed inset-0 z-modal flex justify-center bg-scrim '
         + (sheet ? 'items-end p-0' : 'items-end sm:items-center p-0 sm:p-4')}
@@ -100,10 +100,10 @@ export function Modal({ open, onClose, title, wide = false, sheet = false, foote
         aria-modal="true"
         aria-labelledby=${title ? titleId : undefined}
         tabindex="-1"
-        class=${'relative bg-surface shadow-lg w-full flex flex-col overflow-hidden outline-none max-h-[85dvh] '
+        class=${'relative bg-surface shadow-lg w-full flex flex-col overflow-hidden outline-none max-h-[85dvh] pb-safe '
           + (sheet
-              ? 'rounded-t-2xl pb-safe'
-              : 'rounded-t-2xl sm:rounded-xl sm:max-h-modal ' + (wide ? 'modal-wide' : 'modal-narrow'))}
+              ? 'rounded-t-2xl'
+              : 'rounded-t-2xl sm:pb-0 sm:rounded-xl sm:max-h-modal ' + (wide ? 'modal-wide' : 'modal-narrow'))}
         ref=${dialogRef}
       >
         ${title && html`
@@ -117,6 +117,8 @@ export function Modal({ open, onClose, title, wide = false, sheet = false, foote
       </div>
     </div>
   `;
+  const root = document.getElementById('modal-root');
+  return root ? createPortal(dialog, root) : dialog;
 }
 
 

@@ -185,7 +185,7 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
       if (!Array.isArray(data?.pages)) return;
       data.pages.slice(0, 3).forEach((p) => {
         const img = new Image();
-        img.src = api.getChapterPageUrl(nextId, p.index);
+        img.src = api.getChapterPageUrl(nextId, p.index, data.version);
       });
     }).catch(() => {});
   }

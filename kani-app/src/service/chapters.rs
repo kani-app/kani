@@ -19,6 +19,15 @@ pub struct ChapterCbzInfo {
     pub source_name: String,
 }
 
+pub async fn file_version(path: &std::path::Path) -> String {
+    let modified = tokio::fs::metadata(path)
+        .await
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    modified.map_or(0, |d| d.as_millis()).to_string()
+}
+
 impl AppService {
     /// Returns a paginated chapter list for a manga.
     /// Returns (chapters, has_next_page, total_pages, total_count).
@@ -60,6 +69,8 @@ impl AppService {
             r#"SELECT c.id, c.source_chapter_id, c.name, c.chapter_number, c.language,
                       c.volume, c.scanlator, c.uploaded_at, c.download_status, c.is_orphaned,
                       c.page_count, c.download_error, c.upgrade_available,
+                      EXISTS (SELECT 1 FROM replaced_chapters r
+                              WHERE c.id IN (r.chapter_id, r.replaced_by)) AS has_earlier_copy,
                       uct.is_read, uct.last_page_read
                FROM chapters c
                LEFT JOIN user_chapter_tracking uct
@@ -111,6 +122,7 @@ impl AppService {
                 upgrade_available: c
                     .upgrade_available
                     .and_then(|s| serde_json::from_str(&s).ok()),
+                has_earlier_copy: c.has_earlier_copy,
             })
             .collect();
 
@@ -299,6 +311,7 @@ impl AppService {
         let scanlator = info.scanlator;
         let source_name = info.source_name;
 
+        let version = file_version(&cbz_path).await;
         let path_clone = cbz_path.clone();
         // Read page list and double-page flags in a single blocking task so
         // we open the CBZ archive only once (the `zip` crate is sync).
@@ -385,6 +398,7 @@ impl AppService {
             manga_id,
             manga_title,
             page_count,
+            version,
             pages,
             prev_chapter_id,
             next_chapter_id,

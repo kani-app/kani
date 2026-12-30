@@ -502,15 +502,17 @@ ranking changes.
 
 ### Chapter upgrades preserve the replaced archive
 
-**Constraint.** Applying an upgrade moves the held CBZ into `.replaced/` before clearing chapter
-metadata and queuing the replacement download. A cross-filesystem move falls back to copy-then-
-remove only after the copy succeeds.
+**Constraint.** An upgrade downloads and assembles the offered version in the staging directory while
+the held CBZ stays readable. The downloader then moves the held CBZ into `.replaced/` and the new one
+into place, and undoes the first move if the second fails. `replaced_chapters` records what was set
+aside for whom. A cross-filesystem move falls back to copy-then-remove only after the copy succeeds.
 
-**Consequence.** Deleting the held archive directly would make an upgrade irreversible if the new
-download failed or proved worse.
+**Consequence.** Moving or deleting the held archive earlier would leave the reader with nothing when
+the download fails. Purging goes by the time a file was set aside, so moving one there also updates its
+modification time.
 
-**Enforcement.** Upgrade integration tests require the old archive to survive in `.replaced/` and
-verify its retention purge separately.
+**Enforcement.** `replacement_tests` cover a failed download, a listing shorter than the one offered,
+putting the earlier copy back, and the retention purge.
 
 **Revalidate when.** Upgrade application, library paths, download replacement, trash retention, or
 recovery behavior changes.
