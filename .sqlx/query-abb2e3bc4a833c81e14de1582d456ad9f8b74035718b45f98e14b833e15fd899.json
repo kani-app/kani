@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO series_checks (manga_id, checked_at, outcome, found, reason, detail) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (manga_id) DO UPDATE SET checked_at = excluded.checked_at, outcome = excluded.outcome, found = excluded.found, reason = excluded.reason, detail = excluded.detail",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "abb2e3bc4a833c81e14de1582d456ad9f8b74035718b45f98e14b833e15fd899"
+}

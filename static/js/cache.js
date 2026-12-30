@@ -33,6 +33,9 @@ const _store = createSignalStore({
   /** @type {RefreshState} */
   refreshState: { type: 'idle' },
 
+  /** @type {RefreshState} */
+  scanState: { type: 'idle' },
+
   libraryInvalidation: 0,
 
   sourcesInvalidation: 0,

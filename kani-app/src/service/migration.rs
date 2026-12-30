@@ -227,6 +227,12 @@ impl AppService {
             downloaded_orphan_ids,
             same_number,
         } = self.plan_chapters(manga_db_id, &target_chapters).await?;
+        let newest_before = sqlx::query_scalar!(
+            r#"SELECT MAX(chapter_number) AS "newest: f64" FROM chapters WHERE manga_id = ?"#,
+            manga_db_id
+        )
+        .fetch_one(&self.db)
+        .await?;
 
         let new_count = unmatched_new.len();
 
@@ -293,6 +299,10 @@ impl AppService {
         )
         .execute(&mut *tx)
         .await?;
+
+        sqlx::query!("DELETE FROM series_checks WHERE manga_id = ?", manga_db_id)
+            .execute(&mut *tx)
+            .await?;
 
         // Migrating by hand is the answer to an id the resolve job could not
         // repair, so it also settles the question the flag was asking.
@@ -367,11 +377,12 @@ impl AppService {
 
         for ch in &unmatched_new {
             let vol: Option<i64> = ch.volume.map(|v| v as i64);
+            let is_news = newest_before.is_some_and(|newest| ch.number > newest);
             sqlx::query!(
                 "INSERT OR IGNORE INTO chapters
                 (manga_id, source_chapter_id, name, chapter_number, language,
                 volume, scanlator, uploaded_at, discovered_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN CURRENT_TIMESTAMP END)",
                 manga_db_id,
                 ch.id,
                 ch.title,
@@ -379,7 +390,18 @@ impl AppService {
                 ch.language,
                 vol,
                 ch.scanlator,
-                ch.date_uploaded
+                ch.date_uploaded,
+                is_news
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
+        if let Some(newest) = newest_before {
+            sqlx::query!(
+                "INSERT INTO chapters_to_announce (chapter_id) \
+                 SELECT id FROM chapters WHERE manga_id = ? AND chapter_number > ?",
+                manga_db_id,
+                newest
             )
             .execute(&mut *tx)
             .await?;

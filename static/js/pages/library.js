@@ -94,6 +94,9 @@ function _isInfinite() {
 /** @type {(() => void)|null} */   let _unsubScanResult = null;
 /** True while a scan triggered from this page is in flight. */
 let _scanInProgress = false;
+let _scanSubmitting = false;
+/** @type {(() => void)|null} */   let _paintScanButton = null;
+/** @type {(() => void)|null} */   let _unsubScanState = null;
 /** @type {(() => void)|null} */   let _destroyPagination = null;
 /** @type {(() => void)|null} */   let _destroyTabs = null;
 /** @type {Map<number, { id: number, title: string, cover_url: string | null }>} */
@@ -198,29 +201,37 @@ export async function init(container) {
     scanAllBtn.className = 'btn-ghost btn-sm';
     scanAllBtn.textContent = t('library.scan_all');
     scanAllBtn.addEventListener('click', async () => {
-      if (!scanAllBtn || scanAllBtn.disabled) return;
-      scanAllBtn.disabled = true;
       _scanInProgress = true;
+      _scanSubmitting = true;
+      _applyScanState(getState('scanState'));
       try {
-        await api.scanMangaMultiple('all');
-        // Card spinners and completion toast are driven by SSE events.
-        // Fallback: re-enable button if SSE never delivers 'completed' within 2 minutes.
-        setTimeout(() => {
-          if (scanAllBtn && scanAllBtn.disabled) {
-            scanAllBtn.disabled = false;
-            scanAllBtn.textContent = t('library.scan_all');
-            _scanInProgress = false;
-            setState('scanningMangaIds', new Set());
-          }
-        }, 120_000);
+        await api.scanMangaMultiple('all', { categoryId: _catFilter, collectionId: _collectionFilter });
       } catch (e) {
         showApiError(e);
-        scanAllBtn.disabled = false;
-        scanAllBtn.textContent = t('library.scan_all');
         _scanInProgress = false;
-        setState('scanningMangaIds', new Set());
+      } finally {
+        _scanSubmitting = false;
+        _applyScanState(getState('scanState'));
       }
     });
+  }
+
+  function _applyScanState(state) {
+    if (!scanAllBtn) return;
+    const isRunning = state.type === 'running';
+    scanAllBtn.disabled = isRunning || _scanSubmitting;
+    if (isRunning) {
+      _showProgress(scanAllBtn, state, t('library.scanning'));
+    } else {
+      const inTab = _catFilter != null || _collectionFilter != null;
+      scanAllBtn.textContent = inTab ? t('library.scan_tab') : t('library.scan_all');
+    }
+  }
+
+  /** @param {HTMLButtonElement} btn @param {{ completed: number, total: number }} state @param {string} label */
+  function _showProgress(btn, { completed, total }, label) {
+    const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+    btn.innerHTML = `<span class="icon-sm shrink-0 animate-spin">${iconRefresh}</span><span>${pct > 0 ? `${pct}%` : label}</span>`;
   }
 
   const _hdrActions = /** @type {HTMLElement[]} */ ([]);
@@ -632,35 +643,20 @@ export async function init(container) {
 
 
   function _applyRefreshState(state) {
-    const isRunning = state.type === 'running';
-    const pct = isRunning && state.total > 0 ? Math.round((state.completed / state.total) * 100) : 0;
-
-    if (_scanInProgress) {
-      if (scanAllBtn) {
-        if (isRunning) {
-          const label = pct > 0 ? `${pct}%` : t('library.scanning');
-          scanAllBtn.innerHTML = `<span class="icon-sm shrink-0 animate-spin">${iconRefresh}</span><span>${label}</span>`;
-        }
-      }
-      if (refreshBtn) {
-        refreshBtn.disabled = false;
-        refreshBtn.innerHTML = `<span class="icon-sm shrink-0">${iconRefresh}</span><span>${t('library.refresh_all')}</span>`;
-      }
+    if (!refreshBtn) return;
+    refreshBtn.disabled = state.type === 'running';
+    if (state.type === 'running') {
+      _showProgress(refreshBtn, state, t('library.refreshing'));
     } else {
-      if (!refreshBtn) return;
-      if (isRunning) {
-        refreshBtn.disabled = true;
-        const label = pct > 0 ? `${pct}%` : t('library.refreshing');
-        refreshBtn.innerHTML = `<span class="icon-sm shrink-0 animate-spin">${iconRefresh}</span><span>${label}</span>`;
-      } else {
-        refreshBtn.disabled = false;
-        refreshBtn.innerHTML = `<span class="icon-sm shrink-0">${iconRefresh}</span><span>${t('library.refresh_all')}</span>`;
-      }
+      refreshBtn.innerHTML = `<span class="icon-sm shrink-0">${iconRefresh}</span><span>${t('library.refresh_all')}</span>`;
     }
   }
 
   _unsubRefresh = subscribe('refreshState', _applyRefreshState);
   _applyRefreshState(getState('refreshState'));
+  _paintScanButton = () => _applyScanState(getState('scanState'));
+  _unsubScanState = subscribe('scanState', _paintScanButton);
+  _paintScanButton();
 
   let _lastInvalidation = getState('libraryInvalidation');
   _unsubInvalidation = subscribe('libraryInvalidation', (val) => {
@@ -708,16 +704,15 @@ export async function init(container) {
   _unsubScanResult = subscribe('scanResult', (/** @type {{ total: number, failed: number, newChapters: number, perManga: Map<number, number> } | null} */ result) => {
     if (!result || !_scanInProgress) return;
     _scanInProgress = false;
-    if (scanAllBtn) {
-      scanAllBtn.disabled = false;
-      scanAllBtn.textContent = t('library.scan_all');
-    }
 
-    const parts = [t('library.scan.result', { count: result.total })];
-    if (result.newChapters > 0) parts.push(t('library.scan.new_chapters', { count: result.newChapters }));
+    const parts = [t('library.scan.result', { count: result.total - result.failed })];
+    if (result.newChapters > 0) parts.push(t('library.scan.new_chapters', { count: result.newChapters, s: result.newChapters === 1 ? '' : 's' }));
     else parts.push(t('library.scan.no_new_chapters'));
     if (result.failed > 0) parts.push(t('library.scan.failed', { count: result.failed }));
-    showToast(parts.join(' — '), { type: result.failed > 0 ? 'warn' : 'success' });
+    showToast(parts.join(' — '), {
+      type: result.failed > 0 ? 'warn' : 'success',
+      action: result.failed > 0 ? { label: t('library.scan.show_problems'), href: '/updates' } : undefined,
+    });
 
     if (_gridEl && result.perManga.size > 0) {
       for (const [mangaId, count] of result.perManga) {
@@ -745,6 +740,7 @@ export async function init(container) {
 
 
 function _updateUrl(replace = false) {
+  _paintScanButton?.();
   const params = {
     page:            _page > 1                    ? _page          : null,
     search:          _search                      || null,
@@ -1210,6 +1206,9 @@ export function destroy(container) {
   _shelfHandle = null;
   _unsubRefresh?.();
   _unsubRefresh = null;
+  _unsubScanState?.();
+  _unsubScanState = null;
+  _paintScanButton = null;
   _unsubInvalidation?.();
   _unsubInvalidation = null;
   _unsubScanning?.();

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO chapters_to_announce (chapter_id) SELECT value FROM json_each(?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "fde40374a28b5ff916f7c743c1d3fb48faa9e65ff0149fba4e9b63e151053b6f"
+}

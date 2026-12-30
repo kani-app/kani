@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id: MangaId\" FROM manga\n               WHERE deleted_at IS NULL AND id NOT IN (SELECT id FROM orphaned_manga)\n                 AND (?1 IS NULL OR id IN (\n                     SELECT manga_id FROM manga_categories WHERE category_id = ?1))\n               ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: MangaId",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8851c7068cab3ad24d3b1b8b3f1f68fdae792899882dfd3336096825455d6842"
+}

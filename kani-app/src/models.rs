@@ -231,6 +231,34 @@ pub struct LibraryManga {
 
 /// One item in the "continue reading" shelf.
 #[derive(Debug, Serialize)]
+pub struct SeriesCheck {
+    #[serde(with = "time::serde::rfc3339")]
+    pub checked_at: time::OffsetDateTime,
+    pub outcome: String,
+    pub reason: Option<String>,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LibraryChecks {
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub last_checked_at: Option<time::OffsetDateTime>,
+    pub automatic: bool,
+    pub problems: Vec<CheckProblem>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CheckProblem {
+    pub source_id: i64,
+    pub source_name: String,
+    pub reason: String,
+    pub detail: Option<String>,
+    pub series: i64,
+    pub manga_id: MangaId,
+    pub manga_name: String,
+}
+
+#[derive(Debug, Serialize)]
 pub struct ContinueReadingItem {
     pub manga_id: MangaId,
     pub source_id: i64,
@@ -318,6 +346,7 @@ pub struct LocalMangaDetails {
     pub manga: Manga,
     pub source: Source,
     pub auto_scan: bool,
+    pub last_check: Option<SeriesCheck>,
     /// Effective display values — local override applied when present, otherwise source.
     pub authors: Vec<NamedItem>,
     pub artists: Vec<NamedItem>,

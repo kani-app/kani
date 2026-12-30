@@ -158,6 +158,13 @@ export const COMPONENTS = [
     ]
   },
   {
+    "module": "components/library-checks.js",
+    "exports": [
+      "checkProblem",
+      "mountLibraryChecks"
+    ]
+  },
+  {
     "module": "components/library/category-assign-modal.js",
     "exports": [
       "showCategoryAssignModal"
@@ -212,6 +219,12 @@ export const COMPONENTS = [
     "module": "components/manga-details/category-picker.js",
     "exports": [
       "mountCategoryPicker"
+    ]
+  },
+  {
+    "module": "components/manga-details/check-banner.js",
+    "exports": [
+      "mountCheckBanner"
     ]
   },
   {

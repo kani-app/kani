@@ -4,7 +4,9 @@
 //! scan sees a grown listing.
 
 use crate::common;
-use common::{insert_chapter, insert_manga, insert_source, test_service};
+use common::{
+    insert_chapter, insert_manga, insert_source, run_scheduled_scan, test_service, wait_for_job,
+};
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -162,11 +164,11 @@ async fn a_grown_listing_emits_new_chapters_once_with_the_right_count() {
     let svc = test_service().await;
     let manga_id = wire_source(&svc, &origin).await;
 
-    let first = svc.scan_for_new_chapters(manga_id).await.unwrap();
+    let first = svc.check_manga(manga_id).await.unwrap();
     assert_eq!(first.len(), 2, "first scan discovers both chapters");
 
     let mut rx = svc.subscribe_refresh();
-    let second = svc.scan_for_new_chapters(manga_id).await.unwrap();
+    let second = svc.check_manga(manga_id).await.unwrap();
     assert_eq!(second.len(), 1, "only the newly-listed chapter is new");
 
     assert_eq!(
@@ -197,7 +199,7 @@ async fn a_failing_webhook_does_not_block_the_triggering_action() {
     svc.spawn_webhook_listener();
 
     let started = std::time::Instant::now();
-    let found = svc.scan_for_new_chapters(manga_id).await.unwrap();
+    let found = svc.check_manga(manga_id).await.unwrap();
     let elapsed = started.elapsed();
 
     assert_eq!(found.len(), 2, "the scan still did its real work");
@@ -363,10 +365,10 @@ async fn a_rescan_with_no_change_emits_nothing() {
     let svc = test_service().await;
     let manga_id = wire_source(&svc, &origin).await;
 
-    svc.scan_for_new_chapters(manga_id).await.unwrap();
+    svc.check_manga(manga_id).await.unwrap();
 
     let mut rx = svc.subscribe_refresh();
-    let second = svc.scan_for_new_chapters(manga_id).await.unwrap();
+    let second = svc.check_manga(manga_id).await.unwrap();
     assert!(
         second.is_empty(),
         "an unchanged listing yields no new chapters"
@@ -387,13 +389,8 @@ async fn a_chapter_that_disappears_from_the_listing_is_not_deleted() {
     let svc = test_service().await;
     let manga_id = wire_source(&svc, &origin).await;
 
-    assert_eq!(svc.scan_for_new_chapters(manga_id).await.unwrap().len(), 3);
-    assert!(
-        svc.scan_for_new_chapters(manga_id)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(svc.check_manga(manga_id).await.unwrap().len(), 3);
+    assert!(svc.check_manga(manga_id).await.unwrap().is_empty());
 
     let ch3_exists: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM chapters WHERE manga_id = ? AND source_chapter_id = 'ch-3'",
@@ -418,7 +415,7 @@ async fn a_relisted_chapter_keeps_its_row_identity() {
     let svc = test_service().await;
     let manga_id = wire_source(&svc, &origin).await;
 
-    svc.scan_for_new_chapters(manga_id).await.unwrap();
+    svc.check_manga(manga_id).await.unwrap();
     let id_before: i64 = sqlx::query_scalar(
         "SELECT id FROM chapters WHERE manga_id = ? AND source_chapter_id = 'ch-1'",
     )
@@ -427,7 +424,7 @@ async fn a_relisted_chapter_keeps_its_row_identity() {
     .await
     .unwrap();
 
-    svc.scan_for_new_chapters(manga_id).await.unwrap();
+    svc.check_manga(manga_id).await.unwrap();
     let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chapters WHERE manga_id = ?")
         .bind(manga_id.0)
         .fetch_one(&svc.db)
@@ -461,7 +458,7 @@ async fn a_new_chapter_fires_the_configured_webhook() {
         .unwrap();
 
     svc.spawn_webhook_listener();
-    svc.scan_for_new_chapters(manga_id).await.unwrap();
+    svc.check_manga(manga_id).await.unwrap();
 
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
     let payload = loop {
@@ -537,7 +534,7 @@ async fn a_new_chapter_is_enqueued_when_auto_download_is_on() {
         .await
         .unwrap();
 
-    svc.run_auto_scan_once().await;
+    run_scheduled_scan(&svc).await;
 
     let chapters = chapter_ids_of(&svc, manga_id).await;
     assert_eq!(chapters.len(), 2, "both chapters were scanned in");
@@ -557,7 +554,7 @@ async fn a_new_chapter_is_not_enqueued_when_auto_download_is_off() {
     let _manga_id = wire_source(&svc, &origin).await;
     enable_global_auto_scan(&svc).await;
 
-    svc.run_auto_scan_once().await;
+    run_scheduled_scan(&svc).await;
 
     let chapters: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chapters")
         .fetch_one(&svc.db)
@@ -592,7 +589,7 @@ async fn category_membership_enables_auto_download() {
         .unwrap();
     svc.settings.write().await.auto_download_category_ids = format!("[{cat_id}]");
 
-    svc.run_auto_scan_once().await;
+    run_scheduled_scan(&svc).await;
 
     let chapters = chapter_ids_of(&svc, manga_id).await;
     assert!(!chapters.is_empty(), "chapters were scanned in");
@@ -622,7 +619,7 @@ async fn auto_download_respects_download_rules() {
         .await
         .unwrap();
 
-    svc.run_auto_scan_once().await;
+    run_scheduled_scan(&svc).await;
 
     assert_eq!(
         download_job_count(&svc).await,
@@ -649,7 +646,7 @@ async fn a_passing_scan_clears_the_suppressed_signal() {
         .await
         .unwrap();
 
-    svc.run_auto_scan_once().await;
+    run_scheduled_scan(&svc).await;
 
     assert_eq!(
         manga_scalar::<i64>(&svc, manga_id, "suppressed_chapter_count").await,
@@ -690,7 +687,7 @@ async fn auto_download_skips_a_manga_with_auto_scan_off() {
         .await
         .unwrap();
 
-    svc.run_auto_scan_once().await;
+    run_scheduled_scan(&svc).await;
 
     let chapters: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chapters")
         .fetch_one(&svc.db)
@@ -1161,18 +1158,8 @@ async fn set_chapters_listed(svc: &AppService, manga_id: MangaId, listed: bool) 
         .unwrap();
 }
 
-async fn wait_for_job(svc: &AppService, id: uuid::Uuid) {
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
-    while svc.job_manager.status(id).await.unwrap().status != "completed" {
-        assert!(tokio::time::Instant::now() < deadline, "job {id} never ran");
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-}
-
 #[tokio::test]
 async fn every_way_to_scan_announces_and_downloads_a_new_chapter() {
-    use kani_app::service::traits::MangaDomain;
-
     for trigger in ["schedule", "one series", "selection", "refresh"] {
         let origin = TestOrigin::start().await;
         origin.set("/manga/m1/chapters", Response::html(LISTING_3));
@@ -1190,10 +1177,10 @@ async fn every_way_to_scan_announces_and_downloads_a_new_chapter() {
         match trigger {
             "schedule" => {
                 enable_global_auto_scan(&svc).await;
-                svc.run_auto_scan_once().await;
+                run_scheduled_scan(&svc).await;
             }
             "one series" => {
-                let job = svc.queue_manga_scan(manga_id, "manual".into()).await;
+                let job = svc.queue_manga_scan(manga_id).await;
                 wait_for_job(&svc, job.unwrap()).await;
             }
             "selection" => {
@@ -1304,4 +1291,240 @@ async fn an_interrupted_first_listing_is_finished_quietly_by_the_next_scan() {
     assert_eq!(chapter_ids_of(&svc, manga_id).await.len(), 4);
     assert!(new_chapters_listed(&svc, manga_id).await.is_empty());
     assert!(manga_scalar::<bool>(&svc, manga_id, "chapters_listed").await);
+}
+
+async fn last_checks(svc: &AppService) -> Vec<(i64, String, i64, Option<String>)> {
+    sqlx::query_as("SELECT manga_id, outcome, found, reason FROM series_checks ORDER BY manga_id")
+        .fetch_all(&svc.db)
+        .await
+        .unwrap()
+}
+
+async fn wire_another(svc: &AppService, origin: &TestOrigin, name: &str) -> MangaId {
+    let source_id = insert_source(&svc.db, name).await;
+    let manga_id = insert_manga(&svc.db, source_id, name, name).await;
+    let ext = ValidatedExtension {
+        id: name.into(),
+        name: name.into(),
+        version: "1.0.0".into(),
+        base_url: origin.base(),
+        language: "en".into(),
+        unrestricted_http: true,
+        chapter_list: Some(chapter_list_endpoint()),
+        ..Default::default()
+    };
+    svc.sources.insert(
+        source_id,
+        SourceBackend::Yaml(Box::new(YamlSource::new(
+            Arc::new(ext),
+            kani_core::http::SmartClient::new(None)
+                .unwrap()
+                .with_allow_loopback_egress(true),
+            Arc::new(kani_core::cache::InMemoryCache::new()),
+            "test:".into(),
+            HashMap::new(),
+            true,
+        ))),
+    );
+    manga_id
+}
+
+#[tokio::test]
+async fn by_hand_and_by_schedule_a_scan_stores_what_happened_to_each_series() {
+    use kani_app::events::{RefreshKind, RefreshProgressEvent};
+
+    for scheduled in [false, true] {
+        let origin = TestOrigin::start().await;
+        origin.set("/manga/m1/chapters", Response::html(LISTING_2));
+        origin.set("/manga/broken/chapters", Response::status(404));
+        let svc = test_service().await;
+        let works = wire_source(&svc, &origin).await;
+        let broken = wire_another(&svc, &origin, "broken").await;
+        let off = wire_another(&svc, &origin, "off").await;
+        sqlx::query("UPDATE sources SET enabled = 0 WHERE name = 'off'")
+            .execute(&svc.db)
+            .await
+            .unwrap();
+
+        let mut events = svc.subscribe_refresh();
+        if scheduled {
+            run_scheduled_scan(&svc).await;
+        } else {
+            let job = svc.scan_all_manga(None).await.unwrap();
+            wait_for_job(&svc, job).await;
+        }
+
+        assert_eq!(
+            last_checks(&svc).await,
+            [
+                (works.0, "found".into(), 2, None),
+                (broken.0, "failed".into(), 0, Some("source_error".into())),
+                (off.0, "skipped".into(), 0, Some("source_off".into())),
+            ],
+            "scheduled: {scheduled}"
+        );
+        assert_eq!(origin.hits("/manga/off/chapters"), 0);
+        loop {
+            if let AppEvent::Refresh(RefreshProgressEvent::Completed {
+                kind,
+                total,
+                failed,
+            }) = events.recv().await.unwrap()
+            {
+                assert_eq!((kind, total, failed), (RefreshKind::Scan, 3, 2));
+                break;
+            }
+        }
+
+        let checks = svc.library_checks().await.unwrap();
+        assert!(checks.last_checked_at.is_some());
+        let mut problems: Vec<(String, String, bool)> = checks
+            .problems
+            .into_iter()
+            .map(|p| (p.source_name, p.reason, p.detail.is_some()))
+            .collect();
+        problems.sort();
+        assert_eq!(
+            problems,
+            [
+                ("broken".into(), "source_error".into(), true),
+                ("off".into(), "source_off".into(), false),
+            ]
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_scan_of_one_series_that_fails_says_why() {
+    let origin = TestOrigin::start().await;
+    let svc = test_service().await;
+    let manga_id = wire_source(&svc, &origin).await;
+    sqlx::query("UPDATE sources SET enabled = 0")
+        .execute(&svc.db)
+        .await
+        .unwrap();
+
+    let mut events = svc.subscribe_refresh();
+    svc.queue_manga_scan(manga_id).await.unwrap();
+    loop {
+        if let AppEvent::JobFailed { message, .. } = events.recv().await.unwrap() {
+            assert_eq!(message, "fixture-source is switched off");
+            break;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_series_that_loses_every_chapter_is_reported_and_keeps_them() {
+    let origin = TestOrigin::start().await;
+    origin.script(
+        "/manga/m1/chapters",
+        vec![
+            Response::html(LISTING_2),
+            Response::html("<html><body></body></html>"),
+        ],
+    );
+    let svc = test_service().await;
+    let manga_id = wire_source(&svc, &origin).await;
+
+    svc.check_manga(manga_id).await.unwrap();
+    svc.check_manga(manga_id).await.unwrap_err();
+
+    assert_eq!(chapter_ids_of(&svc, manga_id).await.len(), 2);
+    assert_eq!(
+        last_checks(&svc).await,
+        [(manga_id.0, "failed".into(), 0, Some("no_chapters".into()))]
+    );
+    let details = svc.get_local_manga_details(manga_id).await.unwrap();
+    assert_eq!(
+        details.last_check.unwrap().reason.as_deref(),
+        Some("no_chapters")
+    );
+}
+
+#[tokio::test]
+async fn chapters_stored_before_kani_stopped_are_announced_by_the_next_scan() {
+    let origin = TestOrigin::start().await;
+    origin.set("/manga/m1/chapters", Response::html(LISTING_2));
+    let svc = test_service().await;
+    let manga_id = wire_source(&svc, &origin).await;
+    insert_chapter(&svc.db, manga_id, "ch-1", 1.0).await;
+    insert_chapter(&svc.db, manga_id, "ch-2", 2.0).await;
+    sqlx::query(
+        "INSERT INTO chapters_to_announce SELECT id FROM chapters WHERE source_chapter_id = 'ch-2'",
+    )
+    .execute(&svc.db)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE manga SET auto_download = 1")
+        .execute(&svc.db)
+        .await
+        .unwrap();
+
+    let mut events = svc.subscribe_refresh();
+    let found = svc.check_manga(manga_id).await.unwrap();
+
+    assert_eq!(found, [chapter_ids_of(&svc, manga_id).await[1]]);
+    assert_eq!(drain_new_chapter_counts(&mut events), [1]);
+    assert!(has_download_job_for(&svc, found[0]).await);
+    assert!(svc.check_manga(manga_id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn stop_ends_a_scheduled_scan() {
+    let origin = TestOrigin::start().await;
+    origin.set(
+        "/manga/m1/chapters",
+        Response::html(LISTING_2).delay(std::time::Duration::from_secs(20)),
+    );
+    let svc = test_service().await;
+    wire_source(&svc, &origin).await;
+
+    let job = svc.scan_due_series().await.unwrap();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while origin.hits("/manga/m1/chapters") == 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the scan never began"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    svc.stop_scans().await.unwrap();
+
+    while svc.job_manager.status(job).await.unwrap().status != "cancelled" {
+        assert!(tokio::time::Instant::now() < deadline, "the scan went on");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_shorter_interval_moves_the_next_scan_forward() {
+    let svc = test_service().await;
+    let user = common::insert_user(&svc.db, "admin").await;
+    sqlx::query(
+        "INSERT INTO recurring_jobs (kind, last_run_at, next_due_at) \
+         VALUES ('auto_scan', datetime('now', '-1 hour'), datetime('now', '+23 hours')) \
+         ON CONFLICT (kind) DO UPDATE SET last_run_at = excluded.last_run_at, \
+             next_due_at = excluded.next_due_at",
+    )
+    .execute(&svc.db)
+    .await
+    .unwrap();
+
+    for (interval, minutes_left) in [(48 * 60, 23 * 60), (120, 60)] {
+        let mut scan = serde_json::to_value(svc.get_settings().await).unwrap();
+        scan["auto_scan"] = true.into();
+        scan["scan_interval_minutes"] = interval.into();
+        let update = serde_json::from_value(serde_json::json!({ "Scan": scan })).unwrap();
+        svc.update_settings(update, user).await.unwrap();
+
+        let left: i64 = sqlx::query_scalar(
+            "SELECT CAST(ROUND((julianday(next_due_at) - julianday('now')) * 1440) AS INTEGER) \
+             FROM recurring_jobs WHERE kind = 'auto_scan'",
+        )
+        .fetch_one(&svc.db)
+        .await
+        .unwrap();
+        assert_eq!(left, minutes_left, "every {interval} minutes");
+    }
 }

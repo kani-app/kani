@@ -124,6 +124,38 @@ pub(crate) async fn record_run(
     Ok(())
 }
 
+/// Moves the next run forward when `interval_secs` puts it earlier than planned.
+pub(crate) async fn bring_forward(
+    pool: &sqlx::SqlitePool,
+    kind: RecurringJobKind,
+    interval_secs: i64,
+) -> Result<()> {
+    let kind = kind.as_str();
+    let planned = sqlx::query!(
+        r#"SELECT last_run_at AS "last_run_at: OffsetDateTime",
+                  next_due_at AS "next_due_at!: OffsetDateTime"
+           FROM recurring_jobs WHERE kind = ?"#,
+        kind
+    )
+    .fetch_optional(pool)
+    .await?;
+    let Some(planned) = planned else {
+        return Ok(());
+    };
+    let from = planned.last_run_at.unwrap_or_else(OffsetDateTime::now_utc);
+    let due = from + time::Duration::seconds(interval_secs);
+    if due < planned.next_due_at {
+        sqlx::query!(
+            "UPDATE recurring_jobs SET next_due_at = ? WHERE kind = ?",
+            due,
+            kind
+        )
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
 async fn is_due(pool: &sqlx::SqlitePool, kind: RecurringJobKind) -> bool {
     let kind_str = kind.as_str();
     let now = OffsetDateTime::now_utc();
@@ -138,9 +170,9 @@ async fn is_due(pool: &sqlx::SqlitePool, kind: RecurringJobKind) -> bool {
     .unwrap_or(false)
 }
 
-async fn auto_scan_job_active(pool: &sqlx::SqlitePool) -> bool {
+async fn scan_job_active(pool: &sqlx::SqlitePool) -> bool {
     sqlx::query_scalar!(
-        "SELECT COUNT(*) FROM jobs WHERE job_type = 'auto_scan' AND status IN ('pending', 'running')"
+        "SELECT COUNT(*) FROM jobs WHERE job_type = 'library_scan' AND status IN ('pending', 'running')"
     )
     .fetch_one(pool)
     .await
@@ -197,7 +229,9 @@ async fn scheduled_backup_time_matches(svc: &AppService) -> bool {
 }
 
 async fn run_kind(svc: &AppService, kind: RecurringJobKind) {
-    if kind == RecurringJobKind::AutoScan && auto_scan_job_active(&svc.db).await {
+    if kind == RecurringJobKind::AutoScan
+        && (!svc.settings.read().await.auto_scan || scan_job_active(&svc.db).await)
+    {
         return;
     }
 
@@ -319,11 +353,7 @@ async fn submit_kind_job(svc: &AppService, kind: RecurringJobKind) -> Result<cra
                 .submit(crate::jobs::maintenance::VacuumJob::new())
                 .await
         }
-        RecurringJobKind::AutoScan => {
-            svc.job_manager
-                .submit(crate::jobs::scan::AutoScanJob::new())
-                .await
-        }
+        RecurringJobKind::AutoScan => return svc.scan_due_series().await,
         RecurringJobKind::AuditPrune => {
             svc.job_manager
                 .submit(crate::jobs::audit_prune::AuditPruneJob::new())
@@ -377,7 +407,7 @@ pub async fn trigger_now(
     kind: RecurringJobKind,
 ) -> Result<Option<crate::jobs::JobId>> {
     let already_active = match kind {
-        RecurringJobKind::AutoScan => auto_scan_job_active(&svc.db).await,
+        RecurringJobKind::AutoScan => scan_job_active(&svc.db).await,
         RecurringJobKind::ScheduledBackup => scheduled_backup_job_active(&svc.db).await,
         RecurringJobKind::TrackerSync => tracker_sync_job_active(&svc.db).await,
         _ => false,

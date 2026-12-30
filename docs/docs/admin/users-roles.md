@@ -39,7 +39,7 @@ is too broad or too narrow for its purpose.
 | `library:*` | View, add, remove, refresh, and manage library data |
 | `chapter:*` | Download and delete chapter files |
 | `source:*` | Browse, install, remove, enable, and configure sources |
-| `settings:*` | View settings and edit download, scan, or advanced groups |
+| `settings:*` | View settings and edit download, scan, or advanced groups. On a new installation only administrators have the edit permissions |
 | `user:manage` | Users and roles |
 | `server:manage` | Server-wide operations and diagnostics |
 | `admin:*` | Logs, audit, administration, and background jobs |

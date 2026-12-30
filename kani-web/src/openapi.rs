@@ -139,6 +139,7 @@ impl Modify for StabilityAddon {
         crate::rest::library::get_library_filtered,
         crate::rest::library::get_library,
         crate::rest::library::scan_all_library,
+        crate::rest::library::library_checks,
         crate::rest::library::scan_manga_multiple,
         crate::rest::library::get_continue_reading_shelf,
         crate::rest::library::library_backup,

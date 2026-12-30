@@ -183,3 +183,35 @@ async fn a_sync_takes_the_trackers_status_for_a_series_that_was_only_opened() {
     let synced = svc.get_manga_tracking(user, manga).await.unwrap();
     assert_eq!(synced.status, Some(MangaTrackingStatus::Completed));
 }
+
+#[tokio::test]
+async fn only_a_new_installation_keeps_the_scan_schedule_for_administrators() {
+    const SERIES_CHECKS: i64 = 20261231000008;
+    let may_change = async |db: &sqlx::SqlitePool| -> Vec<(String, String)> {
+        sqlx::query_as(
+            "SELECT role_slug, permission FROM role_permissions \
+             WHERE permission IN ('settings:edit_scan', 'settings:edit_download') ORDER BY 1, 2",
+        )
+        .fetch_all(db)
+        .await
+        .unwrap()
+    };
+    let pair = |role: &str| {
+        ["settings:edit_download", "settings:edit_scan"].map(|p| (role.to_string(), p.to_string()))
+    };
+
+    let used = database_before(SERIES_CHECKS).await;
+    let new = database_before(SERIES_CHECKS).await;
+    sqlx::raw_sql("DELETE FROM users")
+        .execute(&new)
+        .await
+        .unwrap();
+    migrate(&used, SERIES_CHECKS).await;
+    migrate(&new, SERIES_CHECKS).await;
+
+    assert_eq!(
+        may_change(&used).await,
+        [pair("admin"), pair("user")].concat()
+    );
+    assert_eq!(may_change(&new).await, pair("admin"));
+}

@@ -1,17 +1,17 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT source_id, name AS \"name!: String\" FROM series WHERE id = ?",
+  "query": "SELECT id AS \"id: MangaId\", name AS \"name!: String\" FROM series\n               WHERE id IN (SELECT value FROM json_each(?))",
   "describe": {
     "columns": [
       {
-        "name": "source_id",
+        "name": "id: MangaId",
         "ordinal": 0,
         "type_info": "Integer"
       },
       {
         "name": "name!: String",
         "ordinal": 1,
-        "type_info": "Text"
+        "type_info": "Null"
       }
     ],
     "parameters": {
@@ -19,8 +19,8 @@
     },
     "nullable": [
       false,
-      false
+      null
     ]
   },
-  "hash": "bdef05dcb8cccf791f4e0000eda4e9d91d922d6d62ac23ac3d8b87860a73ea95"
+  "hash": "5ba2f0a9372a3c5b93cdb9c2eb8bd5215ffb0a612cd4c91d2be3c9cb7e9a9355"
 }

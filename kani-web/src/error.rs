@@ -434,6 +434,8 @@ impl From<kani_app::ServiceError> for AppError {
             kani_app::ServiceError::NotFound(s) => Self::NotFound(s),
             kani_app::ServiceError::SourceDisabled(id) => Self::SourceDisabled(id),
             kani_app::ServiceError::Conflict(s) => Self::Conflict(s),
+            e @ (kani_app::ServiceError::SourceUnavailable { .. }
+            | kani_app::ServiceError::NoChaptersListed) => Self::Conflict(e.to_string()),
             kani_app::ServiceError::Forbidden(s) => Self::Forbidden(s),
             kani_app::ServiceError::Internal(s) => Self::InternalServerError(s),
             kani_app::ServiceError::Validation(s) => Self::ValidationError(s),

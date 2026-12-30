@@ -15,6 +15,8 @@ pub enum JobError {
     ChapterNotFound(String),
     #[error("Cancelled")]
     Cancelled,
+    #[error("{0}")]
+    Scan(String),
     #[error("Job panicked: {0}")]
     Panic(String),
     #[error("Internal: {0}")]

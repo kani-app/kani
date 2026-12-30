@@ -20,6 +20,58 @@ test('a chapter released since the last scan shows up in Updates', async ({ page
   await expect(page.getByRole('main').getByText(new RegExp(`Ch\\. ${newest}\\b`)).first()).toBeVisible();
 });
 
+test('Updates and the series say why a source could not be checked', async ({ page, kani }) => {
+  const { id, title } = await kani.series();
+  const listed = title.chapters.splice(0);
+
+  await page.goto(`/manga/${id}`);
+  await page.getByRole('button', { name: 'Scan', exact: true }).click();
+  await expect(page.getByText('no longer lists any chapters').first()).toBeVisible();
+
+  await page.goto('/updates');
+  const main = page.getByRole('main');
+  await expect(main.getByText(/^Last checked /)).toBeVisible();
+  await expect(main.getByText('shelf-one no longer lists any chapters.')).toBeVisible();
+  await main.getByRole('link', { name: title.title }).first().click();
+  await expect(page.getByRole('status').getByText('shelf-one no longer lists any chapters.')).toBeVisible();
+
+  title.chapters.push(...listed);
+  await page.getByRole('button', { name: 'Scan', exact: true }).click();
+  await expect(page.getByText('No new chapters')).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: /^Start Ch\. / })).toBeVisible();
+  await expect(page.getByText('no longer lists any chapters')).toHaveCount(0);
+});
+
+test('a scan shows on the scan button, and only a scan of the tab in a category', async ({ page, kani }) => {
+  const inside = await kani.series();
+  await kani.series();
+  const { id } = await kani.admin.call('POST', '/categories', { name: 'Evenings', sort_order: 2 });
+  await kani.admin.call('PUT', `/manga/${inside.id}/categories`, { category_ids: [id] });
+  kani.site.state.slow = 1500;
+
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Evenings' }).click();
+  await page.getByRole('button', { name: 'Scan these' }).click();
+  await expect(page.getByRole('button', { name: 'Scanning…' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Refresh details' })).toBeEnabled();
+  await expect(page.getByText('Scanned 1 manga — no new chapters')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Scan these' })).toBeEnabled();
+});
+
+test('first setup asks whether to look for new chapters automatically', async ({ page, kani }) => {
+  await page.goto('/onboarding');
+  await page.getByRole('button', { name: 'Get started' }).click();
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByRole('heading', { name: 'Look for new chapters automatically?' })).toBeVisible();
+  await expect(page.getByRole('radio', { name: 'Yes, every hour' })).toBeChecked();
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByRole('heading', { name: 'Install your first source' })).toBeVisible();
+  const settings = await kani.admin.call('GET', '/settings');
+  expect(settings.auto_scan).toBe(true);
+  await kani.admin.call('PATCH', '/settings', { Scan: { ...settings, auto_scan: false } });
+});
+
 test('a series found by searching every source can be added to the library', async ({ page, kani }) => {
   const title = kani.site.titles[70];
   await page.goto('/search');

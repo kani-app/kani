@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT last_run_at AS \"last_run_at: OffsetDateTime\",\n                  next_due_at AS \"next_due_at!: OffsetDateTime\"\n           FROM recurring_jobs WHERE kind = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "last_run_at: OffsetDateTime",
+        "ordinal": 0,
+        "type_info": "Datetime"
+      },
+      {
+        "name": "next_due_at!: OffsetDateTime",
+        "ordinal": 1,
+        "type_info": "Datetime"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "437cf2185fa60206f47f39b17e1c7074dcc1fb80a12e2ab3a4e89e8a6ac5feec"
+}

@@ -129,7 +129,7 @@ fn yaml_source(base_url: &str, chapter_ep: ValidatedEndpoint) -> YamlSource {
 }
 
 #[tokio::test]
-async fn scan_for_new_chapters_emits_partial_then_complete_with_correct_counts() {
+async fn a_scan_emits_partial_then_complete_with_correct_counts() {
     let html: &'static str = r#"<html><body>
         <div class="ch" data-id="ch-1"><span class="title">Chapter 1</span></div>
         <div class="ch" data-id="ch-2"><span class="title">Chapter 2</span></div>
@@ -152,7 +152,7 @@ async fn scan_for_new_chapters_emits_partial_then_complete_with_correct_counts()
 
     let mut rx = svc.subscribe_refresh();
 
-    let new_ids = svc.scan_for_new_chapters(manga_id).await.unwrap();
+    let new_ids = svc.check_manga(manga_id).await.unwrap();
     assert_eq!(new_ids.len(), 2, "both chapters should be newly inserted");
 
     let partial = rx.try_recv().expect("ChapterListPartial should have fired");
@@ -183,7 +183,7 @@ async fn scan_for_new_chapters_emits_partial_then_complete_with_correct_counts()
 }
 
 #[tokio::test]
-async fn scan_for_new_chapters_emits_error_event_on_fetch_failure() {
+async fn a_scan_emits_error_event_on_fetch_failure() {
     let dead_port = {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         listener.local_addr().unwrap().port()
@@ -204,7 +204,7 @@ async fn scan_for_new_chapters_emits_error_event_on_fetch_failure() {
 
     let mut rx = svc.subscribe_refresh();
 
-    let result = svc.scan_for_new_chapters(manga_id).await;
+    let result = svc.check_manga(manga_id).await;
     assert!(result.is_err(), "fetch against a dead server should fail");
 
     let event = rx.try_recv().expect("ChapterListError should have fired");

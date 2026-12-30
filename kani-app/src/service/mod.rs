@@ -15,8 +15,8 @@ use kani_core::wasm::WasmRuntime;
 use crate::source::SourceRegistry;
 
 use crate::cache::RequestCache;
-use crate::error::{Result, ServiceError};
-use crate::events::{AppEvent, RefreshProgressEvent};
+use crate::error::{Result, ServiceError, SourceState};
+use crate::events::{AppEvent, RefreshKind, RefreshProgressEvent};
 use crate::ids::MangaId;
 use crate::models::{DownloadRuleRow, Settings};
 use kani_shared::types::{
@@ -685,12 +685,10 @@ impl AppService {
         let mut job_registry = crate::jobs::JobRegistry::new();
         job_registry.register::<crate::jobs::download::ChapterDownloadJob>();
         job_registry.register::<crate::jobs::download::MangaDownloadAllJob>();
-        job_registry.register::<crate::jobs::download::SourceScanJob>();
-        job_registry.register::<crate::jobs::download::LibraryScanJob>();
+        job_registry.register::<crate::jobs::scan::ScanJob>();
         job_registry.register::<crate::jobs::refresh::RefreshMangaJob>();
         job_registry.register::<crate::jobs::maintenance::AnalyzeJob>();
         job_registry.register::<crate::jobs::maintenance::VacuumJob>();
-        job_registry.register::<crate::jobs::scan::AutoScanJob>();
         job_registry.register::<crate::jobs::backup::ScheduledBackupJob>();
         job_registry.register::<crate::jobs::storage::StorageMonitorJob>();
         job_registry.register::<crate::jobs::scrub::ScrubJob>();
@@ -909,12 +907,10 @@ impl AppService {
         registry.register::<crate::jobs::test_jobs::FailingDownloadJob>();
         registry.register::<crate::jobs::download::ChapterDownloadJob>();
         registry.register::<crate::jobs::download::MangaDownloadAllJob>();
-        registry.register::<crate::jobs::download::SourceScanJob>();
-        registry.register::<crate::jobs::download::LibraryScanJob>();
+        registry.register::<crate::jobs::scan::ScanJob>();
         registry.register::<crate::jobs::refresh::RefreshMangaJob>();
         registry.register::<crate::jobs::maintenance::AnalyzeJob>();
         registry.register::<crate::jobs::maintenance::VacuumJob>();
-        registry.register::<crate::jobs::scan::AutoScanJob>();
         registry.register::<crate::jobs::backup::ScheduledBackupJob>();
         registry.register::<crate::jobs::storage::StorageMonitorJob>();
         registry.register::<crate::jobs::scrub::ScrubJob>();
@@ -1049,7 +1045,7 @@ impl AppService {
                                     })
                                     .await;
                                 }
-                                AppEvent::Refresh(RefreshProgressEvent::Completed { total, failed }) => {
+                                AppEvent::Refresh(RefreshProgressEvent::Completed { kind: RefreshKind::Scan, total, failed }) => {
                                     svc.fire_webhooks(webhooks::WebhookPayload::ScanCompleted {
                                         total_scanned: total,
                                         failed_count: failed,
@@ -1069,41 +1065,7 @@ impl AppService {
         });
     }
 
-    pub async fn run_auto_scan_once(&self) {
-        let settings_snap = self.settings.read().await.clone();
-        if !settings_snap.auto_scan {
-            return;
-        }
-        let exclude_completed = settings_snap.scan_exclude_completed;
-        drop(settings_snap);
-
-        let manga_to_scan: Vec<i64> = {
-            let base = "SELECT m.id FROM series m WHERE m.auto_scan = true AND m.deleted_at IS NULL AND m.id NOT IN (SELECT id FROM orphaned_manga)";
-            let completed_clause = if exclude_completed {
-                " AND m.status != 1"
-            } else {
-                ""
-            };
-            let sql = format!("{base}{completed_clause}");
-            sqlx::query_scalar(&sql)
-                .fetch_all(&self.db)
-                .await
-                .unwrap_or_default()
-        };
-
-        for manga_db_id in manga_to_scan {
-            match self.check_manga(MangaId(manga_db_id)).await {
-                Ok(_) => {}
-                Err(ServiceError::NotFound(_)) => {
-                    tracing::debug!(
-                        "Manga {} deleted or source gone during scan, skipping",
-                        manga_db_id
-                    );
-                }
-                Err(e) => tracing::error!("Scan failed for manga {}: {}", manga_db_id, e),
-            }
-        }
-
+    pub(crate) async fn tidy_after_scheduled_scan(&self) {
         if let Err(e) = sqlx::query!(
             "DELETE FROM chapters WHERE is_orphaned = true AND download_status != 2 \
                  AND id NOT IN (SELECT chapter_id FROM kept_chapters)"

@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT checked_at AS \"checked_at: time::OffsetDateTime\", outcome, reason, detail\n               FROM series_checks WHERE manga_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "checked_at: time::OffsetDateTime",
+        "ordinal": 0,
+        "type_info": "Datetime"
+      },
+      {
+        "name": "outcome",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "reason",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "detail",
+        "ordinal": 3,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "50dba4fe5b382b65628ab38419a03ca310a8f078a4102010956f6fbbc9e88c92"
+}

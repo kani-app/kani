@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE recurring_jobs SET next_due_at = ? WHERE kind = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "cd53d1f1ac415078061e65310142494225d8c3d54e926034bfb696e2cdfcd5a9"
+}

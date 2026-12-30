@@ -387,6 +387,7 @@ impl AppService {
 
         Ok(crate::models::LocalMangaDetails {
             auto_scan: manga.auto_scan,
+            last_check: self.last_check(manga.id).await?,
             has_local_people: manga.authors_overridden || manga.artists_overridden,
             has_local_tags: manga.tags_overridden,
             manga,

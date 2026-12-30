@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO chapters_to_announce (chapter_id) SELECT id FROM chapters WHERE manga_id = ? AND chapter_number > ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "1a77600110a54d1c46f0ceaedb5847ff37c45502c3283c467c88bed01d9cdc16"
+}

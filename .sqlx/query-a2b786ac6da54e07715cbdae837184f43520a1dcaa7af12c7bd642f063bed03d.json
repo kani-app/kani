@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT s.id AS \"source_id!: i64\", s.name AS \"source_name!: String\", c.reason AS \"reason!: String\",\n                      MAX(c.detail) AS \"detail: String\", COUNT(*) AS \"series!: i64\",\n                      MIN(m.id) AS \"manga_id!: MangaId\", MIN(m.name) AS \"manga_name!: String\"\n               FROM series_checks c\n               JOIN series m ON m.id = c.manga_id\n               JOIN sources s ON s.id = m.source_id\n               WHERE m.deleted_at IS NULL AND c.outcome IN ('failed', 'skipped')\n               GROUP BY s.id, c.reason\n               ORDER BY COUNT(*) DESC, s.name",
+  "describe": {
+    "columns": [
+      {
+        "name": "source_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "source_name!: String",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "reason!: String",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "detail: String",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "series!: i64",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "manga_id!: MangaId",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "manga_name!: String",
+        "ordinal": 6,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "a2b786ac6da54e07715cbdae837184f43520a1dcaa7af12c7bd642f063bed03d"
+}

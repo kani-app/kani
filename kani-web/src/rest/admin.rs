@@ -685,7 +685,7 @@ pub(super) async fn clear_cache(
 #[utoipa::path(
     post, path = "/rest/admin/scan/stop",
     responses(
-        (status = 200, description = "Active background scan aborted"),
+        (status = 200, description = "Running and waiting scans stopped"),
         (status = 401, description = "Not authenticated"),
         (status = 403, description = "Admin permission required"),
     ),
@@ -696,7 +696,7 @@ pub(super) async fn stop_scan(
     _: AuthGuard<crate::permissions::guards::ServerManage>,
     State(state): State<AppState>,
 ) -> Result<impl IntoResponse, AppError> {
-    state.abort_refresh().await;
+    state.stop_scans().await?;
     Ok(Json(json!({ "ok": true })))
 }
 

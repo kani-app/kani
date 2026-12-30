@@ -23,6 +23,9 @@ let _everConnected = false;
 /** Accumulates per-manga new chapter counts during a scan run. Reset on each 'started' event. */
 let _scanNewChapters = /** @type {Map<number, number>} */ (new Map());
 
+/** @param {{ kind: string }} event */
+const _progressKey = (event) => (event.kind === 'scan' ? 'scanState' : 'refreshState');
+
 /** Terminal events of recent jobs: one can finish before the page that started it subscribes. */
 const _finishedJobs = /** @type {Map<string, any>} */ (new Map());
 const MAX_FINISHED_JOBS = 100;
@@ -52,13 +55,13 @@ export function subscribeJob(jobId, { onProgress, onComplete, onFailed, onCancel
 }
 
 /**
- * Settles when a job ends; rejects with its event if it failed or was cancelled.
+ * Settles when a job ends; rejects if it failed or was cancelled.
  * @param {string} jobId
  * @returns {Promise<any>}
  */
 export function jobFinished(jobId) {
   return new Promise((resolve, reject) => {
-    subscribeJob(jobId, { onComplete: resolve, onFailed: reject, onCancelled: reject });
+    subscribeJob(jobId, { onComplete: resolve, onFailed: (e) => reject(new Error(e.message)), onCancelled: reject });
   });
 }
 
@@ -272,7 +275,7 @@ function _handleEvent(data) {
   }
 
   if (type === 'started') {
-    setState('refreshState', { type: 'running', completed: 0, total: data.total });
+    setState(_progressKey(data), { type: 'running', completed: 0, total: data.total });
     // Mark every manga that will be scanned as "pending" so covers show a spinner.
     setState('scanningMangaIds', new Set((data.manga_ids ?? []).map(Number)));
     _scanNewChapters = new Map();
@@ -280,10 +283,7 @@ function _handleEvent(data) {
   }
 
   if (type === 'manga_refreshed') {
-    updateState('refreshState', (s) => {
-      if (s.type !== 'running') return s;
-      return { ...s, completed: data.completed, total: data.total };
-    });
+    setState(_progressKey(data), { type: 'running', completed: data.completed, total: data.total });
     updateState('scanningMangaIds', (s) => { const n = new Set(s); n.delete(Number(data.manga_id)); return n; });
     // Accumulate new chapter counts (non-zero only for scan operations).
     const nc = Number(data.new_chapters ?? 0);
@@ -292,19 +292,20 @@ function _handleEvent(data) {
   }
 
   if (type === 'completed') {
+    const key = _progressKey(data);
     const totalNew = [..._scanNewChapters.values()].reduce((a, b) => a + b, 0);
-    setState('scanResult', {
+    if (key === 'scanState') setState('scanResult', {
       total: Number(data.total),
       failed: Number(data.failed),
       newChapters: totalNew,
       perManga: new Map(_scanNewChapters),
     });
     _scanNewChapters = new Map();
-    setState('refreshState', { type: 'done', total: data.total, failed: data.failed });
+    setState(key, { type: 'done', total: data.total, failed: data.failed });
     setState('scanningMangaIds', new Set());
     _invalidateLibrary();
     // Return to idle after 5s
-    setTimeout(() => setState('refreshState', { type: 'idle' }), 5000);
+    setTimeout(() => updateState(key, (s) => (s.type === 'done' ? { type: 'idle' } : s)), 5000);
     return;
   }
 

@@ -336,6 +336,7 @@ pub(super) async fn get_local_manga_details(
         "source":                      kani_app::SourceForUser::new(d.source, &favourites),
         "auto_download":               d.manga.auto_download,
         "auto_scan":                   d.auto_scan,
+        "last_check":                  d.last_check,
         "scanlator_mode":              d.manga.scanlator_mode,
         "download_all_preferred_only": d.manga.download_all_preferred_only,
         "upgrade_auto_replace":        d.manga.upgrade_auto_replace,
@@ -546,7 +547,7 @@ pub(super) async fn scan_manga(
     State(svc): State<Arc<dyn MangaDomain>>,
     Path(id): Path<MangaId>,
 ) -> Result<impl IntoResponse, AppError> {
-    let job_id = svc.queue_manga_scan(id, "manual".to_string()).await?;
+    let job_id = svc.queue_manga_scan(id).await?;
     Ok(Json(json!({ "job_id": job_id })))
 }
 
@@ -1102,7 +1103,6 @@ mod tests {
         async fn queue_manga_scan(
             &self,
             _manga_id: MangaId,
-            _trigger: String,
         ) -> kani_app::error::Result<uuid::Uuid> {
             unimplemented!()
         }
@@ -1114,12 +1114,6 @@ mod tests {
             _manga_id: MangaId,
             _opts: kani_app::models::RefreshOptions,
         ) -> kani_app::error::Result<()> {
-            unimplemented!()
-        }
-        async fn scan_for_new_chapters(
-            &self,
-            _manga_id: MangaId,
-        ) -> kani_app::error::Result<Vec<i64>> {
             unimplemented!()
         }
         async fn toggle_auto_download(
