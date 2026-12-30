@@ -1,4 +1,4 @@
-use crate::error::Result;
+use crate::error::{Result, ServiceError};
 use crate::service::{AppService, chapter_name};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -55,6 +55,8 @@ pub struct OrphanDeletion {
     pub failed_count: u64,
     pub dry_run: bool,
 }
+
+const SUSPICIOUS_MISSING_CHAPTERS: u64 = 10;
 
 /// How many archives are hashed at once. Hashing is CPU- and IO-bound and runs
 /// on the blocking pool; a scheduled scrub must not starve the request path.
@@ -127,7 +129,13 @@ impl AppService {
             (s.library_path.clone(), s.integrity_revalidate_after_days)
         };
 
-        let disk_files = collect_cbz_files(&library_path).await;
+        let (disk_files, has_series_folders) =
+            collect_cbz_files(&library_path).await.map_err(|e| {
+                ServiceError::Validation(format!(
+                    "The library folder {} could not be read ({e}). Nothing was changed.",
+                    library_path.display()
+                ))
+            })?;
         let disk_set: HashSet<PathBuf> = disk_files.iter().cloned().collect();
 
         let verified_cutoff = if full || revalidate_days <= 0 {
@@ -169,7 +177,7 @@ impl AppService {
             ..Default::default()
         };
 
-        let mut expected: HashSet<PathBuf> = HashSet::new();
+        let mut expected = self.trashed_chapter_paths(&library_path).await?;
         let mut verifiable: Vec<(i64, PathBuf, Option<String>, Option<String>)> = Vec::new();
 
         for r in &rows {
@@ -222,6 +230,15 @@ impl AppService {
             if let Some(p) = stored {
                 expected.insert(p);
             }
+        }
+
+        let none_found = total > 0 && report.missing_files.len() as u64 == total;
+        if fix && none_found && (!has_series_folders || total >= SUSPICIOUS_MISSING_CHAPTERS) {
+            return Err(ServiceError::Validation(format!(
+                "None of the {total} stored chapters are in the library folder {}. Its drive may be \
+                 disconnected, or the folder may have moved. Nothing was changed.",
+                library_path.display()
+            )));
         }
 
         report.orphaned_files = disk_files
@@ -278,6 +295,38 @@ impl AppService {
         self.persist_scrub_report(depth, &report).await?;
 
         Ok(report)
+    }
+
+    async fn trashed_chapter_paths(&self, library_path: &Path) -> Result<HashSet<PathBuf>> {
+        let rows = sqlx::query!(
+            "SELECT c.id, c.manga_id, m.name AS manga_name, c.name AS chapter_name, \
+             c.chapter_number, c.volume, c.file_path \
+             FROM chapters c \
+             JOIN manga m ON m.id = c.manga_id \
+             WHERE c.download_status = 2 AND m.deleted_at IS NOT NULL"
+        )
+        .fetch_all(&self.db_read)
+        .await?;
+        let mut paths = HashSet::new();
+        for r in rows {
+            let row = ChapterRow {
+                id: r.id,
+                manga_id: r.manga_id,
+                manga_name: r.manga_name,
+                chapter_name: r.chapter_name,
+                chapter_number: r.chapter_number,
+                volume: r.volume,
+                file_path: r.file_path,
+                content_hash: None,
+                manifest_json: None,
+                file_verified_at: None,
+            };
+            paths.insert(derived_path(library_path, &row));
+            if let Some(stored) = row.file_path.filter(|p| !p.is_empty()) {
+                paths.insert(library_path.join(stored));
+            }
+        }
+        Ok(paths)
     }
 
     async fn missing_covers(&self, library_path: &Path) -> Result<Vec<String>> {
@@ -429,6 +478,13 @@ impl AppService {
             .await
             .unwrap_or_else(|_| library_path.clone());
 
+        let trashed: HashSet<PathBuf> = self
+            .trashed_chapter_paths(&library_path)
+            .await?
+            .into_iter()
+            .filter_map(|p| dunce::canonicalize(p).ok())
+            .collect();
+
         let mut removed_count = 0u64;
         let mut failed_count = 0u64;
 
@@ -437,7 +493,9 @@ impl AppService {
             // A caller-supplied path must not be able to reach outside the
             // library, whatever it claims to be.
             let resolved = tokio::fs::canonicalize(&path).await;
-            let inside = matches!(&resolved, Ok(p) if p.starts_with(&root));
+            let inside = matches!(&resolved, Ok(p) if p.starts_with(&root)
+                && !p.starts_with(root.join(".replaced"))
+                && !trashed.contains(p));
             let is_cbz = path.extension().is_some_and(|e| e == "cbz");
             if !inside || !is_cbz {
                 failed_count += 1;
@@ -500,32 +558,27 @@ fn verify_one(
     }
 }
 
-async fn collect_cbz_files(library_path: &Path) -> Vec<PathBuf> {
+async fn collect_cbz_files(library_path: &Path) -> std::io::Result<(Vec<PathBuf>, bool)> {
     let mut result = Vec::new();
-    let Ok(mut manga_dirs) = tokio::fs::read_dir(library_path).await else {
-        return result;
-    };
-    while let Ok(Some(entry)) = manga_dirs.next_entry().await {
-        let Ok(ft) = entry.file_type().await else {
-            continue;
-        };
-        if !ft.is_dir() {
+    let mut has_series_folders = false;
+    let mut manga_dirs = tokio::fs::read_dir(library_path).await?;
+    while let Some(entry) = manga_dirs.next_entry().await? {
+        let name = entry.file_name();
+        let hidden = name.to_string_lossy().starts_with('.');
+        if hidden || name == "covers" || !entry.file_type().await?.is_dir() {
             continue;
         }
-        if entry.file_name() == "covers" {
-            continue;
-        }
-        let manga_dir = entry.path();
-        let Ok(mut chapter_files) = tokio::fs::read_dir(&manga_dir).await else {
-            continue;
+        has_series_folders = true;
+        let mut chapter_files = match tokio::fs::read_dir(entry.path()).await {
+            Ok(files) => files,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
         };
-        while let Ok(Some(f)) = chapter_files.next_entry().await {
-            let name = f.file_name();
-            let name = name.to_string_lossy();
-            if name.ends_with(".cbz") {
+        while let Some(f) = chapter_files.next_entry().await? {
+            if f.file_name().to_string_lossy().ends_with(".cbz") {
                 result.push(f.path());
             }
         }
     }
-    result
+    Ok((result, has_series_folders))
 }

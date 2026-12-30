@@ -1124,6 +1124,8 @@ pub struct BrowserStats {
 pub struct AppSettings {
     pub flaresolverr_url: String,
     pub library_path: String,
+    #[serde(default)]
+    pub library_path_fixed: bool,
     pub wasm_storage_path: String,
     pub concurrent_page_downloads: i64,
     pub max_retries: i64,

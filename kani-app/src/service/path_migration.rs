@@ -7,6 +7,9 @@ use crate::events::AppEvent;
 use crate::ids::UserId;
 use crate::service::AppService;
 
+pub(crate) const LIBRARY_DIR_FIXED: &str = "The library folder is set by KANI_LIBRARY_DIR, which \
+    is used at every start. Change it there, or change the folder Docker mounts at that path.";
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MigrationEstimate {
     pub current_bytes: u64,
@@ -15,8 +18,33 @@ pub struct MigrationEstimate {
     pub reason: Option<String>,
 }
 
+impl MigrationEstimate {
+    fn refused(reason: &str) -> Self {
+        Self {
+            current_bytes: 0,
+            available_bytes: 0,
+            can_migrate: false,
+            reason: Some(reason.into()),
+        }
+    }
+}
+
+impl AppService {
+    pub async fn estimate_path_migration(
+        &self,
+        field: &str,
+        current: &Path,
+        new: &Path,
+    ) -> Result<MigrationEstimate> {
+        if field == "library_path" && self.library_dir_fixed {
+            return Ok(MigrationEstimate::refused(LIBRARY_DIR_FIXED));
+        }
+        estimate_path_migration(current, new).await
+    }
+}
+
 /// Validates whether the migration is feasible without copying anything.
-pub async fn estimate_path_migration(current: &Path, new: &Path) -> Result<MigrationEstimate> {
+async fn estimate_path_migration(current: &Path, new: &Path) -> Result<MigrationEstimate> {
     if path_has_null(current) || path_has_null(new) {
         return Err(ServiceError::Validation("path contains null byte".into()));
     }
@@ -31,15 +59,23 @@ pub async fn estimate_path_migration(current: &Path, new: &Path) -> Result<Migra
     })?;
 
     let new_last = new.file_name().unwrap_or_default();
-    let canonical_new = canonical_new_parent.join(new_last);
+    let canonical_new =
+        dunce::canonicalize(new).unwrap_or_else(|_| canonical_new_parent.join(new_last));
 
     if canonical_new.starts_with(&canonical_current) {
-        return Ok(MigrationEstimate {
-            current_bytes: 0,
-            available_bytes: 0,
-            can_migrate: false,
-            reason: Some("destination is inside source directory".into()),
-        });
+        return Ok(MigrationEstimate::refused(
+            "The new folder is inside the current one.",
+        ));
+    }
+    if canonical_current.starts_with(&canonical_new) {
+        return Ok(MigrationEstimate::refused(
+            "The new folder contains the current one.",
+        ));
+    }
+    if !is_vacant(&canonical_new).await? {
+        return Ok(MigrationEstimate::refused(
+            "The new folder already has files in it. Choose an empty folder.",
+        ));
     }
 
     let current_bytes = dir_size(&canonical_current).await?;
@@ -105,9 +141,25 @@ async fn run_migration(
         total_bytes,
     });
 
-    if let Err(e) = copy_tree(service, field, current, new, total_bytes).await {
-        if let Err(cleanup_err) = tokio::fs::remove_dir_all(new).await {
+    let _library_files = service.library_files.write().await;
+    let estimate = service.estimate_path_migration(field, current, new).await?;
+    if !estimate.can_migrate {
+        return Err(ServiceError::Validation(
+            estimate.reason.unwrap_or_else(|| "migration failed".into()),
+        ));
+    }
+    let created = !tokio::fs::try_exists(new).await?;
+
+    let copied = match copy_tree(service, field, current, new, total_bytes).await {
+        Ok(()) => copy_changed(current, new).await,
+        Err(e) => Err(e),
+    };
+    if let Err(e) = copied {
+        if let Err(cleanup_err) = undo_copy(current, new).await {
             tracing::warn!("Rollback cleanup failed for {new:?}: {cleanup_err}");
+        }
+        if created {
+            let _ = tokio::fs::remove_dir(new).await;
         }
         return Err(e);
     }
@@ -248,6 +300,80 @@ fn copy_dir<'a>(
         }
         Ok(())
     })
+}
+
+async fn is_vacant(path: &Path) -> Result<bool> {
+    match tokio::fs::read_dir(path).await {
+        Ok(mut entries) => Ok(entries.next_entry().await?.is_none()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e.into()),
+    }
+}
+
+async fn relative_entries(root: &Path) -> Result<Vec<(PathBuf, bool)>> {
+    let mut found = Vec::new();
+    let mut stack = vec![PathBuf::new()];
+    while let Some(dir) = stack.pop() {
+        let mut entries = tokio::fs::read_dir(root.join(&dir)).await?;
+        while let Some(entry) = entries.next_entry().await? {
+            let relative = dir.join(entry.file_name());
+            let file_type = entry.file_type().await?;
+            if file_type.is_dir() {
+                stack.push(relative.clone());
+                found.push((relative, true));
+            } else if file_type.is_file() {
+                found.push((relative, false));
+            }
+        }
+    }
+    Ok(found)
+}
+
+async fn file_len(path: &Path) -> Option<u64> {
+    tokio::fs::metadata(path).await.ok().map(|m| m.len())
+}
+
+async fn copy_changed(src: &Path, dst: &Path) -> Result<()> {
+    for (relative, is_dir) in relative_entries(src).await? {
+        let (from, to) = (src.join(&relative), dst.join(&relative));
+        if is_dir {
+            tokio::fs::create_dir_all(&to).await?;
+            continue;
+        }
+        if file_len(&from).await != file_len(&to).await {
+            if let Some(parent) = to.parent() {
+                tokio::fs::create_dir_all(parent).await?;
+            }
+            tokio::fs::copy(&from, &to).await?;
+            if file_len(&from).await != file_len(&to).await {
+                return Err(ServiceError::Validation(format!(
+                    "{} could not be copied completely.",
+                    relative.display()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn undo_copy(src: &Path, dst: &Path) -> Result<()> {
+    let entries = relative_entries(src).await?;
+    for (relative, _) in entries.iter().filter(|(_, is_dir)| !is_dir) {
+        match tokio::fs::remove_file(dst.join(relative)).await {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+    }
+    let mut dirs: Vec<&PathBuf> = entries
+        .iter()
+        .filter(|(_, is_dir)| *is_dir)
+        .map(|(relative, _)| relative)
+        .collect();
+    dirs.sort_by_key(|dir| std::cmp::Reverse(dir.components().count()));
+    for dir in dirs {
+        let _ = tokio::fs::remove_dir(dst.join(dir)).await;
+    }
+    Ok(())
 }
 
 async fn dir_size(path: &Path) -> Result<u64> {

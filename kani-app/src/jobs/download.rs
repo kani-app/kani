@@ -83,6 +83,10 @@ pub(crate) async fn run_chapter_download(
     cancel: tokio_util::sync::CancellationToken,
     on_page: impl Fn(u64, u64) + Send + Sync + 'static,
 ) -> Result<(), JobError> {
+    let _library_files = tokio::select! {
+        guard = svc.library_files.read() => guard,
+        () = cancel.cancelled() => return Err(JobError::Cancelled),
+    };
     let status: Option<i64> = sqlx::query_scalar!(
         "SELECT download_status FROM chapters WHERE id = ?",
         chapter_id

@@ -950,7 +950,11 @@ impl AppService {
                     .await?;
                 applied = true;
             }
-            if let Some(g) = s.advanced.clone() {
+            if let Some(mut g) = s.advanced.clone() {
+                if self.library_dir_fixed {
+                    let current = self.settings.read().await.library_path.clone();
+                    g.library_path = current.to_string_lossy().into_owned();
+                }
                 self.update_settings(SettingsUpdate::Advanced(g), user_id)
                     .await?;
                 applied = true;

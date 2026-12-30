@@ -1152,10 +1152,11 @@ pub(super) async fn path_migrate_estimate_handler(
     State(state): State<AppState>,
     Json(body): Json<crate::models::PathMigrateBody>,
 ) -> Result<impl IntoResponse, AppError> {
-    use kani_app::service::path_migration;
     let current = resolve_path_field(&state, &body.field).await?;
     let new = std::path::PathBuf::from(&body.new_path);
-    let estimate = path_migration::estimate_path_migration(&current, &new).await?;
+    let estimate = state
+        .estimate_path_migration(&body.field, &current, &new)
+        .await?;
     Ok(Json(crate::models::PathMigrateEstimateResponse {
         current_bytes: estimate.current_bytes,
         available_bytes: estimate.available_bytes,
@@ -1185,7 +1186,9 @@ pub(super) async fn path_migrate_handler(
     let current = resolve_path_field(&state, &body.field).await?;
     let new = std::path::PathBuf::from(&body.new_path);
 
-    let estimate = path_migration::estimate_path_migration(&current, &new).await?;
+    let estimate = state
+        .estimate_path_migration(&body.field, &current, &new)
+        .await?;
     if !estimate.can_migrate {
         return Err(AppError::ValidationError(
             estimate
