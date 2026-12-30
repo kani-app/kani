@@ -95,9 +95,7 @@ pub struct AppService {
     pub wasm_runtime: Arc<WasmRuntime>,
     pub sources: Arc<SourceRegistry>,
     pub settings: Arc<tokio::sync::RwLock<Settings>>,
-    /// `KANI_LIBRARY_DIR` decides the library folder at every start, so nothing else may change it.
     pub library_dir_fixed: bool,
-    /// Held for reading by each download and for writing by a move of the library folder.
     pub(crate) library_files: Arc<tokio::sync::RwLock<()>>,
     pub downloader: DownloaderManager,
     pub smart_client: kani_core::http::SmartClient,

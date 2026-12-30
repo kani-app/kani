@@ -56,7 +56,6 @@ pub struct OrphanDeletion {
     pub dry_run: bool,
 }
 
-/// From this many chapters, finding none of them is read as a missing drive, not as deleted files.
 const SUSPICIOUS_MISSING_CHAPTERS: u64 = 10;
 
 /// How many archives are hashed at once. Hashing is CPU- and IO-bound and runs

@@ -1124,7 +1124,6 @@ pub struct BrowserStats {
 pub struct AppSettings {
     pub flaresolverr_url: String,
     pub library_path: String,
-    /// The library folder is set by the server's environment and cannot be changed here.
     #[serde(default)]
     pub library_path_fixed: bool,
     pub wasm_storage_path: String,

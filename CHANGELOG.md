@@ -28,7 +28,6 @@ Kani uses [Semantic Versioning](https://semver.org/).
   with `confirm_author`.
 - Installing or replacing an extension by hand is now recorded in the audit log and shows up at once
   on other open pages, as repository installs already did.
-
 - While `KANI_LIBRARY_DIR` is set, as it is in the Docker image, the library folder can no longer be
   changed in Kani. The change was undone at the next start. Settings in the API include
   `library_path_fixed`.

@@ -77,7 +77,7 @@ After adding, removing, or changing the features of a dependency, or adding a na
 crate:
 
 ```bash
-cargo install cargo-hakari --locked
+cargo install cargo-hakari --version 0.9.38 --locked
 cargo hakari generate
 cargo hakari manage-deps
 ```

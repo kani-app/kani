@@ -333,7 +333,6 @@ async fn file_len(path: &Path) -> Option<u64> {
     tokio::fs::metadata(path).await.ok().map(|m| m.len())
 }
 
-/// Copies what was written while the first pass ran, then requires every file to have arrived whole.
 async fn copy_changed(src: &Path, dst: &Path) -> Result<()> {
     for (relative, is_dir) in relative_entries(src).await? {
         let (from, to) = (src.join(&relative), dst.join(&relative));
@@ -357,7 +356,6 @@ async fn copy_changed(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Removes from `dst` only what a copy of `src` could have put there.
 async fn undo_copy(src: &Path, dst: &Path) -> Result<()> {
     let entries = relative_entries(src).await?;
     for (relative, _) in entries.iter().filter(|(_, is_dir)| !is_dir) {

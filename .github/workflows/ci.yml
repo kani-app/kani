@@ -145,7 +145,7 @@ jobs:
 
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-hakari, cargo-binstall
+          tool: cargo-hakari@0.9.38, cargo-binstall
 
       - name: Workspace-hack is current
         run: |
