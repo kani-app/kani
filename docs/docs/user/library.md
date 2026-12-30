@@ -17,8 +17,8 @@ chapter. Configure download rules on the manga page or download chapters manuall
 
 ## Browse the library
 
-The library supports text search, category tabs, source and status filters, sort order, page size,
-and grid-density controls. Filter state is reflected in the URL where appropriate, so a useful
+The library supports text search, category tabs, source and status filters, sort order, and card
+size. Filter state is reflected in the URL where appropriate, so a useful
 view can be bookmarked.
 
 The continue-reading shelf shows titles with unfinished progress. New-chapter indicators clear

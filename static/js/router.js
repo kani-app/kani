@@ -52,6 +52,8 @@ let _currentParams = {};
 /** @type {(() => Promise<boolean>) | null} — resolve false to cancel navigation */
 let _beforeNavigate = null;
 let _isInitialRoute = true;
+let _returning = false;
+let _scrollKept = false;
 /**
  * How long a page gets to finish loading before the router shows its skeleton.
  * Matches `deferredSkeleton`'s default so a cached page never flashes one.
@@ -135,6 +137,16 @@ export function consumeIntendedDestination() {
   }
 }
 
+/** Whether this page was reached by Back, Forward or a reload, not by a link. */
+export function isReturning() {
+  return _returning;
+}
+
+/** Leaves the scroll position to the page for this navigation. */
+export function keepScroll() {
+  _scrollKept = true;
+}
+
 /** Scrolls the page content container back to the top (instant). */
 export function scrollPageTop() {
   _container?.scrollTo({ top: 0, behavior: 'instant' });
@@ -159,6 +171,8 @@ export function onNavigate(callback) {
 async function _route(path, fromPopstate = false) {
   if (!_container) return;
   const generation = ++_navGeneration;
+  _returning = fromPopstate || _isInitialRoute;
+  _scrollKept = false;
 
   // Strip query string before matching — pages read location.search directly
   const pathname = path.split('?')[0];
@@ -230,10 +244,10 @@ async function _route(path, fromPopstate = false) {
     }
   }
 
-  if (fromPopstate) {
+  if (!_scrollKept && fromPopstate) {
     const saved = sessionStorage.getItem(`scroll:${location.pathname + location.search}`);
     _container.scrollTo({ top: saved ? parseInt(saved, 10) : 0, behavior: 'instant' });
-  } else {
+  } else if (!_scrollKept) {
     _container.scrollTo({ top: 0, behavior: 'instant' });
   }
 

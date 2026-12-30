@@ -74,7 +74,7 @@ function DisplayMenu({ hideRead, hideCompleted, onChangeHideRead, onChangeHideCo
     <button
       type="button"
       ref=${btnRef}
-      class="btn-secondary btn-sm flex items-center gap-1.5 shrink-0"
+      class="input w-auto text-sm font-medium flex items-center gap-1.5 shrink-0"
       aria-haspopup="true"
       aria-expanded=${open}
       onClick=${() => setOpen(o => !o)}

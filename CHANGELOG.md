@@ -13,6 +13,9 @@ Kani uses [Semantic Versioning](https://semver.org/).
 - The library, Updates and a source's page could show old information until they were reloaded or opened twice:
   a series just added, chapters just found or read, or a source just replaced. They now refresh themselves.
 - A series in the library links to its page on the source's site, as it already did when opened from the source.
+- Resizing the window or changing the card size no longer reloads the library or a source and returns to page 1. The
+  first title in view stays in view, and Back returns to the title that was opened.
+- The card size works on phones, and Popular and Search in a source each keep their own page.
 - Updates lists the newest finds first. Within a day it sorted by chapter number, so a chapter just found could be
   on the second page.
 
