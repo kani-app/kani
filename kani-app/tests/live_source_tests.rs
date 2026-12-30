@@ -1758,7 +1758,7 @@ async fn scheduled_scan_reaches(
         .execute(&svc.db)
         .await
         .unwrap();
-    svc.run_auto_scan_once().await;
+    common::run_scheduled_scan(svc).await;
     sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM chapters WHERE manga_id = ? AND source_chapter_id = 't-2')",
     )
@@ -1766,6 +1766,33 @@ async fn scheduled_scan_reaches(
     .fetch_one(&svc.db)
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn chapters_newer_than_the_old_source_had_are_news_after_a_move() {
+    let origin = TestOrigin::start().await;
+    let svc = test_service().await;
+    let (manga, target, _) = seed_migration_scenario(
+        &origin,
+        &svc,
+        r#"{"chapters":[{"id":"t-0","number":0.5},{"id":"t-1","number":1},{"id":"t-2","number":2}]}"#,
+    )
+    .await;
+
+    svc.migrate_manga(manga, target, "tgt-1".into(), true)
+        .await
+        .unwrap();
+
+    let news: Vec<String> = sqlx::query_scalar(
+        "SELECT source_chapter_id FROM chapters WHERE manga_id = ? AND discovered_at IS NOT NULL",
+    )
+    .bind(manga)
+    .fetch_all(&svc.db)
+    .await
+    .unwrap();
+    assert_eq!(news, ["t-2"]);
+    assert_eq!(svc.check_manga(manga).await.unwrap().len(), 1);
+    assert!(svc.check_manga(manga).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -2367,8 +2394,7 @@ async fn moving_there_and_back_keeps_history(keep_downloads: bool) {
     if keep_downloads {
         svc.delete_downloaded(four).await.unwrap();
     }
-    svc.settings.write().await.auto_scan = true;
-    svc.run_auto_scan_once().await;
+    common::run_scheduled_scan(&svc).await;
     assert_eq!(everyones_history(&svc).await, before);
 
     svc.migrate_manga(manga, home, "m1".into(), keep_downloads)

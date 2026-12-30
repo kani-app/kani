@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT MAX(c.checked_at) AS \"at: time::OffsetDateTime\" FROM series_checks c\n               JOIN manga m ON m.id = c.manga_id\n               WHERE m.deleted_at IS NULL AND c.outcome != 'skipped'",
+  "describe": {
+    "columns": [
+      {
+        "name": "at: time::OffsetDateTime",
+        "ordinal": 0,
+        "type_info": "Datetime"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "0a5d840dd8dc7dfe3bd24e1aea3d90a9a49ddcc68d880536bd790eea93e83894"
+}

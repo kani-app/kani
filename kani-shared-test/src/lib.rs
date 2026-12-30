@@ -50,11 +50,13 @@ pub async fn test_service() -> AppService {
 
 /// Inserts a minimal source row; returns its id.
 pub async fn insert_source(pool: &SqlitePool, name: &str) -> i64 {
-    sqlx::query_scalar("INSERT INTO sources (name, version) VALUES (?, '0.1') RETURNING id")
-        .bind(name)
-        .fetch_one(pool)
-        .await
-        .unwrap()
+    sqlx::query_scalar(
+        "INSERT INTO sources (name, version, enabled) VALUES (?, '0.1', 1) RETURNING id",
+    )
+    .bind(name)
+    .fetch_one(pool)
+    .await
+    .unwrap()
 }
 
 /// Inserts a minimal manga row (status 0 = Unknown) whose chapters were listed before; returns its id.

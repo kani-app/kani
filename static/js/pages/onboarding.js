@@ -7,6 +7,7 @@ import { navigate, consumeIntendedDestination } from '../router.js';
 import { setPageHeader, clearPageHeader } from '../components/app-header.js';
 import { showApiError } from '../components/toast.js';
 import { t } from '../i18n.js';
+import { withBusy } from '../utils.js';
 
 /** @param {HTMLElement} container */
 export async function init(container) {
@@ -22,6 +23,7 @@ export async function init(container) {
   const savedPath = settings?.library_path ?? '/library';
   let step = 0;
   let libraryPath = savedPath;
+  let autoScan = true;
 
   const wrap = document.createElement('div');
   wrap.className = 'max-w-lg mx-auto px-4 py-10 flex flex-col gap-8';
@@ -29,7 +31,7 @@ export async function init(container) {
 
   // The password step is gone: the operator chose their own password when they
   // created the account, so there is nothing generated left to replace.
-  const stepEls = [_buildStep0(), _buildStep1(), _buildStep3()];
+  const stepEls = [_buildStep0(), _buildStep1(), _buildScanStep(), _buildStep3()];
 
   function _render() {
     wrap.innerHTML = '';
@@ -99,6 +101,48 @@ export async function init(container) {
     });
     row.appendChild(btn);
     el.append(heading, desc, input, row);
+    return el;
+  }
+
+  function _buildScanStep() {
+    const el = document.createElement('div');
+    el.className = 'flex flex-col gap-4';
+    const heading = document.createElement('h2');
+    heading.className = 'text-xl font-semibold text-text';
+    heading.textContent = t('onboarding.scan.title');
+    const choices = document.createElement('div');
+    choices.className = 'flex flex-col gap-2';
+    choices.setAttribute('role', 'radiogroup');
+    choices.setAttribute('aria-label', heading.textContent);
+    for (const [value, label] of /** @type {[boolean, string][]} */ ([
+      [true, t('onboarding.scan.on')],
+      [false, t('onboarding.scan.off')],
+    ])) {
+      const row = document.createElement('label');
+      row.className = 'touch-min-h flex items-center gap-3 text-text';
+      const input = document.createElement('input');
+      input.type = 'radio';
+      input.name = 'auto-scan';
+      input.className = 'accent-accent';
+      input.checked = value === autoScan;
+      input.addEventListener('change', () => { autoScan = value; });
+      row.append(input, label);
+      choices.appendChild(row);
+    }
+    const btn = document.createElement('button');
+    btn.className = 'btn-primary self-start mt-2';
+    btn.textContent = t('onboarding.next');
+    btn.addEventListener('click', () => withBusy(btn, async () => {
+      try {
+        const current = await api.getSettings();
+        await api.updateSettings({ Scan: { ...current, auto_scan: autoScan } });
+        step = 3;
+        _render();
+      } catch (e) {
+        showApiError(e);
+      }
+    }));
+    el.append(heading, choices, btn);
     return el;
   }
 

@@ -230,6 +230,13 @@ impl AppService {
                 settings.upgrade_show_downgrades = s.upgrade_show_downgrades;
                 settings.upgrade_auto_replace_reasons = s.upgrade_auto_replace_reasons.clone();
                 settings.scan_barren_page_tolerance = s.scan_barren_page_tolerance;
+                drop(settings);
+                crate::jobs::recurring::bring_forward(
+                    &self.db,
+                    crate::jobs::recurring::RecurringJobKind::AutoScan,
+                    s.scan_interval_minutes * 60,
+                )
+                .await?;
                 self.audit(Some(user_id), "settings.update.scan", None, None)
                     .await;
             }

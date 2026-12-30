@@ -3,7 +3,7 @@ use crate::common;
 use axum::body::Body;
 use axum::http::Request;
 use futures::StreamExt;
-use kani_app::events::{AppEvent, RefreshProgressEvent};
+use kani_app::events::{AppEvent, RefreshKind, RefreshProgressEvent};
 use kani_app::ids::MangaId;
 use kani_shared::DownloadProgressEvent;
 use std::collections::BTreeSet;
@@ -20,6 +20,7 @@ const NON_SSE_TYPE_DISCRIMINANTS: &[&str] = &[
     "LanguageExclude",
     "LanguageInclude",
     "PublishedAfter",
+    "done",
     "download",
     "running",
     "tracker_linked",
@@ -137,10 +138,12 @@ fn app_event_samples() -> Vec<AppEvent> {
             failure_count: 5,
         },
         AppEvent::Refresh(RefreshProgressEvent::Started {
+            kind: RefreshKind::Scan,
             total: 2,
             manga_ids: vec![MangaId(1), MangaId(2)],
         }),
         AppEvent::Refresh(RefreshProgressEvent::MangaRefreshed {
+            kind: RefreshKind::Scan,
             manga_id: MangaId(1),
             manga_name: "Manga".into(),
             completed: 1,
@@ -149,6 +152,7 @@ fn app_event_samples() -> Vec<AppEvent> {
             new_chapters: 3,
         }),
         AppEvent::Refresh(RefreshProgressEvent::Completed {
+            kind: RefreshKind::Scan,
             total: 2,
             failed: 0,
         }),

@@ -10,9 +10,14 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 - `PATCH /rest/categories/members` adds series to some categories and takes them out of others, and
   `POST /rest/categories/members/count` says how many of a set of series each category holds.
+- Updates shows when Kani last looked for new chapters and which sources could not be checked, and why. The page of a
+  series says so too, and warns when its source no longer lists any chapters. `GET /rest/library/checks` returns it.
+- First setup asks whether to look for new chapters automatically.
 
 ### Changed
 
+- On a new installation only administrators change the scan schedule and which categories download automatically. An
+  existing installation keeps the permissions it has.
 - Editing a series' details is one form with Save and Cancel. It starts from the values Kani shows now, asks before
   dropping unsaved changes, and "Use the source's" on a field undoes your edit to it.
 - Notes on a series belong to the person who wrote them, and everyone can keep their own. Until now they were shared,
@@ -28,6 +33,12 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Every scan does the same, whoever starts it: it reports progress, sends the "scan finished" webhook, looks for better
+  versions, and can be stopped. A scan of one series that fails says why.
+- "Scan all" in a category or collection scans only that. Its progress no longer shows on "Refresh details".
+- A shorter scan interval takes effect at once.
+- Chapters found just before Kani stopped are announced and downloaded after it starts again.
+- Moving a series to another source marks the chapters its old source did not have yet as new.
 - Continue opens the same chapter everywhere: the one you stopped in, or the next unread one after the chapter you last
   finished, downloaded or not. The button on a series names it.
 - The shelf at the top of the library shows every series you have started, not only those with a finished chapter.

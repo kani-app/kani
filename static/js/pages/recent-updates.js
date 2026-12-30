@@ -16,6 +16,7 @@ import { createEmptyState } from '../components/empty-state.js';
 import { iconBookOpen, iconDownload, iconCheck, iconSpinner } from '../icons.js';
 import { getState as getCache, subscribe } from '../cache.js';
 import { getState as getUiState, updateState as updateUiState } from '../ui-state.js';
+import { mountLibraryChecks } from '../components/library-checks.js';
 import { setPageHeader, clearPageHeader } from '../components/app-header.js';
 
 
@@ -52,6 +53,8 @@ let _unsubProgress = null;
 let _unsubInvalidation = null;
 /** @type {HTMLElement | null} */
 let _listEl = null;
+/** @type {(() => void) | null} */
+let _unmountChecks = null;
 
 
 /** @param {HTMLElement} container */
@@ -66,6 +69,7 @@ export async function init(container) {
   container.classList.add('page-fixed');
   container.innerHTML = `
     <div class="max-w-page mx-auto w-full max-lg:overflow-x-hidden px-4 md:px-6 py-4 md:py-6 flex flex-col gap-6 page-body-host page-col">
+      <div class="js-checks empty:hidden"></div>
       <div class="js-list page-body flex flex-col gap-6 min-w-0" aria-live="polite" aria-busy="true"></div>
       <div class="js-pagination"></div>
     </div>
@@ -74,6 +78,7 @@ export async function init(container) {
   _listEl = /** @type {HTMLElement} */ (container.querySelector('.js-list'));
   const paginEl = /** @type {HTMLElement} */ (container.querySelector('.js-pagination'));
 
+  _unmountChecks = mountLibraryChecks(/** @type {HTMLElement} */ (container.querySelector('.js-checks')));
   _unsubProgress = subscribe('chaptersProgress', _onProgressUpdate);
   const listEl = _listEl;
   _unsubInvalidation = subscribe('libraryInvalidation', () => { if (_page === 1) _fetch(listEl, paginEl); });
@@ -344,6 +349,8 @@ function _relativeDate(dateStr) {
 /** @param {HTMLElement} container */
 export function destroy(container) {
   clearPageHeader();
+  _unmountChecks?.();
+  _unmountChecks = null;
   _abort?.abort();
   _abort = null;
   _destroyPagination?.();

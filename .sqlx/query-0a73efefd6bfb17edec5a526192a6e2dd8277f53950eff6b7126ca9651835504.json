@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO chapters\n                (manga_id, source_chapter_id, name, chapter_number, language,\n                volume, scanlator, uploaded_at, discovered_at)\n                VALUES (?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN CURRENT_TIMESTAMP END)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "0a73efefd6bfb17edec5a526192a6e2dd8277f53950eff6b7126ca9651835504"
+}

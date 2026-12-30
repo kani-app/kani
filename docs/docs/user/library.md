@@ -55,6 +55,9 @@ same, whether you or the schedule started it: new chapters appear under Updates,
 when automatic download is on for the title or one of its categories. The first time Kani lists a
 title's chapters, after adding or importing it, none of them count as new.
 
+In a category or a collection the button scans only what that tab shows. Updates says when Kani last
+looked, and lists the sources it could not check with the reason. The page of a title says so too.
+
 Per-title auto-scan and global scan scheduling are configured separately.
 
 If a source is disabled or unavailable, the local library entry and downloaded chapters remain

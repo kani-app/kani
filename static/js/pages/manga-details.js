@@ -36,6 +36,7 @@ import { mountScanlatorPrefsPanel } from '../components/manga-details/scanlator-
 import { mountSuppressedBanner } from '../components/manga-details/suppressed-banner.js';
 import { mountImportLinkBanner } from '../components/manga-details/import-link-banner.js';
 import { mountTrashedBanner } from '../components/manga-details/trashed-banner.js';
+import { mountCheckBanner } from '../components/manga-details/check-banner.js';
 import { trashSeries } from '../components/trash-series.js';
 import { mkSectionHeader, mkCard, mkTitledCard, mkRow, mkItem } from '../components/manga-details/_shared.js';
 import { jobFinished, subscribeJob } from '../sse.js';
@@ -412,6 +413,13 @@ export async function init(container, params) {
   // which otherwise reads as an empty series.
   if (_isLocal && _dbId && _importLinkStatus) {
     mountImportLinkBanner(rightCol, _dbId, _importLinkStatus, source?.name ?? '', {
+      onMigrate: (hasPermission('library:manage') && _sid) ? _openMigrationDialogue : null,
+    });
+  }
+
+  const check = _mangaData.last_check;
+  if (_isLocal && _dbId && !_trashed && !_importLinkStatus && check?.reason) {
+    mountCheckBanner(rightCol, check, source?.name ?? '', {
       onMigrate: (hasPermission('library:manage') && _sid) ? _openMigrationDialogue : null,
     });
   }

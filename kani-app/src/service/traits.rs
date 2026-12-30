@@ -461,8 +461,9 @@ impl ChapterDomain for AppService {
 #[async_trait::async_trait]
 /// Library listing, scanning, import, backup, and duplicate-management boundary.
 pub trait LibraryDomain: Send + Sync {
-    async fn scan_all_manga(&self) -> Result<uuid::Uuid>;
+    async fn scan_all_manga(&self, category_id: Option<i64>) -> Result<uuid::Uuid>;
     async fn scan_manga_ids(&self, ids: Vec<MangaId>) -> Result<uuid::Uuid>;
+    async fn library_checks(&self) -> Result<crate::models::LibraryChecks>;
     async fn get_library(&self, page: i32, order: i32) -> Result<Vec<Manga>>;
     async fn export_backup(
         &self,
@@ -507,12 +508,16 @@ pub trait LibraryDomain: Send + Sync {
 
 #[async_trait::async_trait]
 impl LibraryDomain for AppService {
-    async fn scan_all_manga(&self) -> Result<uuid::Uuid> {
-        self.scan_all_manga().await
+    async fn scan_all_manga(&self, category_id: Option<i64>) -> Result<uuid::Uuid> {
+        self.scan_all_manga(category_id).await
     }
 
     async fn scan_manga_ids(&self, ids: Vec<MangaId>) -> Result<uuid::Uuid> {
         self.scan_manga_ids(ids).await
+    }
+
+    async fn library_checks(&self) -> Result<crate::models::LibraryChecks> {
+        self.library_checks().await
     }
 
     async fn get_library(&self, page: i32, order: i32) -> Result<Vec<Manga>> {
@@ -639,14 +644,13 @@ pub trait MangaDomain: Send + Sync {
         filter_orphaned: Option<bool>,
     ) -> Result<Vec<ChapterId>>;
     async fn download_all_chapters(&self, manga_id: MangaId) -> Result<uuid::Uuid>;
-    async fn queue_manga_scan(&self, manga_id: MangaId, trigger: String) -> Result<uuid::Uuid>;
+    async fn queue_manga_scan(&self, manga_id: MangaId) -> Result<uuid::Uuid>;
     async fn cancel_all_downloads(&self, manga_id: MangaId) -> Result<()>;
     async fn refresh_manga_with_options(
         &self,
         manga_id: MangaId,
         opts: RefreshOptions,
     ) -> Result<()>;
-    async fn scan_for_new_chapters(&self, manga_id: MangaId) -> Result<Vec<i64>>;
     async fn toggle_auto_download(&self, manga_id: MangaId, enabled: bool) -> Result<()>;
     async fn toggle_auto_scan_manga(&self, manga_id: MangaId, enabled: bool) -> Result<()>;
     async fn toggle_download_all_preferred(&self, manga_id: MangaId, enabled: bool) -> Result<()>;
@@ -793,22 +797,8 @@ impl MangaDomain for AppService {
         self.download_all_chapters(manga_id).await
     }
 
-    async fn queue_manga_scan(&self, manga_id: MangaId, trigger: String) -> Result<uuid::Uuid> {
-        let row = sqlx::query!(
-            r#"SELECT source_id, name AS "name!: String" FROM series WHERE id = ?"#,
-            manga_id
-        )
-        .fetch_optional(&self.db_read)
-        .await?
-        .ok_or_else(|| {
-            crate::error::ServiceError::NotFound(format!("Manga {manga_id} not found"))
-        })?;
-        let job =
-            crate::jobs::download::SourceScanJob::new(manga_id.0, row.name, row.source_id, trigger);
-        self.job_manager
-            .submit(job)
-            .await
-            .map_err(|e| crate::error::ServiceError::Internal(e.to_string()))
+    async fn queue_manga_scan(&self, manga_id: MangaId) -> Result<uuid::Uuid> {
+        self.queue_manga_scan(manga_id).await
     }
 
     async fn cancel_all_downloads(&self, manga_id: MangaId) -> Result<()> {
@@ -821,10 +811,6 @@ impl MangaDomain for AppService {
         opts: RefreshOptions,
     ) -> Result<()> {
         self.refresh_manga_with_options(manga_id, opts).await
-    }
-
-    async fn scan_for_new_chapters(&self, manga_id: MangaId) -> Result<Vec<i64>> {
-        self.scan_for_new_chapters(manga_id).await
     }
 
     async fn toggle_auto_download(&self, manga_id: MangaId, enabled: bool) -> Result<()> {
@@ -1678,10 +1664,13 @@ mod tests {
                 source_name: "deleted-source".into(),
             }])
         }
-        async fn scan_all_manga(&self) -> Result<uuid::Uuid> {
+        async fn scan_all_manga(&self, _category_id: Option<i64>) -> Result<uuid::Uuid> {
             unimplemented!()
         }
         async fn scan_manga_ids(&self, _ids: Vec<MangaId>) -> Result<uuid::Uuid> {
+            unimplemented!()
+        }
+        async fn library_checks(&self) -> Result<crate::models::LibraryChecks> {
             unimplemented!()
         }
         async fn get_library(&self, _page: i32, _order: i32) -> Result<Vec<Manga>> {
@@ -1825,11 +1814,7 @@ mod tests {
         async fn download_all_chapters(&self, _manga_id: MangaId) -> Result<uuid::Uuid> {
             unimplemented!()
         }
-        async fn queue_manga_scan(
-            &self,
-            _manga_id: MangaId,
-            _trigger: String,
-        ) -> Result<uuid::Uuid> {
+        async fn queue_manga_scan(&self, _manga_id: MangaId) -> Result<uuid::Uuid> {
             unimplemented!()
         }
         async fn cancel_all_downloads(&self, _manga_id: MangaId) -> Result<()> {
@@ -1840,9 +1825,6 @@ mod tests {
             _manga_id: MangaId,
             _opts: RefreshOptions,
         ) -> Result<()> {
-            unimplemented!()
-        }
-        async fn scan_for_new_chapters(&self, _manga_id: MangaId) -> Result<Vec<i64>> {
             unimplemented!()
         }
         async fn toggle_auto_download(&self, _manga_id: MangaId, _enabled: bool) -> Result<()> {

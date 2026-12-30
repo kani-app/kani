@@ -1,16 +1,12 @@
 use super::super::*;
 use crate::ids::{ChapterId, MangaId};
+use crate::jobs::scan::{ScanJob, ScanTrigger};
 use futures::stream::{FuturesUnordered, StreamExt};
 
 /// Consecutive all-known listing pages tolerated before a scan concludes it has
 /// caught up. More than one, because hitting a page of already-held chapters is
 /// routine at a pagination boundary and says nothing about what follows.
 const DEFAULT_BARREN_PAGE_TOLERANCE: usize = 3;
-
-struct StoredChapters {
-    ids: Vec<i64>,
-    first_listing: bool,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ChapterFetch {
@@ -456,26 +452,10 @@ impl AppService {
             self.schedule_cover_download(manga_row_id).await;
         }
 
-        if opts.fetch_chapters
-            && let Err(e) = self.check_manga(manga_row_id).await
-        {
+        if !opts.fetch_chapters {
+            self.look_for_upgrades(manga_row_id).await;
+        } else if let Err(e) = self.check_manga(manga_row_id).await {
             tracing::error!("Failed to fetch chapters during refresh: {e}");
-        }
-
-        // Upgrade detection runs on freshly-upserted chapters. It is
-        // metadata-only and must never fail a refresh, so a problem here is
-        // logged rather than propagated.
-        match self.evaluate_upgrades(manga_row_id).await {
-            Ok(found) if !found.is_empty() => {
-                let _ = self
-                    .refresh_tx
-                    .send(crate::events::AppEvent::UpgradesFound {
-                        manga_id: manga_row_id.0,
-                        count: found.len() as u64,
-                    });
-            }
-            Ok(_) => {}
-            Err(e) => tracing::warn!("Upgrade evaluation failed for {manga_row_id}: {e}"),
         }
 
         Ok(())
@@ -547,10 +527,8 @@ impl AppService {
     /// Used during bulk import to avoid spamming `NewChapters` notifications.
     /// Returns the IDs of newly inserted chapters.
     pub async fn fetch_and_store_chapters_silent(&self, manga_row_id: MangaId) -> Result<Vec<i64>> {
-        Ok(self
-            .fetch_and_store_chapters_impl(manga_row_id, false)
-            .await?
-            .ids)
+        self.fetch_and_store_chapters_impl(manga_row_id, false)
+            .await
     }
 
     /// Core chapter fetch/store loop shared by the silent (bulk import) and streaming
@@ -560,7 +538,7 @@ impl AppService {
         &self,
         manga_row_id: MangaId,
         emit_progress: bool,
-    ) -> Result<StoredChapters> {
+    ) -> Result<Vec<i64>> {
         let ids = sqlx::query!(
             "SELECT source_id, source_manga_id, chapters_listed AS listed FROM manga WHERE id = ?",
             manga_row_id
@@ -655,6 +633,17 @@ impl AppService {
             page += 1;
         }
 
+        if collected.is_empty() && ids.listed && !known_ids.is_empty() {
+            let gone = ServiceError::NoChaptersListed;
+            if emit_progress {
+                let _ = self.refresh_tx.send(AppEvent::ChapterListError {
+                    manga_id: manga_row_id,
+                    error: gone.to_string(),
+                });
+            }
+            return Err(gone);
+        }
+
         // One short checkout of the single write connection, with no network in
         // scope. Still all-or-nothing: a page failure above returns before this
         // runs, so a partial listing is never half-stored.
@@ -662,6 +651,16 @@ impl AppService {
         let new_chapter_ids = self
             .insert_chapters_batch(&mut tx, manga_row_id, &collected, ids.listed)
             .await?;
+
+        if emit_progress && ids.listed {
+            let to_announce = serde_json::to_string(&new_chapter_ids).unwrap_or_default();
+            sqlx::query!(
+                "INSERT INTO chapters_to_announce (chapter_id) SELECT value FROM json_each(?)",
+                to_announce
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
 
         // Refresh known rows because batch insertion intentionally ignores them.
         self.refresh_source_page_counts(&mut tx, manga_row_id, &collected)
@@ -685,10 +684,7 @@ impl AppService {
             });
         }
 
-        Ok(StoredChapters {
-            ids: new_chapter_ids,
-            first_listing: !ids.listed,
-        })
+        Ok(new_chapter_ids)
     }
 
     async fn mark_chapters_listed(
@@ -704,14 +700,137 @@ impl AppService {
         Ok(())
     }
 
+    /// Looks for new chapters of one series, whoever asked, and records the result.
     pub async fn check_manga(&self, manga_row_id: MangaId) -> Result<Vec<i64>> {
-        let new_ids = self.scan_for_new_chapters(manga_row_id).await?;
-        if !new_ids.is_empty()
-            && let Err(e) = self.download_new_chapters(manga_row_id, &new_ids).await
-        {
-            tracing::error!("Automatic download failed for manga {manga_row_id}: {e}");
+        let result = self.look_for_new_chapters(manga_row_id).await;
+        self.record_check(manga_row_id, &result).await;
+        result
+    }
+
+    async fn look_for_new_chapters(&self, manga_row_id: MangaId) -> Result<Vec<i64>> {
+        let source = sqlx::query!(
+            r#"SELECT s.id, s.name, s.enabled, s.deleted_at IS NOT NULL AS "removed!: bool"
+               FROM manga m JOIN sources s ON s.id = m.source_id WHERE m.id = ?"#,
+            manga_row_id
+        )
+        .fetch_optional(&self.db_read)
+        .await?
+        .ok_or_else(|| ServiceError::NotFound(format!("Manga {manga_row_id} not found")))?;
+        let unavailable = match (source.removed, source.enabled) {
+            (true, _) => Some(SourceState::Removed),
+            (false, false) => Some(SourceState::Off),
+            _ if self.sources.get_backend(source.id).is_none() => Some(SourceState::NotLoaded),
+            _ => None,
+        };
+        if let Some(state) = unavailable {
+            return Err(ServiceError::SourceUnavailable {
+                name: source.name,
+                state,
+            });
         }
+
+        self.fetch_and_store_chapters_impl(manga_row_id, true)
+            .await?;
+        let new_ids = sqlx::query_scalar!(
+            "SELECT a.chapter_id AS \"id!: i64\" FROM chapters_to_announce a \
+             JOIN chapters c ON c.id = a.chapter_id WHERE c.manga_id = ? ORDER BY a.chapter_id",
+            manga_row_id
+        )
+        .fetch_all(&self.db)
+        .await?;
+        if !new_ids.is_empty() {
+            self.announce_new_chapters(manga_row_id, &new_ids).await?;
+            if let Err(e) = self.download_new_chapters(manga_row_id, &new_ids).await {
+                tracing::error!("Automatic download failed for manga {manga_row_id}: {e}");
+            }
+            let announced = serde_json::to_string(&new_ids).unwrap_or_default();
+            sqlx::query!(
+                "DELETE FROM chapters_to_announce \
+                 WHERE chapter_id IN (SELECT value FROM json_each(?))",
+                announced
+            )
+            .execute(&self.db)
+            .await?;
+        }
+        self.look_for_upgrades(manga_row_id).await;
         Ok(new_ids)
+    }
+
+    async fn record_check(&self, manga_row_id: MangaId, result: &Result<Vec<i64>>) {
+        let found = result.as_ref().map_or(0, |ids| ids.len() as i64);
+        let (outcome, reason, detail) = match result {
+            Ok(ids) if ids.is_empty() => ("nothing", None, None),
+            Ok(_) => ("found", None, None),
+            Err(ServiceError::NotFound(_)) => return,
+            Err(ServiceError::SourceUnavailable { state, .. }) => {
+                ("skipped", Some(state.as_str()), None)
+            }
+            Err(ServiceError::NoChaptersListed) => ("failed", Some("no_chapters"), None),
+            Err(e) => ("failed", Some("source_error"), Some(e.to_string())),
+        };
+        let now = time::OffsetDateTime::now_utc();
+        let saved = sqlx::query!(
+            "INSERT INTO series_checks (manga_id, checked_at, outcome, found, reason, detail) \
+             VALUES (?, ?, ?, ?, ?, ?) \
+             ON CONFLICT (manga_id) DO UPDATE SET checked_at = excluded.checked_at, \
+               outcome = excluded.outcome, found = excluded.found, reason = excluded.reason, \
+               detail = excluded.detail",
+            manga_row_id,
+            now,
+            outcome,
+            found,
+            reason,
+            detail
+        )
+        .execute(&self.db)
+        .await;
+        if let Err(e) = saved {
+            tracing::warn!("Could not record the check of manga {manga_row_id}: {e}");
+        }
+    }
+
+    pub(super) async fn last_check(
+        &self,
+        manga_row_id: MangaId,
+    ) -> Result<Option<crate::models::SeriesCheck>> {
+        Ok(sqlx::query_as!(
+            crate::models::SeriesCheck,
+            r#"SELECT checked_at AS "checked_at: time::OffsetDateTime", outcome, reason, detail
+               FROM series_checks WHERE manga_id = ?"#,
+            manga_row_id
+        )
+        .fetch_optional(&self.db_read)
+        .await?)
+    }
+
+    /// How the last checks went, with the problems grouped by source.
+    pub async fn library_checks(&self) -> Result<crate::models::LibraryChecks> {
+        let last_checked_at = sqlx::query_scalar!(
+            r#"SELECT MAX(c.checked_at) AS "at: time::OffsetDateTime" FROM series_checks c
+               JOIN manga m ON m.id = c.manga_id
+               WHERE m.deleted_at IS NULL AND c.outcome != 'skipped'"#
+        )
+        .fetch_one(&self.db_read)
+        .await?;
+        let problems = sqlx::query_as!(
+            crate::models::CheckProblem,
+            r#"SELECT s.id AS "source_id!: i64", s.name AS "source_name!: String", c.reason AS "reason!: String",
+                      MAX(c.detail) AS "detail: String", COUNT(*) AS "series!: i64",
+                      MIN(m.id) AS "manga_id!: MangaId", MIN(m.name) AS "manga_name!: String"
+               FROM series_checks c
+               JOIN series m ON m.id = c.manga_id
+               JOIN sources s ON s.id = m.source_id
+               WHERE m.deleted_at IS NULL AND c.outcome IN ('failed', 'skipped')
+               GROUP BY s.id, c.reason
+               ORDER BY COUNT(*) DESC, s.name"#
+        )
+        .fetch_all(&self.db_read)
+        .await?;
+        Ok(crate::models::LibraryChecks {
+            last_checked_at,
+            automatic: self.settings.read().await.auto_scan,
+            problems,
+        })
     }
 
     async fn download_new_chapters(&self, manga_row_id: MangaId, new_ids: &[i64]) -> Result<()> {
@@ -765,54 +884,64 @@ impl AppService {
         Ok(())
     }
 
-    pub async fn scan_for_new_chapters(&self, manga_row_id: MangaId) -> Result<Vec<i64>> {
-        let stored = self
-            .fetch_and_store_chapters_impl(manga_row_id, true)
-            .await?;
-        if stored.first_listing {
-            return Ok(Vec::new());
-        }
-        let new_chapter_ids = stored.ids;
-
-        if !new_chapter_ids.is_empty() {
-            let manga_name = sqlx::query_scalar!(
-                r#"SELECT name AS "name!: String" FROM series WHERE id = ?"#,
-                manga_row_id
-            )
-            .fetch_optional(&self.db_read)
+    async fn announce_new_chapters(&self, manga_row_id: MangaId, new_ids: &[i64]) -> Result<()> {
+        let ids = serde_json::to_string(new_ids).unwrap_or_default();
+        let manga_name = self
+            .series_names(&[manga_row_id])
             .await
-            .unwrap_or(None)
+            .remove(&manga_row_id)
             .unwrap_or_default();
+        let chapter_names = sqlx::query!(
+            "SELECT volume, chapter_number, name FROM chapters \
+             WHERE id IN (SELECT value FROM json_each(?))",
+            ids
+        )
+        .fetch_all(&self.db_read)
+        .await?
+        .into_iter()
+        .map(|c| crate::service::chapter_name(c.volume, c.chapter_number, c.name))
+        .collect();
+        let _ = self.refresh_tx.send(AppEvent::NewChapters {
+            manga_id: manga_row_id,
+            manga_name,
+            count: new_ids.len(),
+            chapter_ids: new_ids.to_vec(),
+            chapter_names,
+        });
+        Ok(())
+    }
 
-            struct ChRow {
-                volume: Option<i64>,
-                chapter_number: f64,
-                name: Option<String>,
+    pub(crate) async fn series_names(&self, ids: &[MangaId]) -> HashMap<MangaId, String> {
+        let ids = serde_json::to_string(ids).unwrap_or_default();
+        sqlx::query!(
+            r#"SELECT id AS "id: MangaId", name AS "name!: String" FROM series
+               WHERE id IN (SELECT value FROM json_each(?))"#,
+            ids
+        )
+        .fetch_all(&self.db_read)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| (r.id, r.name))
+        .collect()
+    }
+
+    async fn look_for_upgrades(&self, manga_row_id: MangaId) {
+        // Upgrade detection runs on freshly-upserted chapters. It is
+        // metadata-only and must never fail a refresh, so a problem here is
+        // logged rather than propagated.
+        match self.evaluate_upgrades(manga_row_id).await {
+            Ok(found) if !found.is_empty() => {
+                let _ = self
+                    .refresh_tx
+                    .send(crate::events::AppEvent::UpgradesFound {
+                        manga_id: manga_row_id.0,
+                        count: found.len() as u64,
+                    });
             }
-            let ids_json = serde_json::to_string(&new_chapter_ids).unwrap_or_default();
-            let chapter_rows: Vec<ChRow> = sqlx::query_as!(
-                ChRow,
-                "SELECT volume, chapter_number, name FROM chapters WHERE id IN (SELECT value FROM json_each(?))",
-                ids_json
-            )
-            .fetch_all(&self.db_read)
-            .await
-            .unwrap_or_default();
-            let chapter_names: Vec<String> = chapter_rows
-                .into_iter()
-                .map(|r| crate::service::chapter_name(r.volume, r.chapter_number, r.name))
-                .collect();
-
-            let _ = self.refresh_tx.send(AppEvent::NewChapters {
-                manga_id: manga_row_id,
-                manga_name,
-                count: new_chapter_ids.len(),
-                chapter_ids: new_chapter_ids.clone(),
-                chapter_names,
-            });
+            Ok(_) => {}
+            Err(e) => tracing::warn!("Upgrade evaluation failed for {manga_row_id}: {e}"),
         }
-
-        Ok(new_chapter_ids)
     }
 
     pub async fn start_refresh_all(&self) -> Result<()> {
@@ -841,6 +970,7 @@ impl AppService {
             let _ = state
                 .refresh_tx
                 .send(AppEvent::Refresh(RefreshProgressEvent::Started {
+                    kind: RefreshKind::Details,
                     total,
                     manga_ids,
                 }));
@@ -869,6 +999,7 @@ impl AppService {
 
                 let _ = state.refresh_tx.send(AppEvent::Refresh(
                     RefreshProgressEvent::MangaRefreshed {
+                        kind: RefreshKind::Details,
                         manga_id,
                         manga_name,
                         completed,
@@ -884,6 +1015,7 @@ impl AppService {
             let _ = state
                 .refresh_tx
                 .send(AppEvent::Refresh(RefreshProgressEvent::Completed {
+                    kind: RefreshKind::Details,
                     total,
                     failed,
                 }));
@@ -943,31 +1075,76 @@ impl AppService {
         Ok(has_next_page)
     }
 
-    /// Queues a background scan for every manga in the library.
-    /// Returns immediately with the count of manga queued.
-    pub async fn scan_all_manga(&self) -> Result<uuid::Uuid> {
-        let ids: Vec<MangaId> = sqlx::query!(
-            "SELECT id FROM manga WHERE deleted_at IS NULL AND id NOT IN (SELECT id FROM orphaned_manga) ORDER BY id"
+    /// Scans the whole library, or only the series in one category.
+    pub async fn scan_all_manga(&self, category_id: Option<i64>) -> Result<uuid::Uuid> {
+        let ids = sqlx::query_scalar!(
+            r#"SELECT id AS "id: MangaId" FROM manga
+               WHERE deleted_at IS NULL AND id NOT IN (SELECT id FROM orphaned_manga)
+                 AND (?1 IS NULL OR id IN (
+                     SELECT manga_id FROM manga_categories WHERE category_id = ?1))
+               ORDER BY id"#,
+            category_id
         )
         .fetch_all(&self.db_read)
-        .await?
-        .into_iter()
-        .map(|r| r.id.into())
-        .collect();
+        .await?;
         self.scan_manga_ids(ids).await
     }
 
-    /// Scans a specific list of manga IDs for new chapters, emitting SSE progress
-    /// events compatible with the scan-all event stream. The caller receives
-    /// `Started`, per-manga `MangaRefreshed`, and `Completed` events.
-    /// Returns the ID of the submitted `LibraryScanJob`.
+    /// Starts the scan that the schedule runs.
+    pub async fn scan_due_series(&self) -> Result<uuid::Uuid> {
+        let skip_completed = self.settings.read().await.scan_exclude_completed;
+        let ids = sqlx::query_scalar!(
+            r#"SELECT id AS "id!: MangaId" FROM series
+               WHERE auto_scan AND deleted_at IS NULL
+                 AND id NOT IN (SELECT id FROM orphaned_manga)
+                 AND NOT (? AND status = 1)
+               ORDER BY id"#,
+            skip_completed
+        )
+        .fetch_all(&self.db_read)
+        .await?;
+        self.submit_scan(ScanJob::new(ids, ScanTrigger::Schedule))
+            .await
+    }
+
     pub async fn scan_manga_ids(&self, ids: Vec<MangaId>) -> Result<uuid::Uuid> {
-        let raw_ids: Vec<i64> = ids.iter().map(|id| id.0).collect();
-        let job = crate::jobs::download::LibraryScanJob::new(raw_ids, "manual".to_string());
+        self.submit_scan(ScanJob::new(ids, ScanTrigger::Manual))
+            .await
+    }
+
+    pub async fn queue_manga_scan(&self, manga_id: MangaId) -> Result<uuid::Uuid> {
+        let name = self
+            .series_names(&[manga_id])
+            .await
+            .remove(&manga_id)
+            .ok_or_else(|| ServiceError::NotFound(format!("Manga {manga_id} not found")))?;
+        self.submit_scan(ScanJob::one(manga_id, name)).await
+    }
+
+    async fn submit_scan(&self, job: ScanJob) -> Result<uuid::Uuid> {
         self.job_manager
             .submit(job)
             .await
             .map_err(|e| ServiceError::Internal(e.to_string()))
+    }
+
+    pub async fn stop_scans(&self) -> Result<()> {
+        self.abort_refresh().await;
+        let running = sqlx::query_scalar!(
+            r#"SELECT id AS "id!: String" FROM jobs
+               WHERE job_type = 'library_scan' AND status IN ('pending', 'running')"#
+        )
+        .fetch_all(&self.db_read)
+        .await?;
+        for id in running {
+            if let Ok(id) = id.parse::<uuid::Uuid>() {
+                self.job_manager
+                    .cancel(id)
+                    .await
+                    .map_err(|e| ServiceError::Internal(e.to_string()))?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) async fn fetch_and_store_remaining_chapters(

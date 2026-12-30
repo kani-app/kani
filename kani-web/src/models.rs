@@ -376,8 +376,14 @@ pub enum ScanMangaRequest {
         #[schema(value_type = Vec<i64>)]
         ids: Vec<MangaId>,
     },
-    /// Scan all manga in the library. Send `{ "ids": "all" }`.
-    All { ids: ScanAll },
+    /// Scan all manga in the library, one category or one collection. Send `{ "ids": "all" }`.
+    All {
+        ids: ScanAll,
+        #[serde(default)]
+        category_id: Option<i64>,
+        #[serde(default)]
+        collection_id: Option<i64>,
+    },
 }
 
 /// Sentinel value — used in `ScanMangaRequest::All`.

@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: String\" FROM jobs\n               WHERE job_type = 'library_scan' AND status IN ('pending', 'running')",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "fd5ee02147c82ed3e04c1dd4aba8aa79441baf851ea5f3697eedc4c394a14cdc"
+}

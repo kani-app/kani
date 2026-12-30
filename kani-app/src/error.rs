@@ -2,6 +2,31 @@
 
 pub type Result<T, E = ServiceError> = std::result::Result<T, E>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceState {
+    Removed,
+    Off,
+    NotLoaded,
+}
+
+impl SourceState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Removed => "source_removed",
+            Self::Off => "source_off",
+            Self::NotLoaded => "source_not_loaded",
+        }
+    }
+
+    fn explained(self) -> &'static str {
+        match self {
+            Self::Removed => "is no longer installed",
+            Self::Off => "is switched off",
+            Self::NotLoaded => "could not be loaded",
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
     #[error("Not found: {0}")]
@@ -9,6 +34,12 @@ pub enum ServiceError {
 
     #[error("Source {0} is disabled")]
     SourceDisabled(i64),
+
+    #[error("{name} {}", state.explained())]
+    SourceUnavailable { name: String, state: SourceState },
+
+    #[error("The source no longer lists any chapters for this series")]
+    NoChaptersListed,
 
     #[error("Conflict: {0}")]
     Conflict(String),

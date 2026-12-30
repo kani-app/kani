@@ -771,9 +771,17 @@ export async function scanAllLibrary() {
  * Unified scan: scan all library manga or a specific list of IDs.
  * Emits SSE Started/MangaRefreshed/Completed events identical to scan-all.
  * @param {number[] | 'all'} idsOrAll
+ * @param {{ categoryId?: number | null, collectionId?: number | null }} [within]
  */
-export async function scanMangaMultiple(idsOrAll) {
-  return _req('POST', '/manga/scan', { body: { ids: idsOrAll } });
+export async function scanMangaMultiple(idsOrAll, { categoryId, collectionId } = {}) {
+  return _req('POST', '/manga/scan', {
+    body: { ids: idsOrAll, category_id: categoryId ?? undefined, collection_id: collectionId ?? undefined },
+  });
+}
+
+/** When the library was last checked for new chapters, and what went wrong. */
+export async function getLibraryChecks() {
+  return _req('GET', '/library/checks');
 }
 
 /** @param {number} id @param {boolean} enabled */

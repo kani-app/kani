@@ -83,7 +83,7 @@ export function ScanSection({ settings }) {
         label=${t('settings.scan.interval.label')}
         description=${t('settings.scan.interval.desc')}
         value=${form.scan_interval_minutes}
-        min=${1}
+        min=${5}
         onChange=${(v) => set('scan_interval_minutes', v)}
       />`}
       <${ToggleRow}
