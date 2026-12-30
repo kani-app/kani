@@ -16,7 +16,7 @@ export function PanelAccordion({ title, defaultOpen = false, children }) {
   return html`
     <div class="border-b border-border">
       <button type="button" aria-expanded=${open}
-              class="w-full flex items-center justify-between px-3 py-3 text-xs font-medium text-muted uppercase tracking-wide hover:text-text transition-colors"
+              class="w-full flex items-center justify-between px-3 py-3 text-xs font-medium text-text-muted uppercase tracking-wide hover:text-text transition-colors"
               onClick=${toggle}>
         <span>${title}</span>
         <span class="transition-transform duration-150 text-base leading-none ${open ? 'rotate-180' : ''}">▾</span>
@@ -40,7 +40,7 @@ export function BookmarksBody({ addLabel, onToggle, bookmarks, onJump }) {
     <${ActionBtn} label=${addLabel} onClick=${onToggle} />
     <div class="flex flex-col gap-1">
       ${bookmarks.length === 0
-        ? html`<p class="text-xs text-muted">${t('reader.bookmarks.empty')}</p>`
+        ? html`<p class="text-xs text-text-muted">${t('reader.bookmarks.empty')}</p>`
         : bookmarks.map(pg => html`
             <button class="text-xs text-left text-text hover:text-accent py-0.5" onClick=${() => onJump(pg)}>
               ${t('reader.bookmark.page', { n: pg + 1 })}

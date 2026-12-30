@@ -55,14 +55,14 @@ export async function init(container, { id }) {
 
       <!-- Page canvas: flex-col so pagesEl can use flex-1; isolation:isolate so
            tint blend modes blend within the canvas group, not against the root. -->
-      <div id="reader-canvas" class="flex-1 flex flex-col min-h-0 relative" style="isolation:isolate">
+      <div id="reader-canvas" data-theme="reader" class="text-text flex-1 flex flex-col min-h-0 relative" style="isolation:isolate">
         <!-- Page viewer -->
         <div id="reader-pages"
           class="flex-1 overflow-y-auto overflow-x-hidden flex flex-col items-center"
           style="overscroll-behavior: none"
           tabindex="0" aria-label="${t('reader.aria.chapter_pages')}" aria-live="polite">
           <div class="flex items-center justify-center min-h-full w-full">
-            <p class="text-muted text-sm">${t('common.loading')}</p>
+            <p class="text-text-muted text-sm">${t('common.loading')}</p>
           </div>
         </div>
 
@@ -98,11 +98,11 @@ export async function init(container, { id }) {
         class="absolute bottom-0 inset-x-0 flex items-center gap-3 px-4 h-14 bg-surface/90 backdrop-blur-sm border-t border-border/40 transition-transform duration-150 reader-bar"
         style="transform:translateY(100%)">
         <span id="reader-seg-left"
-          class="text-xs text-muted w-6 text-right shrink-0 tabular-nums select-none">—</span>
+          class="text-xs text-text-muted w-6 text-right shrink-0 tabular-nums select-none">—</span>
         <div id="reader-segs"
           class="flex flex-1 gap-0.5 h-9 items-stretch pointer-events-none"></div>
         <span id="reader-seg-right"
-          class="text-xs text-muted w-6 shrink-0 tabular-nums select-none">—</span>
+          class="text-xs text-text-muted w-6 shrink-0 tabular-nums select-none">—</span>
       </div>
 
       <!-- Hover zone — fine-pointer proximity detection. z-9 so mouse events pass
@@ -130,7 +130,7 @@ export async function init(container, { id }) {
           <div id="reader-chapter-nav"></div>
 
           <div class="px-3 py-4 border-b border-border flex flex-col gap-3">
-            <p class="text-xs font-medium text-muted uppercase tracking-wide">${t('reader.group.reading')}</p>
+            <p class="text-xs font-medium text-text-muted uppercase tracking-wide">${t('reader.group.reading')}</p>
             <div id="reader-mode-mount"></div>
             <div id="reader-fit-mount"></div>
             <div id="reader-dir-row"></div>
@@ -249,6 +249,7 @@ export async function init(container, { id }) {
   let _allChapters  = /** @type {Array<{id:number,chapter_number:number,title:string,is_read:boolean}>|null} */ (null);
   let _progressTimer = /** @type {ReturnType<typeof setTimeout>|null} */ (null);
   let _lastReportedPage = -1;
+  let _opened = false;
 
   const _engine = createReaderEngine({
     pagesEl, canvasEl, tintOverlay, readerRoot, pageNumOverlay,
@@ -284,14 +285,28 @@ export async function init(container, { id }) {
   function _reportProgress() {
     if (_progressTimer) clearTimeout(_progressTimer);
     _progressTimer = setTimeout(() => {
-      if (state.currentPage !== _lastReportedPage) {
-        _lastReportedPage = state.currentPage;
-        api.setChapterProgress(chapterId, state.currentPage).catch(() => {});
-      }
+      _saveProgress();
     }, 2000);
   }
 
-  _cleanup.push(() => { if (_progressTimer) clearTimeout(_progressTimer); });
+  function _saveProgress() {
+    if (_progressTimer) clearTimeout(_progressTimer);
+    _progressTimer = null;
+    if (!_opened || state.pages.length === 0 || state.currentPage === _lastReportedPage) return;
+    const page = state.currentPage;
+    _lastReportedPage = page;
+    api.setChapterProgress(chapterId, page).catch(() => {
+      if (_lastReportedPage === page) _lastReportedPage = -1;
+    });
+  }
+
+  const _onHidden = () => { if (document.visibilityState === 'hidden') _saveProgress(); };
+  document.addEventListener('visibilitychange', _onHidden);
+  window.addEventListener('online', _saveProgress);
+  _cleanup.push(() => {
+    document.removeEventListener('visibilitychange', _onHidden);
+    window.removeEventListener('online', _saveProgress);
+  });
 
 
   function _applyPresentation() { _engine.applyPresentation(); }
@@ -356,11 +371,11 @@ export async function init(container, { id }) {
   /**
    * Navigate to a different chapter, optionally landing on a specific page.
    * @param {number} chId
-   * @param {number} [targetPage] — 0-based page index to jump to on arrival
+   * @param {number|'last'} [targetPage] — 0-based page index to jump to on arrival
    */
   async function _navigateChapter(chId, targetPage) {
     _pendingBarsVisible = _chrome.isBarsVisible() && !_isFinePointer();
-    const suffix = targetPage != null && targetPage > 0 ? `?page=${targetPage}` : '';
+    const suffix = targetPage === 'last' || (targetPage != null && targetPage > 0) ? `?page=${targetPage}` : '';
 
     try {
       await api.getChapterPages(chId);
@@ -677,9 +692,7 @@ export async function init(container, { id }) {
   _destroyFn = () => {
     if (_prefs) cancelReaderPrefsSync(_prefs);
     _chrome.destroy();
-    if (state.pages.length > 0 && state.currentPage !== _lastReportedPage) {
-      api.setChapterProgress(chapterId, state.currentPage).catch(() => {});
-    }
+    _saveProgress();
     document.body.classList.remove('overflow-hidden');
     for (const fn of _cleanup) fn();
     container.innerHTML = '';
@@ -940,7 +953,9 @@ export async function init(container, { id }) {
     // ?page= query param overrides the server-stored last_page_read (used by chapter navigation).
     const _qp = new URLSearchParams(location.search);
     const _qpPage = parseInt(_qp.get('page') ?? '', 10);
-    if (!isNaN(_qpPage) && _qpPage >= 0) state.currentPage = _qpPage;
+    if (_qp.get('page') === 'last') state.currentPage = state.pages.length - 1;
+    else if (!isNaN(_qpPage) && _qpPage >= 0) state.currentPage = _qpPage;
+    if (_qp.has('page')) history.replaceState(history.state, '', location.pathname);
 
     state.currentPage = Math.max(0, Math.min(Math.max(state.pages.length - 1, 0), state.currentPage));
 
@@ -961,6 +976,7 @@ export async function init(container, { id }) {
 
   _applyDoublePageVisibility();
   _engine.render();
+  _opened = !state.loadFailed;
   if (_pendingBarsVisible) _chrome.showBars();
   pagesEl.focus();
 

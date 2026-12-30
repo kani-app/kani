@@ -1496,7 +1496,7 @@ function _renderChapterList() {
     onMarkUpTo=${(chapterNumber, isRead) => {
       _chapters = _chapters.map(ch => {
         if (ch.chapter_number == null) return ch;
-        if (isRead ? ch.chapter_number <= chapterNumber : ch.chapter_number >= chapterNumber) return { ...ch, read: isRead };
+        if (isRead ? ch.chapter_number <= chapterNumber : ch.chapter_number >= chapterNumber) return { ...ch, read: isRead, last_page_read: isRead ? ch.last_page_read : 0 };
         return ch;
       });
       _renderChapterList();

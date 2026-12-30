@@ -227,6 +227,7 @@ impl Modify for StabilityAddon {
         crate::rest::chapters::get_manga_chapter_notes_handler,
         crate::rest::chapters::set_chapter_read_status_handler,
         crate::rest::chapters::get_continue_reading_handler,
+        crate::rest::chapters::mark_chapters_from_handler,
         crate::rest::chapters::mark_chapters_up_to_handler,
         // downloads
         crate::rest::downloads::get_download_history,

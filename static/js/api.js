@@ -59,7 +59,7 @@ async function _req(method, path, opts = {}) {
   }
 
   /** @type {RequestInit} */
-  const init = { method, credentials: 'include', headers: {} };
+  const init = { method, credentials: 'include', headers: {}, keepalive: opts.keepalive === true };
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
     const token = _csrfToken();
     // @ts-ignore: RequestInit.headers is a union but this instance is a plain object.
@@ -988,7 +988,7 @@ export async function cancelDownload(id) {
 
 /** @param {number} chapterId @param {number} page */
 export async function setChapterProgress(chapterId, page) {
-  return _req('PUT', `/chapter/${chapterId}/progress`, { body: { page } });
+  return _req('PUT', `/chapter/${chapterId}/progress`, { body: { page }, keepalive: true });
 }
 
 /** @param {number[]} chapterIds @param {boolean} isRead */
@@ -1186,6 +1186,17 @@ export async function getContinueReading(mangaId) {
 /** @param {number} [limit] */
 export async function getContinueReadingShelf(limit = 12) {
   return _req('GET', '/library/continue_reading', { params: { limit } });
+}
+
+/**
+ * @param {number} mangaId
+ * @param {number} chapterNumber
+ * @param {boolean} isRead
+ */
+export async function markChaptersFrom(mangaId, chapterNumber, isRead) {
+  return _req('POST', `/manga/${mangaId}/chapters/mark_from`, {
+    body: { chapter_number: chapterNumber, is_read: isRead },
+  });
 }
 
 /**

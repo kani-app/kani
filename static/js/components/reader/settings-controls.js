@@ -6,13 +6,13 @@ import { Icon } from '../icon.js';
 const html = htm.bind(h);
 
 const BTN_ACTIVE   = 'bg-surface-2 text-text';
-const BTN_INACTIVE = 'text-muted hover:bg-surface-2 hover:text-text';
+const BTN_INACTIVE = 'text-text-muted hover:bg-surface-2 hover:text-text';
 
 /** A labelled sub-group within a settings tab; divider above unless `first`. @param {{ title?: string, first?: boolean, children?: any }} props */
 export function Group({ title, first = false, children }) {
   return html`
     <div class=${'flex flex-col gap-3 ' + (first ? '' : 'border-t border-border-subtle pt-4')}>
-      ${title ? html`<p class="text-xs font-medium text-muted uppercase tracking-wide">${title}</p>` : null}
+      ${title ? html`<p class="text-xs font-medium text-text-muted uppercase tracking-wide">${title}</p>` : null}
       ${children}
     </div>`;
 }
@@ -39,7 +39,7 @@ export function SliderRow({ label, min, max, value, step = 1, unit = '', onChang
         <span class="text-sm text-text min-w-0 truncate">${label}</span>
         <input type="number" min=${min} max=${max} step=${step} value=${value} title=${unit}
                aria-label=${label}
-               class="no-spinners text-xs text-muted tabular-nums text-right w-14 bg-transparent border border-border rounded px-1 py-0.5 shrink-0 focus:outline-none focus:border-accent"
+               class="no-spinners text-xs text-text-muted tabular-nums text-right w-14 bg-transparent border border-border rounded px-1 py-0.5 shrink-0 focus:outline-none focus:border-accent"
                onChange=${(/** @type {any} */ e) => commit(e.currentTarget.value)}
                onKeyDown=${(/** @type {any} */ e) => e.stopPropagation()} />
       </div>
@@ -55,7 +55,7 @@ export function SegmentedRow({ label, options, selected, onSelect }) {
   const hasIcons = options.some(o => o.icon);
   return html`
     <div class="flex flex-col gap-1.5">
-      ${label ? html`<p class="text-xs text-muted">${label}</p>` : null}
+      ${label ? html`<p class="text-xs text-text-muted">${label}</p>` : null}
       <div class="flex gap-2">
         ${options.map(opt => html`
           <button aria-pressed=${opt.value === selected}
@@ -74,7 +74,7 @@ export function SegmentedRow({ label, options, selected, onSelect }) {
 export function SelectRow({ label, options, selected, disabled = false, onChange }) {
   return html`
     <div class="flex flex-col gap-1.5">
-      ${label ? html`<p class="text-xs text-muted">${label}</p>` : null}
+      ${label ? html`<p class="text-xs text-text-muted">${label}</p>` : null}
       <select class="input w-full text-sm" disabled=${disabled}
               onChange=${(/** @type {any} */ e) => onChange(e.currentTarget.value)}>
         ${options.map(opt => html`<option value=${opt.value} selected=${opt.value === selected}>${opt.label}</option>`)}

@@ -9,6 +9,7 @@ import { isWideImage, spreadPairVerdict, edgeMatchResult } from './spread-detect
 import { cropStyles, croppedWidth, croppedHeight, cropSourceRect } from './crop.js';
 import { pagesPerMinute, minutesRemaining, adaptivePreloadCount, preloadThreshold } from './preload.js';
 import { finishChapter } from './chapter-end.js';
+import { holdPage } from './held-page.js';
 
 /**
  * @typedef {import('../../reader-prefs.js').ReaderPrefs} ReaderPrefs
@@ -69,6 +70,7 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
     readerRoot.style.backgroundColor = bgColor;
     // The isolated page blend context needs an opaque backdrop for tint multiplication.
     canvasEl.style.backgroundColor = bgColor;
+    canvasEl.dataset.theme = bg === 'white' || bg === 'sepia' ? 'light' : 'reader';
     pagesEl.style.mixBlendMode = (bgTintPage && bg !== 'black') ? 'multiply' : '';
   }
 
@@ -630,7 +632,7 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
     card.innerHTML = `
       <div class="flex flex-col items-center gap-1">
         <p class="text-text text-base font-medium">${t('reader.end.chapter')}</p>
-        <p class="text-muted text-xs">${t('reader.end.finished')}</p>
+        <p class="text-text-muted text-xs">${t('reader.end.finished')}</p>
       </div>
       <div class="flex flex-col items-stretch gap-2 w-full max-w-xs px-6">
         ${hasNext ? `<button data-act="next" class="btn-primary flex items-center justify-center gap-1">${t('reader.end.next_chapter')} ${iconChevronRight}</button>` : ''}
@@ -707,9 +709,22 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
     state.cpTrack.style.transform = `translateY(${-offset * h}px)`;
   }
 
+  let _held = /** @type {ReturnType<typeof holdPage>|null} */ (null);
+
+  let _endObs = /** @type {IntersectionObserver|null} */ (null);
+
+  function _stopScrollMode() {
+    _held?.release();
+    _held = null;
+    _endObs?.disconnect();
+    _endObs = null;
+    state.scrollObs?.disconnect();
+    state.scrollObs = null;
+  }
+
   function _renderPages() {
     state.cpTrack = null;
-    if (state.scrollObs) { state.scrollObs.disconnect(); state.scrollObs = null; }
+    _stopScrollMode();
     resetZoom();
     pagesEl.innerHTML = '';
 
@@ -734,6 +749,8 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
 
       /** @type {Map<number, HTMLImageElement>} */
       const _scrollImgs = new Map();
+      /** @type {Set<number>} */
+      const visible = new Set();
 
       /**
        * If pages idxA and idxA+1 are a spread pair and both are already loaded,
@@ -767,6 +784,7 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
         imgB.remove();
         _scrollImgs.delete(idxA);
         _scrollImgs.delete(idxA + 1);
+        visible.delete(idxA + 1);
         state.scrollObs?.observe(canvas);
         state.loadVersion++;
       };
@@ -803,10 +821,19 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
         pagesEl.appendChild(img);
       }
 
-      pagesEl.appendChild(_buildEndCard(false));
+      const endCard = _buildEndCard(false);
+      pagesEl.appendChild(endCard);
 
-      /** @type {Set<number>} */
-      const visible = new Set();
+      let atEnd = false;
+      const held = holdPage(pagesEl, state.currentPage);
+      _held = held;
+      const _track = () => {
+        if (held.isHeld() || (!atEnd && visible.size === 0)) return;
+        state.currentPage = atEnd ? state.pages.length - 1 : Math.min(...visible);
+        state.loadVersion++;
+        reportProgress();
+        _maybePreloadNext();
+      };
       state.scrollObs = new IntersectionObserver((entries) => {
         for (const e of entries) {
           const idx = Number(/** @type {HTMLElement} */ (e.target).dataset.index);
@@ -815,14 +842,15 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
             else visible.delete(idx);
           }
         }
-        if (visible.size > 0) {
-          state.currentPage = Math.min(...visible);
-          state.loadVersion++;
-          reportProgress();
-          _maybePreloadNext();
-        }
-      }, { root: pagesEl, threshold: state.mode === 'webtoon' ? 0.5 : 0.1 });
+        _track();
+      }, { root: pagesEl, rootMargin: '-33% 0px -66% 0px' });
       pagesEl.querySelectorAll('[data-index]').forEach(el => state.scrollObs?.observe(el));
+
+      _endObs = new IntersectionObserver(([e]) => {
+        atEnd = e.isIntersecting;
+        _track();
+      }, { root: pagesEl });
+      _endObs.observe(endCard);
 
     } else {
       state.currentPage = Math.max(0, Math.min(state.pages.length - 1, state.currentPage));
@@ -867,7 +895,7 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
           state.failed.add(pageIdx); state.loaded.delete(pageIdx); state.loadVersion++;
           const err = document.createElement('div');
           err.className = 'absolute inset-0 flex flex-col items-center justify-center gap-3 pointer-events-none';
-          err.innerHTML = `<p class="text-muted text-sm">${t('reader.error.page', { page: pageIdx + 1 })}</p>`;
+          err.innerHTML = `<p class="text-text-muted text-sm">${t('reader.error.page', { page: pageIdx + 1 })}</p>`;
           pagesEl.appendChild(err);
         });
         if (img.complete) {
@@ -947,7 +975,7 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
             const err = document.createElement('div');
             err.className = 'absolute inset-0 flex flex-col items-center justify-center gap-3';
             err.innerHTML = `
-              <p class="text-muted text-sm">${t('reader.spread.load_failed')}</p>
+              <p class="text-text-muted text-sm">${t('reader.spread.load_failed')}</p>
               <button class="btn-ghost">${t('common.retry')}</button>
             `;
             err.querySelector('button')?.addEventListener('click', () => {
@@ -1016,7 +1044,7 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
           canvas.remove();
           const err = document.createElement('div');
           err.className = 'absolute inset-0 flex flex-col items-center justify-center gap-3';
-          err.innerHTML = `<p class="text-muted text-sm">${t('reader.error.spread')}</p><button class="btn-ghost">${t('common.retry')}</button>`;
+          err.innerHTML = `<p class="text-text-muted text-sm">${t('reader.error.spread')}</p><button class="btn-ghost">${t('common.retry')}</button>`;
           err.querySelector('button')?.addEventListener('click', () => { state.failed.delete(leftIdx); state.failed.delete(rightIdx); _renderPages(); });
           pagesEl.appendChild(err);
         };
@@ -1035,7 +1063,7 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
           const err = document.createElement('div');
           err.className = 'absolute inset-0 flex flex-col items-center justify-center gap-3';
           err.innerHTML = `
-            <p class="text-muted text-sm">${t('reader.error.page', { page: failedPage + 1 })}</p>
+            <p class="text-text-muted text-sm">${t('reader.error.page', { page: failedPage + 1 })}</p>
             <button class="btn-ghost">${t('common.retry')}</button>
           `;
           err.querySelector('button')?.addEventListener('click', () => {
@@ -1061,8 +1089,7 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
 
     if (next < 0) {
       if (state.chapterInfo.prev_chapter_id) {
-        api.setChapterProgress(state.chapterInfo.prev_chapter_id, -1).catch(() => {});
-        navigateChapter(state.chapterInfo.prev_chapter_id);
+        navigateChapter(state.chapterInfo.prev_chapter_id, 'last');
       }
       return;
     }
@@ -1095,7 +1122,7 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
   }
 
   function destroy() {
-    state.scrollObs?.disconnect();
+    _stopScrollMode();
     for (const fn of _cleanup) fn();
     _cleanup.length = 0;
   }

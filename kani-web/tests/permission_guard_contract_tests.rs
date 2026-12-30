@@ -93,11 +93,11 @@ async fn a_user_without_permissions_is_refused_by_every_guarded_route() {
     );
 }
 
-/// Routes reachable by any signed-in user, as of 2026-08-17. The check above
+/// Routes reachable by any signed-in user, as of 2026-12-30. The check above
 /// skips them — a permissionless account passes them legitimately — so without
 /// this a guard downgraded from a permission to plain authentication would widen
 /// access silently and no test would notice.
-const AUTHENTICATION_ONLY_ROUTES: usize = 52;
+const AUTHENTICATION_ONLY_ROUTES: usize = 53;
 
 #[test]
 fn no_route_quietly_drops_to_authentication_only() {

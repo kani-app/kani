@@ -44,7 +44,7 @@ function ShortcutList({ shortcuts }) {
     <div class="flex flex-col gap-1">
       ${shortcuts.map(entry => html`
         <div class="flex items-center justify-between gap-4">
-          <span class="text-xs text-muted">${entry.description}</span>
+          <span class="text-xs text-text-muted">${entry.description}</span>
           <kbd class="text-xs bg-surface-2 border border-border rounded px-1.5 py-0.5 font-mono shrink-0">${entry.key}</kbd>
         </div>`)}
     </div>`;
@@ -190,11 +190,11 @@ export function BehaviorSection({ prefs: p, setPref, onSavePage, onSleep, slides
       <//>
       <${Group} title=${t('reader.group.stats')}>
         <div class="flex items-center justify-between">
-          <span class="text-xs text-muted">${t('reader.stats.eta')}</span>
+          <span class="text-xs text-text-muted">${t('reader.stats.eta')}</span>
           <span class="text-xs text-text tabular-nums">${stats.eta}</span>
         </div>
         <div class="flex items-center justify-between">
-          <span class="text-xs text-muted">${t('reader.stats.pace')}</span>
+          <span class="text-xs text-text-muted">${t('reader.stats.pace')}</span>
           <span class="text-xs text-text tabular-nums">${stats.pace}</span>
         </div>
       <//>

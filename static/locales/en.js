@@ -80,10 +80,7 @@ export default {
   'chapter.menu.cancel_download': 'Cancel download',
   'chapter.menu.download': 'Download',
   'chapter.menu.delete_download': 'Delete download',
-  'chapter.menu.put_back': 'Put back the earlier copy\u2026',
-  'chapter.put_back.action': 'Put it back',
-  'chapter.put_back.confirm':
-    'Put back the copy you had before this chapter was replaced? The current copy is kept in its place, so you can switch again until the trash is purged.',
+  'chapter.menu.put_back': 'Put back the earlier copy',
   'chapter.put_back.done': 'The earlier copy is back.',
   'chapter.menu.remove_offline': 'Remove from offline cache',
   'chapter.menu.save_offline': 'Save for offline',
@@ -252,8 +249,6 @@ export default {
   'upgrade.pages': 'Pages',
   'upgrade.scanlator': 'Scanlator',
   'upgrade.replace': 'Replace',
-  'upgrade.replace.confirm':
-    'Replace this chapter? You can keep reading your copy until the new one is ready. It is then kept until the trash is purged, and your reading position is carried across.',
   'upgrade.replace.started': 'Replacement queued — the new version is downloading.',
   'upgrade.replace.done': 'The chapter was replaced.',
   'upgrade.replace.failed': 'The new version could not be downloaded. Your copy is unchanged.',

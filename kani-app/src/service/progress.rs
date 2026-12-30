@@ -464,7 +464,7 @@ impl AppService {
     }
 
     /// Returns all chapter IDs for a manga where chapter_number <= the given number.
-    /// Used by "mark as read/unread up to here".
+    /// Used by "mark as read up to here" and to mark a whole series.
     pub async fn get_chapters_up_to(
         &self,
         manga_id: MangaId,
@@ -478,6 +478,21 @@ impl AppService {
         .fetch_all(&self.db_read)
         .await?;
         Ok(ids.into_iter().map(ChapterId).collect())
+    }
+
+    pub async fn get_chapters_from(
+        &self,
+        manga_id: MangaId,
+        chapter_number: f64,
+    ) -> Result<Vec<ChapterId>> {
+        let ids = sqlx::query_scalar!(
+            r#"SELECT id as "id: ChapterId" FROM chapters WHERE manga_id = ? AND chapter_number >= ?"#,
+            manga_id,
+            chapter_number,
+        )
+        .fetch_all(&self.db_read)
+        .await?;
+        Ok(ids)
     }
 
     pub async fn get_bookmarks(&self, user_id: UserId, chapter_id: ChapterId) -> Result<Vec<i64>> {
