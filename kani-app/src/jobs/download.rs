@@ -486,8 +486,8 @@ impl BackgroundJob for MangaDownloadAllJob {
             if let Err(JobError::Download(ref kind)) = result
                 && kind.is_retryable()
                 && let Ok(Some(row)) = sqlx::query!(
-                    "SELECT c.manga_id, m.source_id, m.name as manga_title \
-                     FROM chapters c JOIN manga m ON c.manga_id = m.id WHERE c.id = ?",
+                    "SELECT c.manga_id, m.source_id, m.name as \"manga_title!: String\" \
+                     FROM chapters c JOIN series m ON c.manga_id = m.id WHERE c.id = ?",
                     chapter_id,
                 )
                 .fetch_optional(&ctx.pool)
@@ -599,7 +599,7 @@ impl BackgroundJob for LibraryScanJob {
         let manga_names: std::collections::HashMap<MangaId, String> = {
             let ids_json = serde_json::to_string(&self.manga_ids).unwrap_or_default();
             sqlx::query!(
-                "SELECT id, name FROM manga WHERE id IN (SELECT value FROM json_each(?))",
+                "SELECT id, name AS \"name!: String\" FROM series WHERE id IN (SELECT value FROM json_each(?))",
                 ids_json
             )
             .fetch_all(&ctx.pool)

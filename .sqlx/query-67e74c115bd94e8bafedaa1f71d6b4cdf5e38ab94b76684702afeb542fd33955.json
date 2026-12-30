@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT entry, tracking, chapter_progress FROM pending_imports WHERE id = ? AND user_id = ? AND resolved = FALSE",
+  "describe": {
+    "columns": [
+      {
+        "name": "entry",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "tracking",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "chapter_progress",
+        "ordinal": 2,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "67e74c115bd94e8bafedaa1f71d6b4cdf5e38ab94b76684702afeb542fd33955"
+}

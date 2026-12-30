@@ -135,6 +135,7 @@ async fn restore_backup_merge_mode_keeps_existing_manga() {
         import_chapter_progress: false,
         import_settings: false,
         import_repos: true,
+        import_collections: true,
     };
     svc.restore_backup(UserId(1), &zip, opts, None)
         .await
@@ -488,6 +489,7 @@ async fn restoring_progress_only_reaches_manga_already_in_the_library() {
         import_chapter_progress: true,
         import_settings: false,
         import_repos: false,
+        import_collections: false,
     };
     svc.restore_backup(uid, &zip, opts, None).await.unwrap();
 

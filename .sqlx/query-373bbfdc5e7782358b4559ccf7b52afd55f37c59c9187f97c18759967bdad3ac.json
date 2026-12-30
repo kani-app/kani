@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO saved_searches (user_id, name, query_json) SELECT ?1, ?2, ?3 WHERE NOT EXISTS ( SELECT 1 FROM saved_searches WHERE user_id = ?1 AND name = ?2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "373bbfdc5e7782358b4559ccf7b52afd55f37c59c9187f97c18759967bdad3ac"
+}

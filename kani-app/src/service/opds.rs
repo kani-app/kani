@@ -205,7 +205,7 @@ impl AppService {
             ],
         );
         w.leaf("id", &[], &format!("urn:kani:manga:{manga_id}"));
-        w.leaf("title", &[], &manga.name);
+        w.leaf("title", &[], manga.title());
         w.leaf("updated", &[], &updated);
         w.self_close(
             "link",

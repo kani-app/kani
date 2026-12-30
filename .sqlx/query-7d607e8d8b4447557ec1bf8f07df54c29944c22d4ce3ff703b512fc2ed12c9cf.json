@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, name AS \"name!: String\" FROM series WHERE deleted_at IS NULL AND id NOT IN (SELECT id FROM orphaned_manga) ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "name!: String",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "7d607e8d8b4447557ec1bf8f07df54c29944c22d4ce3ff703b512fc2ed12c9cf"
+}

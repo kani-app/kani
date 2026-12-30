@@ -5,7 +5,7 @@ impl AppService {
         sqlx::query_as!(
             kani_shared::types::NamedItem,
             "SELECT t.id, t.name FROM tags t WHERE EXISTS (\
-                 SELECT 1 FROM manga_tags mt JOIN manga m ON m.id = mt.manga_id \
+                 SELECT 1 FROM series_tags mt JOIN manga m ON m.id = mt.manga_id \
                  WHERE mt.tag_id = t.id AND m.deleted_at IS NULL\
              ) ORDER BY t.name"
         )
@@ -18,7 +18,7 @@ impl AppService {
         sqlx::query_as!(
             kani_shared::types::NamedItem,
             "SELECT p.id, p.name FROM people p WHERE EXISTS (\
-                 SELECT 1 FROM manga_people mp JOIN manga m ON m.id = mp.manga_id \
+                 SELECT 1 FROM series_people mp JOIN manga m ON m.id = mp.manga_id \
                  WHERE mp.person_id = p.id AND mp.role = 'author' AND m.deleted_at IS NULL\
              ) ORDER BY p.name"
         )
@@ -31,7 +31,7 @@ impl AppService {
         sqlx::query_as!(
             kani_shared::types::NamedItem,
             "SELECT p.id, p.name FROM people p WHERE EXISTS (\
-                 SELECT 1 FROM manga_people mp JOIN manga m ON m.id = mp.manga_id \
+                 SELECT 1 FROM series_people mp JOIN manga m ON m.id = mp.manga_id \
                  WHERE mp.person_id = p.id AND mp.role = 'artist' AND m.deleted_at IS NULL\
              ) ORDER BY p.name"
         )

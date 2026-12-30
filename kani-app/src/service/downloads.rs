@@ -80,8 +80,8 @@ impl AppService {
     ) -> Result<uuid::Uuid> {
         let result = async {
             let row = sqlx::query!(
-                "SELECT c.manga_id, m.source_id, m.name as manga_title \
-                 FROM chapters c JOIN manga m ON c.manga_id = m.id WHERE c.id = ?",
+                "SELECT c.manga_id, m.source_id, m.name as \"manga_title!: String\" \
+                 FROM chapters c JOIN series m ON c.manga_id = m.id WHERE c.id = ?",
                 chapter_id
             )
             .fetch_optional(&self.db_read)
@@ -180,7 +180,7 @@ impl AppService {
 
     pub async fn download_all_chapters(&self, manga_id: MangaId) -> Result<uuid::Uuid> {
         let row = sqlx::query!(
-            "SELECT source_id, name, download_all_preferred_only FROM manga WHERE id = ?",
+            "SELECT source_id, name AS \"name!: String\", download_all_preferred_only FROM series WHERE id = ?",
             manga_id
         )
         .fetch_optional(&self.db_read)
@@ -324,18 +324,19 @@ impl AppService {
             "SELECT
                 c.source_chapter_id, c.name, c.chapter_number, c.volume, c.language,
                 m.id as manga_id, m.source_id, m.source_manga_id, m.name as manga_name,
-                m.description, s.base_url,
+                shown.name as \"title!: String\", shown.description, s.base_url,
                 (SELECT GROUP_CONCAT(p.name, ', ')
-                FROM manga_people mp JOIN people p ON mp.person_id = p.id
-                WHERE mp.manga_id = m.id and role = 'author') as authors,
+                FROM series_people mp JOIN people p ON mp.person_id = p.id
+                WHERE mp.manga_id = m.id and role = 'author') as \"authors?: String\",
                 (SELECT GROUP_CONCAT(p.name, ', ')
-                FROM manga_people mp JOIN people p ON mp.person_id = p.id
-                WHERE mp.manga_id = m.id and role = 'artist') as artists,
+                FROM series_people mp JOIN people p ON mp.person_id = p.id
+                WHERE mp.manga_id = m.id and role = 'artist') as \"artists?: String\",
                 (SELECT GROUP_CONCAT(t.name, ', ')
-                FROM manga_tags mt JOIN tags t ON mt.tag_id = t.id
-                WHERE mt.manga_id = m.id) as tags
+                FROM series_tags mt JOIN tags t ON mt.tag_id = t.id
+                WHERE mt.manga_id = m.id) as \"tags?: String\"
             FROM chapters c
             JOIN manga m ON c.manga_id = m.id
+            JOIN series shown ON shown.id = m.id
             JOIN sources s ON m.source_id = s.id
             WHERE c.id = ?",
             chapter_id
@@ -389,7 +390,7 @@ impl AppService {
 
         let comic_info = kani_core::comic_info::ComicInfo {
             xmlns_xsi: "http://www.w3.org/2001/XMLSchema-instance",
-            series: record.manga_name.clone(),
+            series: record.title.clone(),
             title: record.name,
             number: record.chapter_number,
             volume: record.volume,
@@ -405,7 +406,7 @@ impl AppService {
         Ok(DownloadTask {
             chapter_id: chapter_id.0,
             manga_id: record.manga_id,
-            manga_title: record.manga_name.clone(),
+            manga_title: record.title,
             source_manager,
             source_manga_id: record.source_manga_id,
             source_chapter_id: record.source_chapter_id,
@@ -540,10 +541,10 @@ impl AppService {
     /// Returns the N most recently downloaded chapters (download_status = 2).
     pub async fn get_download_history(&self, limit: i64) -> Result<Vec<serde_json::Value>> {
         let rows = sqlx::query!(
-            "SELECT c.id, c.name, c.chapter_number, c.volume, c.manga_id, m.name as manga_title, \
+            "SELECT c.id, c.name, c.chapter_number, c.volume, c.manga_id, m.name as \"manga_title!: String\", \
                     c.downloaded_at, c.download_status, c.download_error
              FROM chapters c
-             JOIN manga m ON m.id = c.manga_id
+             JOIN series m ON m.id = c.manga_id
              WHERE m.deleted_at IS NULL
                AND (c.download_status = ?1
                     OR (c.download_status = ?2 AND c.download_error IS NOT NULL

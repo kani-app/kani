@@ -22,6 +22,10 @@ Under **Settings → Library**, export a Kani backup ZIP. The export can include
 the logical application data represented in the preview. It is suitable for moving or merging a
 library, but it is not automatically a byte-for-byte copy of every downloaded chapter.
 
+The export also holds what people made: edited titles, descriptions, statuses, authors, and tags, custom
+covers, smart collections, and your own notes, bookmarks, and saved searches. Other people's notes,
+bookmarks, and saved searches are not in it.
+
 An optional passphrase encrypts supported backup archives with ChaCha20-Poly1305. Store the
 passphrase separately; Kani cannot recover it.
 

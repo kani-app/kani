@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT c.source_chapter_id, n.note FROM user_chapter_notes n JOIN chapters c ON c.id = n.chapter_id WHERE c.manga_id = ? AND n.user_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "source_chapter_id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "note",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "24e03c2d68cba8081a1cc4a9522b202130da32c0e46808e29cccaa5a1e50024e"
+}

@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id as \"id: MangaId\" FROM series WHERE status = ? AND deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: MangaId",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "720365f3bd60befaaa1ea71b2090c2118bc1937adec15cfee71bf02edbc77c5c"
+}

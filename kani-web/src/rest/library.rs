@@ -448,6 +448,14 @@ pub(super) async fn library_restore(
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(false);
             }
+            Some("import_collections") => {
+                opts.import_collections = field
+                    .text()
+                    .await
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(true);
+            }
             Some("import_repos") => {
                 import_repos = Some(
                     field

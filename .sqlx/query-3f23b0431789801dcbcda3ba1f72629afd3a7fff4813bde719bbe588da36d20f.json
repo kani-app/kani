@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT c.source_chapter_id, b.page_index FROM user_page_bookmarks b JOIN chapters c ON c.id = b.chapter_id WHERE c.manga_id = ? AND b.user_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "source_chapter_id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "page_index",
+        "ordinal": 1,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "3f23b0431789801dcbcda3ba1f72629afd3a7fff4813bde719bbe588da36d20f"
+}

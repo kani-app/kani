@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                SELECT\n                    t.name as \"genre!: String\",\n                    COUNT(uct.chapter_id) as \"chapters_read!: i64\"\n                FROM user_chapter_tracking uct\n                JOIN chapters c ON c.id = uct.chapter_id\n                JOIN series_tags mt ON mt.manga_id = c.manga_id\n                JOIN tags t ON t.id = mt.tag_id\n                WHERE uct.is_read = TRUE AND uct.user_id = ?\n                GROUP BY t.name\n                ORDER BY 2 DESC\n                LIMIT 15\n                ",
+  "describe": {
+    "columns": [
+      {
+        "name": "genre!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "chapters_read!: i64",
+        "ordinal": 1,
+        "type_info": "Null"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "38bbe9b918cfc1514a668c92186c9d30e7214fbe7fe73e482a40614c62d0a94d"
+}

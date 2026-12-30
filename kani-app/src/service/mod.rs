@@ -30,6 +30,7 @@ pub mod api_tokens;
 pub mod archive;
 mod audit;
 pub mod backup;
+mod backup_made;
 pub mod backup_scheduler;
 mod categories;
 pub mod chapters;
@@ -1077,7 +1078,7 @@ impl AppService {
         drop(settings_snap);
 
         let manga_to_scan: Vec<i64> = {
-            let base = "SELECT m.id FROM manga m WHERE m.auto_scan = true AND m.deleted_at IS NULL AND m.id NOT IN (SELECT id FROM orphaned_manga)";
+            let base = "SELECT m.id FROM series m WHERE m.auto_scan = true AND m.deleted_at IS NULL AND m.id NOT IN (SELECT id FROM orphaned_manga)";
             let completed_clause = if exclude_completed {
                 " AND m.status != 1"
             } else {

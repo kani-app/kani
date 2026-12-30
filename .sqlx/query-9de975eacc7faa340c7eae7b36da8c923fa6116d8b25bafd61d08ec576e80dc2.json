@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT t.id, t.name FROM tags t WHERE EXISTS (SELECT 1 FROM series_tags mt JOIN manga m ON m.id = mt.manga_id WHERE mt.tag_id = t.id AND m.deleted_at IS NULL) ORDER BY t.name",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "9de975eacc7faa340c7eae7b36da8c923fa6116d8b25bafd61d08ec576e80dc2"
+}

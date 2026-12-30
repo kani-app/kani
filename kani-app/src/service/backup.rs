@@ -6,6 +6,11 @@ use serde::{Deserialize, Serialize};
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 use super::AppService;
+use super::backup_made::{
+    BackupBookmark, BackupChapterNote, BackupCollection, BackupEdits, BackupSavedSearch,
+    read_backup_cover,
+};
+use super::library::scan::ChapterFetch;
 use crate::error::{Result, ServiceError};
 use crate::events::AppEvent;
 use crate::ids::{MangaId, SourceId, UserId};
@@ -25,6 +30,10 @@ pub(crate) struct BackupData {
     pub repos: Vec<BackupRepo>,
     #[serde(default)]
     pub blocked_repos: Vec<BackupBlockedRepo>,
+    #[serde(default)]
+    pub collections: Vec<BackupCollection>,
+    #[serde(default)]
+    pub saved_searches: Vec<BackupSavedSearch>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -54,6 +63,16 @@ pub(crate) struct BackupManga {
     pub tracking: Option<BackupMangaTracking>,
     pub download_rules: Vec<BackupDownloadRule>,
     pub chapter_progress: Vec<BackupChapterProgress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edits: Option<BackupEdits>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chapter_notes: Vec<BackupChapterNote>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bookmarks: Vec<BackupBookmark>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -65,6 +84,8 @@ pub(crate) struct BackupMangaTracking {
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct BackupChapterProgress {
     pub source_chapter_id: String,
+    #[serde(default)]
+    pub chapter_number: f64,
     pub is_read: bool,
     pub last_page_read: i64,
 }
@@ -138,6 +159,7 @@ pub struct BackupPreview {
     pub has_settings: bool,
     pub repo_count: u32,
     pub blocked_repo_count: u32,
+    pub collection_count: u32,
     pub sources: Vec<BackupSourceSummary>,
 }
 
@@ -159,6 +181,8 @@ pub struct RestoreOptions {
     pub import_settings: bool,
     #[serde(default = "default_true")]
     pub import_repos: bool,
+    #[serde(default = "default_true")]
+    pub import_collections: bool,
 }
 
 fn default_true() -> bool {
@@ -176,6 +200,7 @@ impl Default for RestoreOptions {
             import_chapter_progress: false,
             import_settings: false,
             import_repos: true,
+            import_collections: true,
         }
     }
 }
@@ -285,7 +310,7 @@ fn parse_zip_backup(data: &[u8]) -> Result<BackupData> {
     Ok(data)
 }
 
-fn build_zip(backup: &BackupData) -> Result<Vec<u8>> {
+fn build_zip(backup: &BackupData, covers: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
     let buf = Vec::new();
     let cursor = Cursor::new(buf);
     let mut zip = ZipWriter::new(cursor);
@@ -301,6 +326,13 @@ fn build_zip(backup: &BackupData) -> Result<Vec<u8>> {
     zip.start_file("VERSION", opts)
         .map_err(|e| ServiceError::Internal(e.to_string()))?;
     zip.write_all(b"1").map_err(ServiceError::Io)?;
+
+    let stored = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, bytes) in covers {
+        zip.start_file(name.as_str(), stored)
+            .map_err(|e| ServiceError::Internal(e.to_string()))?;
+        zip.write_all(bytes).map_err(ServiceError::Io)?;
+    }
 
     let cursor = zip
         .finish()
@@ -325,10 +357,13 @@ impl AppService {
         for m in &backup.manga {
             *source_counts.entry(m.source_name.clone()).or_insert(0) += 1;
             download_rule_count += m.download_rules.len() as u32;
-            if m.tracking.is_some() {
+            if m.tracking.is_some() || m.note.is_some() {
                 has_tracking = true;
             }
-            if !m.chapter_progress.is_empty() {
+            if !m.chapter_progress.is_empty()
+                || !m.chapter_notes.is_empty()
+                || !m.bookmarks.is_empty()
+            {
                 has_chapter_progress = true;
             }
         }
@@ -360,6 +395,7 @@ impl AppService {
             has_settings: backup.settings.is_some(),
             repo_count: backup.repos.len() as u32,
             blocked_repo_count: backup.blocked_repos.len() as u32,
+            collection_count: (backup.collections.len() + backup.saved_searches.len()) as u32,
             sources,
         })
     }
@@ -385,6 +421,7 @@ impl AppService {
         .await?;
 
         let mut manga_out = Vec::with_capacity(rows.len());
+        let mut covers = Vec::new();
 
         for row in rows {
             let categories: Vec<String> = sqlx::query_scalar!(
@@ -424,7 +461,7 @@ impl AppService {
 
             let chapter_progress = if include_chapter_progress {
                 sqlx::query!(
-                    "SELECT c.source_chapter_id, uct.is_read, uct.last_page_read \
+                    "SELECT c.source_chapter_id, c.chapter_number, uct.is_read, uct.last_page_read \
                      FROM user_chapter_tracking uct \
                      JOIN chapters c ON c.id = uct.chapter_id \
                      WHERE c.manga_id = ? AND uct.user_id = ?",
@@ -436,6 +473,7 @@ impl AppService {
                 .into_iter()
                 .map(|r| BackupChapterProgress {
                     source_chapter_id: r.source_chapter_id,
+                    chapter_number: r.chapter_number,
                     is_read: r.is_read,
                     last_page_read: r.last_page_read,
                 })
@@ -444,7 +482,26 @@ impl AppService {
                 vec![]
             };
 
+            let cover = self.backup_cover(row.id).await?.map(|bytes| {
+                let name = format!("covers/{}.jpg", row.id);
+                covers.push((name.clone(), bytes));
+                name
+            });
+            let (chapter_notes, bookmarks) = if include_chapter_progress {
+                (
+                    self.backup_chapter_notes(row.id, user_id).await?,
+                    self.backup_bookmarks(row.id, user_id).await?,
+                )
+            } else {
+                (vec![], vec![])
+            };
+
             manga_out.push(BackupManga {
+                edits: self.backup_edits(row.id).await?,
+                cover,
+                note: self.backup_series_note(row.id, user_id).await?,
+                chapter_notes,
+                bookmarks,
                 source_name: SourceId(row.source_name),
                 source_manga_id: row.source_manga_id,
                 name: row.name,
@@ -593,9 +650,11 @@ impl AppService {
             settings,
             repos,
             blocked_repos,
+            collections: self.backup_collections().await?,
+            saved_searches: self.backup_saved_searches(user_id).await?,
         };
 
-        let zip = build_zip(&backup)?;
+        let zip = build_zip(&backup, &covers)?;
         let bytes = match passphrase {
             Some(pp) => encrypt_backup(&zip, &pp)?,
             None => zip,
@@ -862,42 +921,63 @@ impl AppService {
                     &m.source_manga_id,
                     &m.name,
                     None,
-                    true,
+                    if opts.import_chapter_progress {
+                        ChapterFetch::All
+                    } else {
+                        ChapterFetch::FirstPageThenRest
+                    },
                 )
                 .await;
+            }
+
+            if opts.import_manga {
+                if let Some(edits) = &m.edits {
+                    self.restore_edits(MangaId(manga_id), edits).await?;
+                }
+                if let Some(cover) = m
+                    .cover
+                    .as_deref()
+                    .and_then(|name| read_backup_cover(&data, name))
+                    && let Err(e) = self.restore_cover(MangaId(manga_id), cover, user_id).await
+                {
+                    result.warnings.push(format!(
+                        "The custom cover of '{}' was not restored: {e}",
+                        m.name
+                    ));
+                }
+            }
+            if opts.import_tracking {
+                self.restore_series_note(MangaId(manga_id), user_id, m)
+                    .await?;
+            }
+            if opts.import_chapter_progress {
+                let unmatched = self
+                    .restore_chapter_notes(MangaId(manga_id), user_id, m)
+                    .await?;
+                if unmatched > 0 {
+                    result.warnings.push(format!(
+                        "Notes and bookmarks for '{}': {unmatched} belong to chapters that are not in the library.",
+                        m.name
+                    ));
+                }
             }
 
             if opts.import_tracking
                 && let Some(ref tr) = m.tracking
             {
-                // Updated rather than replaced: REPLACE would reset every column the
-                // backup does not carry, including this user's reader settings.
-                sqlx::query!(
-                    "INSERT INTO user_manga_tracking (user_id, manga_id, status, score) \
-                         VALUES (?, ?, ?, ?) \
-                         ON CONFLICT(user_id, manga_id) DO UPDATE SET \
-                         status = COALESCE(status, excluded.status), \
-                         score = COALESCE(score, excluded.score)",
-                    user_id,
-                    manga_id,
-                    tr.status,
-                    tr.score
-                )
-                .execute(&self.db)
-                .await?;
+                self.restore_tracking(MangaId(manga_id), user_id, tr)
+                    .await?;
             }
 
             if opts.import_chapter_progress && !m.chapter_progress.is_empty() {
                 let mut unmatched = 0u32;
                 for cp in &m.chapter_progress {
-                    // A Kani backup carries no chapter number, so zero here
-                    // leaves the id the only thing this can match on.
                     let applied = self
                         .apply_one_progress(
                             MangaId(manga_id),
                             user_id,
                             &cp.source_chapter_id,
-                            0.0,
+                            cp.chapter_number,
                             cp.is_read,
                             cp.last_page_read,
                         )
@@ -1027,6 +1107,18 @@ impl AppService {
             }
         }
 
+        if opts.import_collections {
+            self.restore_collections(&backup.collections).await?;
+            for name in self
+                .restore_saved_searches(user_id, &backup.saved_searches)
+                .await?
+            {
+                result.warnings.push(format!(
+                    "The saved search '{name}' uses a category or source that is not here"
+                ));
+            }
+        }
+
         if opts.import_repos {
             for repo in &backup.repos {
                 sqlx::query!(
@@ -1090,6 +1182,30 @@ impl AppService {
         Ok(result)
     }
 
+    pub(crate) async fn restore_tracking(
+        &self,
+        manga_id: MangaId,
+        user_id: UserId,
+        tracking: &BackupMangaTracking,
+    ) -> Result<()> {
+        // Updated rather than replaced: REPLACE would reset every column the
+        // backup does not carry, including this user's reader settings.
+        sqlx::query!(
+            "INSERT INTO user_manga_tracking (user_id, manga_id, status, score) \
+             VALUES (?, ?, ?, ?) \
+             ON CONFLICT(user_id, manga_id) DO UPDATE SET \
+             status = COALESCE(status, excluded.status), \
+             score = COALESCE(score, excluded.score)",
+            user_id,
+            manga_id,
+            tracking.status,
+            tracking.score
+        )
+        .execute(&self.db)
+        .await?;
+        Ok(())
+    }
+
     /// Save a manga that couldn't be matched to the pending imports queue.
     pub(crate) async fn save_pending_import_for_user(
         &self,
@@ -1109,11 +1225,13 @@ impl AppService {
             serde_json::to_string(&m.chapter_progress).ok()
         };
 
+        let entry = serde_json::to_string(m).ok();
+
         sqlx::query!(
             "INSERT INTO pending_imports \
              (user_id, origin, title, source_hint, source_manga_id, tracking, chapter_progress, \
-              possible_duplicate_of, duplicate_similarity) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              possible_duplicate_of, duplicate_similarity, entry) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             user_id,
             origin,
             m.name,
@@ -1122,7 +1240,8 @@ impl AppService {
             tracking,
             chapter_progress,
             duplicate_of,
-            similarity
+            similarity,
+            entry
         )
         .execute(&self.db)
         .await?;
@@ -1144,8 +1263,10 @@ mod tests {
             settings: None,
             repos: vec![],
             blocked_repos: vec![],
+            collections: vec![],
+            saved_searches: vec![],
         };
-        build_zip(&backup).unwrap()
+        build_zip(&backup, &[]).unwrap()
     }
 
     #[test]

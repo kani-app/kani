@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO manga_local_tags (manga_id, name) SELECT m.id, n.value FROM manga m, json_each(?2) n WHERE m.id = ?1 AND m.tags_overridden = 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "a27ace8a5da821300a6d6bdd5439b88401247504f5f16a0a7a144b9b0cf6e625"
+}

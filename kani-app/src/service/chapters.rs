@@ -231,10 +231,12 @@ impl AppService {
         let rec = sqlx::query!(
             "SELECT c.download_status, c.volume, c.chapter_number, c.name, c.scanlator,
                     c.file_path,
-                    m.id as manga_id, m.name as manga_name,
+                    m.id as manga_id, m.name as folder_name,
+                    shown.name as \"manga_name!: String\",
                     s.name as source_name
              FROM chapters c
              JOIN manga m ON c.manga_id = m.id
+             JOIN series shown ON shown.id = m.id
              JOIN sources s ON s.id = m.source_id
              WHERE c.id = ?",
             chapter_id
@@ -272,7 +274,7 @@ impl AppService {
 
         let safe_manga_dir = format!(
             "{} - {}",
-            kani_core::utilities::sanitize_filename(&rec.manga_name),
+            kani_core::utilities::sanitize_filename(&rec.folder_name),
             rec.manga_id,
         );
         let safe_cbz = kani_core::utilities::assert_within_root(

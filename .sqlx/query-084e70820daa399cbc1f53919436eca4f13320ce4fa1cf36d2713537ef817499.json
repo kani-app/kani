@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO manga_local_authors (manga_id, name, role) SELECT m.id, n.value, ?2 FROM manga m, json_each(?3) n WHERE m.id = ?1 AND CASE ?2 WHEN 'author' THEN m.authors_overridden ELSE m.artists_overridden END = 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "084e70820daa399cbc1f53919436eca4f13320ce4fa1cf36d2713537ef817499"
+}

@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT c.source_chapter_id, c.chapter_number, uct.is_read, uct.last_page_read FROM user_chapter_tracking uct JOIN chapters c ON c.id = uct.chapter_id WHERE c.manga_id = ? AND uct.user_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "source_chapter_id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "chapter_number",
+        "ordinal": 1,
+        "type_info": "Float"
+      },
+      {
+        "name": "is_read",
+        "ordinal": 2,
+        "type_info": "Bool"
+      },
+      {
+        "name": "last_page_read",
+        "ordinal": 3,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "81a519ea11ca6d64d9fe96a03e884a78fdca02a75d2f7bdb5744f6361e008701"
+}

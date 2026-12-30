@@ -178,7 +178,7 @@ impl AppService {
                 }
                 SmartCollectionRule::Status { value } => {
                     let matched: std::collections::HashSet<MangaId> = sqlx::query_scalar!(
-                    r#"SELECT id as "id: MangaId" FROM manga WHERE status = ? AND deleted_at IS NULL"#,
+                    r#"SELECT id as "id: MangaId" FROM series WHERE status = ? AND deleted_at IS NULL"#,
                     value
                 )
                 .fetch_all(&self.db_read)
@@ -194,7 +194,7 @@ impl AppService {
                 SmartCollectionRule::Tag { name } => {
                     let matched: std::collections::HashSet<MangaId> = sqlx::query_scalar!(
                         r#"SELECT DISTINCT mt.manga_id as "manga_id: MangaId"
-                       FROM manga_tags mt
+                       FROM series_tags mt
                        JOIN tags t ON t.id = mt.tag_id
                        WHERE t.name = ?"#,
                         name

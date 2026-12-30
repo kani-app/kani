@@ -14,8 +14,8 @@ impl AppService {
         // the unread check below is then evaluated once per read chapter.
         let mangas = sqlx::query!(
             r#"
-            SELECT m.id, m.source_id, COALESCE(m.local_name, m.name) as "name!: String", m.cover_url, m.local_cover_path, m.cover_hash, s.base_url
-            FROM manga m
+            SELECT m.id, m.source_id, m.name as "name!: String", m.cover_url, m.local_cover_path, m.cover_hash, s.base_url
+            FROM series m
             JOIN sources s ON s.id = m.source_id
             WHERE m.deleted_at IS NULL
               AND EXISTS (

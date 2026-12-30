@@ -194,7 +194,7 @@ pub async fn find_similar_manga(
     let candidates = if let Some(excl) = exclude_manga_id {
         sqlx::query_as!(
             CandidateRow,
-            "SELECT id, name, source_id FROM manga \
+            "SELECT id AS \"id!: MangaId\", name AS \"name!: String\", source_id AS \"source_id!: i64\" FROM series \
              WHERE id NOT IN (SELECT id FROM orphaned_manga) AND deleted_at IS NULL AND id != ? AND name LIKE '%' || ? || '%'",
             excl,
             first_word
@@ -204,7 +204,7 @@ pub async fn find_similar_manga(
     } else {
         sqlx::query_as!(
             CandidateRow,
-            "SELECT id, name, source_id FROM manga \
+            "SELECT id AS \"id!: MangaId\", name AS \"name!: String\", source_id AS \"source_id!: i64\" FROM series \
              WHERE id NOT IN (SELECT id FROM orphaned_manga) AND deleted_at IS NULL AND name LIKE '%' || ? || '%'",
             first_word
         )
@@ -219,7 +219,7 @@ pub async fn find_similar_manga(
         if sim >= DUPLICATE_THRESHOLD {
             let author_match = if !authors.is_empty() {
                 let db_authors: Vec<String> = sqlx::query_scalar!(
-                    "SELECT p.name FROM manga_people mp \
+                    "SELECT p.name FROM series_people mp \
                      JOIN people p ON mp.person_id = p.id \
                      WHERE mp.manga_id = ?",
                     c.id
@@ -264,7 +264,7 @@ pub async fn record_duplicates_for_manga(pool: &SqlitePool, new_manga_id: MangaI
     }
     let row = sqlx::query_as!(
         TitleRow,
-        "SELECT name FROM manga WHERE id = ?",
+        "SELECT name AS \"name!: String\" FROM series WHERE id = ?",
         new_manga_id
     )
     .fetch_optional(pool)
@@ -272,7 +272,7 @@ pub async fn record_duplicates_for_manga(pool: &SqlitePool, new_manga_id: MangaI
     let Some(row) = row else { return Ok(()) };
 
     let authors: Vec<String> = sqlx::query_scalar!(
-        "SELECT p.name FROM manga_people mp \
+        "SELECT p.name FROM series_people mp \
          JOIN people p ON mp.person_id = p.id WHERE mp.manga_id = ?",
         new_manga_id
     )
@@ -326,20 +326,20 @@ pub(crate) async fn list_duplicate_pairs(pool: &SqlitePool) -> Result<Vec<Duplic
         PairRow,
         r#"SELECT
             dp.manga_a_id,
-            ma.name AS name_a,
+            ma.name AS "name_a!: String",
             ma.source_id AS source_id_a,
             ma.cover_url AS cover_url_a,
             ma.local_cover_path AS local_cover_path_a,
             dp.manga_b_id,
-            mb.name AS name_b,
+            mb.name AS "name_b!: String",
             mb.source_id AS source_id_b,
             mb.cover_url AS cover_url_b,
             mb.local_cover_path AS local_cover_path_b,
             dp.similarity AS "similarity: f64",
             dp.author_match AS "author_match: bool"
            FROM duplicate_pairs dp
-           JOIN manga ma ON ma.id = dp.manga_a_id
-           JOIN manga mb ON mb.id = dp.manga_b_id
+           JOIN series ma ON ma.id = dp.manga_a_id
+           JOIN series mb ON mb.id = dp.manga_b_id
            WHERE dp.dismissed = FALSE
              AND ma.id NOT IN (SELECT id FROM orphaned_manga)
              AND mb.id NOT IN (SELECT id FROM orphaned_manga)
@@ -418,7 +418,7 @@ pub async fn scan_and_persist_duplicates(pool: &SqlitePool) -> Result<u32> {
 
     let all = sqlx::query_as!(
         Row,
-        "SELECT id, name FROM manga WHERE id NOT IN (SELECT id FROM orphaned_manga) AND deleted_at IS NULL"
+        "SELECT id AS \"id!: i64\", name AS \"name!: String\" FROM series WHERE id NOT IN (SELECT id FROM orphaned_manga) AND deleted_at IS NULL"
     )
     .fetch_all(pool)
     .await?;
@@ -452,7 +452,7 @@ pub async fn scan_and_persist_duplicates(pool: &SqlitePool) -> Result<u32> {
             seen.insert(key);
 
             let authors_a: Vec<String> = sqlx::query_scalar!(
-                "SELECT p.name FROM manga_people mp \
+                "SELECT p.name FROM series_people mp \
                  JOIN people p ON mp.person_id = p.id WHERE mp.manga_id = ?",
                 a.id
             )
@@ -461,7 +461,7 @@ pub async fn scan_and_persist_duplicates(pool: &SqlitePool) -> Result<u32> {
             .unwrap_or_default();
 
             let authors_b: Vec<String> = sqlx::query_scalar!(
-                "SELECT p.name FROM manga_people mp \
+                "SELECT p.name FROM series_people mp \
                  JOIN people p ON mp.person_id = p.id WHERE mp.manga_id = ?",
                 b.id
             )
