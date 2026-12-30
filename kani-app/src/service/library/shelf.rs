@@ -26,6 +26,7 @@ impl AppService {
               AND EXISTS (
                   SELECT 1 FROM chapters c2
                   WHERE c2.manga_id = m.id
+                    AND (c2.is_orphaned = 0 OR c2.download_status = 2)
                     AND NOT EXISTS (
                         SELECT 1 FROM chapters c3
                         JOIN user_chapter_tracking uct2 ON uct2.chapter_id = c3.id

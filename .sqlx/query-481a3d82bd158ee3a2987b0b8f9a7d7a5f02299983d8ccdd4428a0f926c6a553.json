@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM chapters WHERE id = ? AND id NOT IN (SELECT chapter_id FROM kept_chapters)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "481a3d82bd158ee3a2987b0b8f9a7d7a5f02299983d8ccdd4428a0f926c6a553"
+}

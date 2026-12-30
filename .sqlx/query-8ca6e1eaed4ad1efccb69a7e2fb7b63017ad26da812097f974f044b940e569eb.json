@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM user_chapter_notes WHERE chapter_id = ? AND EXISTS ( SELECT 1 FROM user_chapter_notes n WHERE n.chapter_id = ? AND n.user_id = user_chapter_notes.user_id AND n.note = user_chapter_notes.note)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "8ca6e1eaed4ad1efccb69a7e2fb7b63017ad26da812097f974f044b940e569eb"
+}

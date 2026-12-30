@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, chapter_number, download_status FROM chapters WHERE manga_id = ?",
+  "query": "SELECT id, chapter_number, download_status FROM chapters WHERE manga_id = ? ORDER BY download_status = 2 DESC, id IN (SELECT chapter_id FROM kept_chapters) DESC, is_orphaned, id",
   "describe": {
     "columns": [
       {
@@ -28,5 +28,5 @@
       false
     ]
   },
-  "hash": "79b8927c29ccbcc60b0e949cc7587e877874a74996c9d3aeaccc504e81ed969e"
+  "hash": "119c849fba2f73c3d412440cd2b234f6004e5ad842378e66415d7eda889c8972"
 }

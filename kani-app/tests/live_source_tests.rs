@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use kani_app::service::quality::UpgradeKind;
+use kani_app::service::smart_collections::SmartCollectionRule;
 use kani_app::source::{SourceBackend, YamlSource};
 use kani_shared::ast::Expr;
 use kani_shared_test::origin::{Body, Response, TestOrigin, greyscale_jpeg, jpeg_page, png_page};
@@ -2186,16 +2187,20 @@ async fn a_failed_migration_does_not_delete_downloads_before_committing() {
     );
     origin.set(
         "/target/tgt-1/chapters",
-        Response::json(r#"{"chapters":[{"id":"dup","number":1},{"id":"dup","number":2}]}"#),
+        Response::json(r#"{"chapters":[{"id":"t-1","number":1},{"id":"t-2","number":2}]}"#),
     );
+    sqlx::raw_sql(
+        "CREATE TRIGGER late_failure AFTER DELETE ON chapters \
+         BEGIN SELECT RAISE(ABORT, 'late failure'); END",
+    )
+    .execute(&svc.db)
+    .await
+    .unwrap();
 
     let res = svc
         .migrate_manga(manga, target_source, "tgt-1".into(), false)
         .await;
-    assert!(
-        res.is_err(),
-        "the colliding target listing must fail the migration"
-    );
+    assert!(res.unwrap_err().to_string().contains("late failure"));
 
     assert!(
         orphan_cbz.exists(),
@@ -2275,6 +2280,231 @@ async fn migration_matches_chapters_by_number_across_sources() {
         scid, "t-1",
         "chapter 1 was matched across sources by its number, not dropped"
     );
+}
+
+async fn everyones_history(svc: &kani_app::service::AppService) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT h.user_id || ' ' || c.chapter_number || ' ' || h.what FROM ( \
+           SELECT user_id, chapter_id, 'read ' || is_read || ' ' || last_page_read AS what \
+             FROM user_chapter_tracking \
+           UNION ALL SELECT user_id, chapter_id, 'note ' || note FROM user_chapter_notes \
+           UNION ALL SELECT user_id, chapter_id, 'page ' || page_index FROM user_page_bookmarks \
+         ) h JOIN chapters c ON c.id = h.chapter_id ORDER BY 1",
+    )
+    .fetch_all(&svc.db)
+    .await
+    .unwrap()
+}
+
+async fn moving_there_and_back_keeps_history(keep_downloads: bool) {
+    let origin = TestOrigin::start().await;
+    let svc = test_service().await;
+    let home = insert_source(&svc.db, "home-source").await;
+    let manga = insert_manga(&svc.db, home, "m1", "Held Series").await;
+    let (a, b) = (
+        common::insert_user(&svc.db, "a").await,
+        common::insert_user(&svc.db, "b").await,
+    );
+    let pages = vec![jpeg_page(400, 600, false, 80); 1];
+    let one = held_chapter_with_pages(&svc, manga, "Held Series", "h-1", 1.0, &pages).await;
+    let two = common::insert_chapter(&svc.db, manga, "h-2", 2.0).await;
+    let two_again = common::insert_chapter(&svc.db, manga, "h-2b", 2.0).await;
+    common::insert_chapter(&svc.db, manga, "h-3", 3.0).await;
+    let four = held_chapter_with_pages(&svc, manga, "Held Series", "h-4", 4.0, &pages).await;
+    let five = common::insert_chapter(&svc.db, manga, "h-5", 5.0).await;
+    sqlx::raw_sql(&format!(
+        "INSERT INTO user_chapter_tracking (user_id, chapter_id, is_read, last_page_read) VALUES \
+             ({a}, {one}, 1, 9), ({a}, {two}, 1, 7), ({b}, {four}, 1, 3), ({b}, {five}, 0, 4); \
+         INSERT INTO user_chapter_notes (user_id, chapter_id, note) VALUES \
+             ({b}, {two_again}, 'the better version'), ({a}, {five}, 'cliffhanger'); \
+         INSERT INTO user_page_bookmarks (user_id, chapter_id, page_index) VALUES ({a}, {four}, 2);"
+    ))
+    .execute(&svc.db)
+    .await
+    .unwrap();
+    let before = everyones_history(&svc).await;
+
+    let target = insert_source(&svc.db, "target-source").await;
+    wire_migration_target(&svc, target, &origin.base());
+    wire_migration_target(&svc, home, &origin.base());
+    for (id, chapters) in [
+        (
+            "tgt-1",
+            r#"{"chapters":[{"id":"h-5","number":1},{"id":"t-2","number":2}]}"#,
+        ),
+        (
+            "m1",
+            r#"{"chapters":[{"id":"h-1","number":1},{"id":"h-2","number":2},{"id":"h-3","number":3},
+                {"id":"h-4","number":4},{"id":"h-5","number":5}]}"#,
+        ),
+    ] {
+        origin.set(
+            &format!("/target/{id}"),
+            Response::json(&format!(
+                r#"{{"manga":[{{"id":"{id}","title":"Held Series"}}]}}"#
+            )),
+        );
+        origin.set(&format!("/target/{id}/chapters"), Response::json(chapters));
+    }
+
+    let moved = svc
+        .migrate_manga(manga, target, "tgt-1".into(), keep_downloads)
+        .await
+        .unwrap();
+    assert_eq!((moved.chapters_matched, moved.chapters_kept), (2, 2));
+    assert_eq!(everyones_history(&svc).await, before);
+    assert_eq!(svc.chapter_cbz_path(four).await.is_ok(), keep_downloads);
+
+    if keep_downloads {
+        svc.delete_downloaded(four).await.unwrap();
+    }
+    svc.settings.write().await.auto_scan = true;
+    svc.run_auto_scan_once().await;
+    assert_eq!(everyones_history(&svc).await, before);
+
+    svc.migrate_manga(manga, home, "m1".into(), keep_downloads)
+        .await
+        .unwrap();
+    assert_eq!(everyones_history(&svc).await, before);
+    assert!(svc.chapter_cbz_path(one).await.unwrap().path.exists());
+    let listed: Vec<String> = sqlx::query_scalar(
+        "SELECT chapter_number || ' ' || source_chapter_id || ' ' || is_orphaned \
+         FROM chapters WHERE manga_id = ? ORDER BY chapter_number",
+    )
+    .bind(manga)
+    .fetch_all(&svc.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        listed,
+        [
+            "1.0 h-1 0",
+            "2.0 h-2 0",
+            "3.0 h-3 0",
+            "4.0 h-4 0",
+            "5.0 h-5 0"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn moving_there_and_back_with_downloads_keeps_what_everyone_read() {
+    moving_there_and_back_keeps_history(true).await;
+}
+
+#[tokio::test]
+async fn moving_there_and_back_without_downloads_keeps_what_everyone_read() {
+    moving_there_and_back_keeps_history(false).await;
+}
+
+#[tokio::test]
+async fn a_kept_chapter_the_new_source_does_not_list_is_not_waiting_to_be_read() {
+    let origin = TestOrigin::start().await;
+    let svc = test_service().await;
+    let (manga, target, _cbz) =
+        seed_migration_scenario(&origin, &svc, r#"{"chapters":[{"id":"t-1","number":1}]}"#).await;
+    let gone = common::insert_chapter(&svc.db, manga, "ch-2", 2.0).await;
+    let home = insert_source(&svc.db, "other-source").await;
+    let other = insert_manga(&svc.db, home, "m2", "Other Series").await;
+    common::insert_chapter(&svc.db, other, "o-1", 1.0).await;
+    common::insert_chapter(&svc.db, other, "o-2", 2.0).await;
+    let user = common::insert_user(&svc.db, "reader").await;
+    sqlx::raw_sql(&format!(
+        "UPDATE chapters SET download_status = 2 WHERE source_chapter_id = 'o-2'; \
+         INSERT INTO user_chapter_tracking (user_id, chapter_id, is_read, last_read_at) \
+             SELECT {user}, id, 1, IIF(manga_id = {manga}, '2026-02-02', '2026-01-01') \
+             FROM chapters WHERE chapter_number = 1; \
+         INSERT INTO user_chapter_notes (user_id, chapter_id, note) VALUES ({user}, {gone}, 'n');"
+    ))
+    .execute(&svc.db)
+    .await
+    .unwrap();
+    let waiting = async || {
+        let filter = kani_app::service::library::LibraryFilter {
+            page: 1,
+            page_size: 20,
+            hide_no_unread: true,
+            ..Default::default()
+        };
+        let library = svc.get_library_filtered(user, &filter).await.unwrap().0;
+        let shelf = svc.get_continue_reading_shelf(user, 1).await.unwrap();
+        let collection = svc
+            .evaluate_collection(&SmartCollectionRule::HasUnread, user)
+            .await
+            .unwrap();
+        [library.len(), shelf.len(), collection.len()]
+    };
+    assert_eq!(waiting().await, [2, 0, 2]);
+
+    let moved = svc
+        .migrate_manga(manga, target, "tgt-1".into(), true)
+        .await
+        .unwrap();
+
+    assert_eq!(moved.chapters_kept, 1);
+    assert_eq!(waiting().await, [1, 1, 1]);
+}
+
+#[tokio::test]
+async fn a_move_to_a_source_that_lists_no_chapters_is_refused() {
+    let origin = TestOrigin::start().await;
+    let svc = test_service().await;
+    let (manga, target, _cbz) = seed_migration_scenario(&origin, &svc, r#"{"chapters":[]}"#).await;
+    common::insert_chapter(&svc.db, manga, "ch-2", 2.0).await;
+
+    let refused = svc
+        .migrate_manga(manga, target, "tgt-1".into(), true)
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("lists no chapters"),
+        "{refused}"
+    );
+    let left: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM chapters c JOIN manga m ON m.id = c.manga_id \
+         WHERE m.id = ? AND m.source_id != ?",
+    )
+    .bind(manga)
+    .bind(target)
+    .fetch_one(&svc.db)
+    .await
+    .unwrap();
+    assert_eq!(left, 2);
+}
+
+#[tokio::test]
+async fn a_moved_chapter_starts_its_download_afresh() {
+    let origin = TestOrigin::start().await;
+    let svc = test_service().await;
+    let (manga, target, cbz) = seed_migration_scenario(
+        &origin,
+        &svc,
+        r#"{"chapters":[{"id":"t-1","number":1},{"id":"t-2","number":2}]}"#,
+    )
+    .await;
+    let failed = common::insert_chapter(&svc.db, manga, "ch-2", 2.0).await;
+    sqlx::query("UPDATE chapters SET download_error = 'gone', resume_offset = 3 WHERE id = ?")
+        .bind(failed)
+        .execute(&svc.db)
+        .await
+        .unwrap();
+    let old_pages = cbz.with_file_name(format!(".tmp_staging_{failed}"));
+    std::fs::create_dir_all(&old_pages).unwrap();
+    std::fs::write(old_pages.join("0001.jpg"), b"old source").unwrap();
+
+    svc.migrate_manga(manga, target, "tgt-1".into(), true)
+        .await
+        .unwrap();
+
+    assert!(!old_pages.exists());
+    assert!(cbz.exists());
+    let state: (Option<String>, i64) =
+        sqlx::query_as("SELECT download_error, resume_offset FROM chapters WHERE id = ?")
+            .bind(failed)
+            .fetch_one(&svc.db)
+            .await
+            .unwrap();
+    assert_eq!(state, (None, 0));
 }
 
 #[tokio::test]

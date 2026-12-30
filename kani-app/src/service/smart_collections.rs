@@ -215,7 +215,8 @@ impl AppService {
                        FROM chapters c
                        LEFT JOIN user_chapter_tracking uct
                          ON uct.chapter_id = c.id AND uct.user_id = ?
-                       WHERE uct.is_read IS NULL OR uct.is_read = 0"#,
+                       WHERE (uct.is_read IS NULL OR uct.is_read = 0)
+                         AND (c.is_orphaned = 0 OR c.download_status = 2)"#,
                         user_id
                     )
                     .fetch_all(&self.db_read)
