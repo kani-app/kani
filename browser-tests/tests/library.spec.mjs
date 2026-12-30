@@ -59,3 +59,20 @@ test('each person sees only their own reading progress', async ({ page, browser,
   await expect(theirs.getByRole('button', { name: 'Start Reading' })).toBeVisible();
   await context.close();
 });
+
+test('Select all downloads every chapter of a long series, not only those on the page', async ({ page, kani }) => {
+  const { id, title } = await kani.series();
+  const total = kani.site.release(title.id, 55);
+  await kani.admin.call('POST', `/manga/${id}/scan`);
+  await expect.poll(async () => (await kani.admin.chapters(id)).length).toBe(total);
+
+  await page.goto(`/manga/${id}`);
+  await page.getByRole('button', { name: 'More actions' }).first().click();
+  await page.getByRole('menuitem', { name: 'Select', exact: true }).click();
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Select all' }).click();
+  await expect(page.getByText(`${total} selected`)).toBeVisible();
+  await page.getByRole('button', { name: 'Download', exact: true }).click();
+  await expect(page.getByText(`Queued ${total} chapters for download`)).toBeVisible();
+  await kani.admin.call('DELETE', '/downloads/active');
+});

@@ -5,6 +5,8 @@ use super::*;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/downloads/history", get(get_download_history))
+        .route("/chapters/download", post(download_chapters))
+        .route("/chapters/delete_downloads", post(delete_downloads))
         .route("/chapter/{id}/download", post(start_download))
         .route("/chapter/{id}/download/retry", post(retry_download))
         .route("/chapter/{id}/delete", delete(delete_downloaded))
@@ -55,6 +57,45 @@ pub(super) async fn start_download(
         StatusCode::ACCEPTED,
         Json(json!({ "job_id": job_id.to_string(), "chapter_id": id.0 })),
     ))
+}
+
+#[utoipa::path(
+    post, path = "/rest/chapters/download",
+    request_body = ChapterIdsRequest,
+    responses(
+        (status = 202, description = "How many chapters were queued (`done`), needed nothing (`skipped`), or could not be queued (`failed`)"),
+        (status = 400, description = "Too many chapters in one request"),
+        (status = 401, description = "Not authenticated"),
+    ),
+    security(("session" = [])),
+    tag = "chapters"
+)]
+pub(super) async fn download_chapters(
+    _: AuthGuard<crate::permissions::guards::ChapterDownload>,
+    State(svc): State<Arc<dyn DownloadDomain>>,
+    Json(body): Json<ChapterIdsRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let outcome = svc.download_chapters(body.checked()?).await;
+    Ok((StatusCode::ACCEPTED, Json(outcome)))
+}
+
+#[utoipa::path(
+    post, path = "/rest/chapters/delete_downloads",
+    request_body = ChapterIdsRequest,
+    responses(
+        (status = 200, description = "How many downloads were deleted (`done`), were not downloaded (`skipped`), or could not be deleted (`failed`)"),
+        (status = 400, description = "Too many chapters in one request"),
+        (status = 401, description = "Not authenticated"),
+    ),
+    security(("session" = [])),
+    tag = "chapters"
+)]
+pub(super) async fn delete_downloads(
+    _: AuthGuard<crate::permissions::guards::ChapterDelete>,
+    State(svc): State<Arc<dyn DownloadDomain>>,
+    Json(body): Json<ChapterIdsRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(svc.delete_downloads(body.checked()?).await?))
 }
 
 #[utoipa::path(
@@ -184,6 +225,18 @@ mod tests {
             unimplemented!()
         }
         async fn delete_downloaded(&self, _: ChapterId) -> kani_app::error::Result<()> {
+            unimplemented!()
+        }
+        async fn download_chapters(
+            &self,
+            _: &[ChapterId],
+        ) -> kani_app::service::traits::BulkOutcome {
+            unimplemented!()
+        }
+        async fn delete_downloads(
+            &self,
+            _: &[ChapterId],
+        ) -> kani_app::error::Result<kani_app::service::traits::BulkOutcome> {
             unimplemented!()
         }
         async fn cancel_download(&self, _: ChapterId) -> kani_app::error::Result<()> {

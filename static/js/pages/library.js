@@ -1077,14 +1077,19 @@ function _renderBulkBar() {
     }
   };
 
-  const _onDownload = async () => {
-    const ids = [..._selected];
+  /** @param {(id: number) => Promise<any>} action @param {string} doneKey */
+  const _forEachSelected = async (action, doneKey) => {
     let done = 0;
-    for (const id of ids) {
-      try { await api.downloadAll(id); } catch { }
-      done++;
+    let error = null;
+    for (const id of [..._selected]) {
+      try { await action(id); done++; } catch (e) { error = e; }
     }
-    showToast(t('library.bulk.toast.downloaded', { count: done }));
+    if (done > 0) showToast(t(doneKey, { count: done }));
+    if (error) showApiError(error);
+  };
+
+  const _onDownload = async () => {
+    await _forEachSelected((id) => api.downloadAll(id), 'library.bulk.toast.downloaded');
     _exitSelectMode();
   };
 
@@ -1105,22 +1110,12 @@ function _renderBulkBar() {
   };
 
   const _onMarkRead = async () => {
-    const ids = [..._selected];
-    let done = 0;
-    for (const id of ids) {
-      try { await api.markChaptersUpTo(id, 99999, true); done++; } catch { }
-    }
-    showToast(t('library.bulk.toast.read', { count: done }));
+    await _forEachSelected((id) => api.markChaptersUpTo(id, 99999, true), 'library.bulk.toast.read');
     _exitSelectMode();
   };
 
   const _onMarkUnread = async () => {
-    const ids = [..._selected];
-    let done = 0;
-    for (const id of ids) {
-      try { await api.markChaptersUpTo(id, 99999, false); done++; } catch { }
-    }
-    showToast(t('library.bulk.toast.unread', { count: done }));
+    await _forEachSelected((id) => api.markChaptersUpTo(id, 99999, false), 'library.bulk.toast.unread');
     _exitSelectMode();
   };
 

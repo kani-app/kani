@@ -170,7 +170,7 @@ async fn download_all_ending_leaves_a_chapter_with_its_own_live_download_claimed
 }
 
 #[tokio::test]
-async fn a_chapter_is_released_when_its_source_is_paused_by_the_circuit_breaker() {
+async fn a_download_waits_while_its_source_is_paused_and_then_runs() {
     let db = common::test_db().await;
     let source = insert_source(&db, "src").await;
     let manga = insert_manga(&db, source, "m1", "Manga").await;
@@ -178,7 +178,7 @@ async fn a_chapter_is_released_when_its_source_is_paused_by_the_circuit_breaker(
     sqlx::query(
         "INSERT INTO source_circuit_breakers \
          (source_id, state, failure_count, last_failure_at, next_retry_at) \
-         VALUES (?, 'open', 5, unixepoch(), unixepoch() + 3600)",
+         VALUES (?, 'open', 5, unixepoch(), unixepoch() + 3)",
     )
     .bind(source)
     .execute(&db)
@@ -186,14 +186,29 @@ async fn a_chapter_is_released_when_its_source_is_paused_by_the_circuit_breaker(
     .unwrap();
     let svc = AppService::new_for_test(db).await;
 
-    let job = svc.download_chapter(chapter).await.unwrap();
-    wait_for_status(&svc, job, &["failed"]).await;
+    svc.register_mock_source(source, MockPageListFetcher::failing("404 not found"));
+    let other = insert_source(&svc.db, "other").await;
+    let elsewhere = insert_manga(&svc.db, other, "m2", "Elsewhere").await;
+    let unaffected = insert_chapter(&svc.db, elsewhere, "c1", 1.0).await;
+    let later = insert_chapter(&svc.db, elsewhere, "c2", 2.0).await;
 
+    let waiting = svc.download_chapter(chapter).await.unwrap();
+    let running = svc.download_chapter(unaffected).await.unwrap();
+    wait_for_status(&svc, running, ENDED).await;
+    assert_eq!(
+        svc.job_manager.status(waiting).await.unwrap().status,
+        "pending"
+    );
+    assert_eq!(download_error(&svc, chapter).await, None);
+    assert_still_claimed(&svc, chapter).await;
+
+    tokio::time::sleep(std::time::Duration::from_millis(3_100)).await;
+    svc.download_chapter(later).await.unwrap();
+    wait_for_status(&svc, waiting, ENDED).await;
     let error = download_error(&svc, chapter)
         .await
-        .expect("a visible failure");
-    assert!(error.contains("Circuit breaker open"), "{error}");
-    assert_can_download_again(&svc, chapter).await;
+        .expect("the source's own answer");
+    assert!(error.contains("404 not found"), "{error}");
 }
 
 async fn stored_job(db: &sqlx::SqlitePool, kind: &str, status: &str, params: serde_json::Value) {

@@ -6,7 +6,7 @@ use crate::{
     models::{
         AddDownloadRuleRequest, AddRepoRequest, AdminCreateRoleRequest, AdminCreateUserRequest,
         AdminGrantRoleRequest, AdminUpdateRoleRequest, AdminUpdateUserRequest, BlockRepoRequest,
-        BulkMigrationRequest, ChangePasswordRequest, ContinueReadingShelfQuery,
+        BulkMigrationRequest, ChangePasswordRequest, ChapterIdsRequest, ContinueReadingShelfQuery,
         CreateCategoryRequest, FetchWasmRequest, FetchYamlRequest, GlobalSearchQuery,
         InstallFromRepoRequest, InstallYamlRequest, LibraryQuery, ListItemRequest,
         LocalChaptersQuery, LoginRequest, MarkUpToRequest, MatchMigrationTargetsRequest,

@@ -215,6 +215,8 @@ impl SourceDomain for AppService {
 /// Chapter download submission, cancellation, history, and local-file boundary.
 pub trait DownloadDomain: Send + Sync {
     async fn download_chapter(&self, chapter_id: ChapterId) -> Result<uuid::Uuid>;
+    async fn download_chapters(&self, chapter_ids: &[ChapterId]) -> BulkOutcome;
+    async fn delete_downloads(&self, chapter_ids: &[ChapterId]) -> Result<BulkOutcome>;
     async fn retry_chapter_download(&self, chapter_id: ChapterId) -> Result<uuid::Uuid>;
     async fn delete_downloaded(&self, chapter_id: ChapterId) -> Result<()>;
     async fn cancel_download(&self, chapter_id: ChapterId) -> Result<()>;
@@ -227,6 +229,14 @@ pub trait DownloadDomain: Send + Sync {
 impl DownloadDomain for AppService {
     async fn download_chapter(&self, chapter_id: ChapterId) -> Result<uuid::Uuid> {
         self.download_chapter(chapter_id).await
+    }
+
+    async fn download_chapters(&self, chapter_ids: &[ChapterId]) -> BulkOutcome {
+        self.download_chapters(chapter_ids).await
+    }
+
+    async fn delete_downloads(&self, chapter_ids: &[ChapterId]) -> Result<BulkOutcome> {
+        self.delete_downloads(chapter_ids).await
     }
 
     async fn retry_chapter_download(&self, chapter_id: ChapterId) -> Result<uuid::Uuid> {
@@ -254,6 +264,7 @@ impl DownloadDomain for AppService {
     }
 }
 
+pub use super::downloads::BulkOutcome;
 pub use crate::jobs::manager::{JobListFilter, JobListPage, JobStatus, JobSummary};
 
 #[async_trait::async_trait]
@@ -1467,6 +1478,12 @@ mod tests {
             Ok(self.history.clone())
         }
         async fn download_chapter(&self, _: ChapterId) -> Result<uuid::Uuid> {
+            unimplemented!()
+        }
+        async fn download_chapters(&self, _: &[ChapterId]) -> BulkOutcome {
+            unimplemented!()
+        }
+        async fn delete_downloads(&self, _: &[ChapterId]) -> Result<BulkOutcome> {
             unimplemented!()
         }
         async fn retry_chapter_download(&self, _: ChapterId) -> Result<uuid::Uuid> {

@@ -2,6 +2,13 @@ use super::*;
 use crate::ids::{ChapterId, MangaId};
 use kani_shared::types::DownloadStatus;
 
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct BulkOutcome {
+    pub done: usize,
+    pub skipped: usize,
+    pub failed: usize,
+}
+
 impl AppService {
     pub async fn download_chapter(&self, chapter_id: ChapterId) -> Result<uuid::Uuid> {
         let claimed = sqlx::query!(
@@ -22,6 +29,48 @@ impl AppService {
         }
 
         self.enqueue_claimed_chapter(chapter_id).await
+    }
+
+    pub async fn download_chapters(&self, chapter_ids: &[ChapterId]) -> BulkOutcome {
+        let mut outcome = BulkOutcome::default();
+        for &id in chapter_ids {
+            match self.download_chapter(id).await {
+                Ok(_) => outcome.done += 1,
+                Err(ServiceError::Conflict(_)) => outcome.skipped += 1,
+                Err(e) => {
+                    tracing::error!("Failed to queue chapter {id}: {e}");
+                    outcome.failed += 1;
+                }
+            }
+        }
+        outcome
+    }
+
+    pub async fn delete_downloads(&self, chapter_ids: &[ChapterId]) -> Result<BulkOutcome> {
+        let asked = serde_json::to_string(chapter_ids)
+            .map_err(|e| ServiceError::Internal(e.to_string()))?;
+        let downloaded = sqlx::query_scalar!(
+            "SELECT id FROM chapters \
+             WHERE id IN (SELECT value FROM json_each(?)) AND download_status = ?",
+            asked,
+            DownloadStatus::Complete
+        )
+        .fetch_all(&self.db_read)
+        .await?;
+        let mut outcome = BulkOutcome {
+            skipped: chapter_ids.len().saturating_sub(downloaded.len()),
+            ..BulkOutcome::default()
+        };
+        for id in downloaded {
+            match self.delete_downloaded(ChapterId(id)).await {
+                Ok(()) => outcome.done += 1,
+                Err(e) => {
+                    tracing::error!("Failed to delete chapter {id}: {e}");
+                    outcome.failed += 1;
+                }
+            }
+        }
+        Ok(outcome)
     }
 
     pub(crate) async fn enqueue_claimed_chapter(

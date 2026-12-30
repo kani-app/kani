@@ -230,6 +230,8 @@ impl Modify for StabilityAddon {
         // downloads
         crate::rest::downloads::get_download_history,
         crate::rest::downloads::start_download,
+        crate::rest::downloads::download_chapters,
+        crate::rest::downloads::delete_downloads,
         crate::rest::downloads::delete_downloaded,
         crate::rest::downloads::cancel_download,
         crate::rest::downloads::cancel_all_global_downloads,

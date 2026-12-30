@@ -46,8 +46,14 @@ Destructive actions require confirmation.
 
 ## Refresh and scan
 
-A refresh asks the source for current metadata or chapters for one title. A library scan submits
-background jobs for eligible titles and reports progress through the jobs and notification UI.
+**Refresh details** asks the sources for current covers, titles and descriptions. It does not look
+for new chapters.
+
+**Scan all** looks for new chapters, as does scanning one title or a selection. Every scan does the
+same, whether you or the schedule started it: new chapters appear under Updates, and are downloaded
+when automatic download is on for the title or one of its categories. The first time Kani lists a
+title's chapters, after adding or importing it, none of them count as new.
+
 Per-title auto-scan and global scan scheduling are configured separately.
 
 If a source is disabled or unavailable, the local library entry and downloaded chapters remain
