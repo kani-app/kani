@@ -112,3 +112,23 @@ test('the controls above the library share one height and text size', async ({ p
   expect(looks[1]).toEqual(looks[0]);
   expect(looks[2].height).toBe(looks[0].height);
 });
+
+test('a large library comes back whole after scrolling far down it', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('kani_library_pagination', 'infinite'));
+  await page.route(/\/rest\/library\?/, (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const at = Number(params.get('page'));
+    const size = Number(params.get('page_size'));
+    if (size > 200) return route.continue();
+    const items = Array.from({ length: 400 }, (_, i) => ({ id: String(9000 + i), title: `Series ${i + 1}.`, cover_url: null, new_chapter_count: 0 }));
+    return route.fulfill({ json: { items: items.slice((at - 1) * size, at * size), has_next_page: at * size < items.length } });
+  });
+  await page.goto('/');
+  await scrollTo(page, 'Series 230.');
+  const first = await firstInView(page);
+  await page.getByRole('link', { name: 'Updates' }).and(page.locator(':visible')).first().click();
+  await expect(page).toHaveURL(/updates/);
+  await page.goBack();
+  await expect(card(page, first)).toBeInViewport();
+  await expect(card(page, 'Series 1.')).toHaveCount(1);
+});
