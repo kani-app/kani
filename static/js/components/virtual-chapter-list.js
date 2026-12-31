@@ -339,10 +339,10 @@ export function VirtualChapterList({ chapters, readerHrefFn, inLibrary, mangaId,
   ];
   const bulkActions = [
     { label: t('chapter.bulk.mark_read'), onClick: () => onBulkRead && runBulk(() => onBulkRead(true)), disabled: selectedCount === 0 },
-    { label: t('chapter.bulk.mark_unread'), onClick: () => onBulkRead && runBulk(() => onBulkRead(false)), disabled: selectedCount === 0 },
     ...(canDownload && onBulkDownload
       ? [{ label: t('chapter.bulk.download'), onClick: () => runBulk(() => onBulkDownload()), disabled: selectedUndownloadedCount === 0 }]
       : []),
+    { label: t('chapter.bulk.mark_unread'), onClick: () => onBulkRead && runBulk(() => onBulkRead(false)), disabled: selectedCount === 0 },
     ...(canDelete && onBulkDelete
       ? [{ label: t('common.delete'), kind: /** @type {'danger'} */ ('danger'), onClick: () => runBulk(() => onBulkDelete()), disabled: selectedDownloadedCount === 0 }]
       : []),

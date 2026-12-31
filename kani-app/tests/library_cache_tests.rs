@@ -95,7 +95,7 @@ async fn invalidate_library_clears_cache_and_emits_sse_event() {
 #[tokio::test]
 async fn library_cache_miss_after_ttl() {
     let cache = kani_app::cache::RequestCache::new_with_library_ttl(1);
-    let val = std::sync::Arc::new((vec![], false, None::<u32>));
+    let val = std::sync::Arc::new((vec![], false, 0));
     cache.insert_library_listing(1, 0, 1, 20, val).await;
 
     assert!(
@@ -114,7 +114,7 @@ async fn library_cache_miss_after_ttl() {
 #[tokio::test]
 async fn library_cache_disabled_when_ttl_zero() {
     let cache = kani_app::cache::RequestCache::new_with_library_ttl(0);
-    let val = std::sync::Arc::new((vec![], false, None::<u32>));
+    let val = std::sync::Arc::new((vec![], false, 0));
     cache.insert_library_listing(1, 0, 1, 20, val).await;
 
     assert!(

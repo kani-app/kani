@@ -45,7 +45,7 @@ test('Updates and the series say why a source could not be checked', async ({ pa
   await expect(page.getByText('no longer lists any chapters')).toHaveCount(0);
 });
 
-test('a scan shows on the scan button, and only a scan of the tab in a category', async ({ page, kani }) => {
+test('a scan from the menu shows that it runs, and stays within the tab', async ({ page, kani }) => {
   const inside = await kani.series();
   await kani.series();
   const { id } = await kani.admin.call('POST', '/categories', { name: 'Evenings', sort_order: 2 });
@@ -54,11 +54,147 @@ test('a scan shows on the scan button, and only a scan of the tab in a category'
 
   await page.goto('/');
   await page.getByRole('tab', { name: 'Evenings' }).click();
-  await page.getByRole('button', { name: 'Scan these' }).click();
-  await expect(page.getByRole('button', { name: 'Scanning…' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Refresh details' })).toBeEnabled();
+  const menu = page.getByRole('button', { name: 'More for this page' });
+  await menu.click();
+  await page.getByRole('menuitem', { name: 'Scan this tab for chapters' }).click();
+  const running = page.getByRole('status').filter({ hasText: 'Scanning…' });
+  await expect(running).toBeVisible();
+  await menu.click();
+  await expect(page.getByRole('menuitem', { name: 'Scan this tab for chapters' })).toBeDisabled();
+  await expect(page.getByRole('menuitem', { name: 'Refresh details' })).toBeEnabled();
+  await page.keyboard.press('Escape');
   await expect(page.getByText('Scanned 1 manga — no new chapters')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Scan these' })).toBeEnabled();
+  await expect(running).toHaveCount(0);
+});
+
+test('active filters are named, counted and can be taken off one by one', async ({ page, kani }, info) => {
+  const phone = info.project.name === 'phone';
+  const [one, two, other] = [await kani.series(), await kani.series(), await kani.series()];
+  for (const { id } of [one, two]) await kani.admin.call('PUT', `/manga/${id}/tracking`, { status: 'rereading' });
+  await kani.download(one.chapters[0]);
+  await kani.admin.call('PUT', `/chapter/${one.chapters[0]}/progress`, { page: 2 });
+  await kani.admin.call('PUT', '/chapters/read_status', { chapter_ids: two.chapters, is_read: true });
+  const grid = page.locator('.manga-grid');
+  const card = ({ id }) => grid.locator(`[data-manga-id="${id}"]`);
+  const chip = (name) => page.getByRole('button', { name: `Remove filter: ${name}` });
+  const shelf = page.getByRole('group', { name: 'Continue reading' });
+
+  await page.goto('/');
+  await expect(card(other)).toBeVisible();
+  await expect(shelf).toBeVisible();
+  await expect(shelf.getByRole('link').filter({ hasText: one.title.title })).toContainText(/Ch\. 1 · page 3 of 5/);
+  await page.getByRole('button', { name: phone ? 'Sort and filter' : 'Filters' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Reading status filter' }).click();
+  await page.getByRole('option', { name: 'Rereading' }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('status').filter({ hasText: '2 series' })).toBeVisible();
+  await expect(card(other)).toHaveCount(0);
+  await expect(shelf).toBeHidden();
+
+  if (phone) await page.getByRole('button', { name: 'Sort and filter' }).click();
+  else await page.getByRole('button', { name: /^Display/ }).click();
+  await page.getByText('Hide read').click();
+  await page.keyboard.press('Escape');
+  await expect(chip('Hide read')).toBeVisible();
+  await expect(card(two)).toHaveCount(0);
+  await expect(page.getByRole('status').filter({ hasText: '1 series' })).toBeVisible();
+
+  await page.reload();
+  await expect(chip('Reading status: Rereading')).toBeVisible();
+  await chip('Hide read').click();
+  await expect(card(two)).toBeVisible();
+  await page.getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect(card(other)).toBeVisible();
+  await expect(shelf).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+});
+
+test('the library keeps the order that was chosen', async ({ page, kani }, info) => {
+  await kani.series();
+  const sort = async () => {
+    if (info.project.name === 'phone') await page.getByRole('button', { name: 'Sort and filter' }).click();
+    return page.getByRole('button', { name: 'Sort order' });
+  };
+  await page.goto('/');
+  await (await sort()).click();
+  await page.getByRole('option', { name: 'Title Z–A' }).click();
+  await page.goto('/updates');
+  const asked = page.waitForRequest(/\/rest\/library\?.*sort_by=name_desc/);
+  await page.goto('/');
+  await asked;
+  await expect(await sort()).toHaveText('Title Z–A');
+});
+
+test('the library menu leads to everything that manages it, for those who may', async ({ page, context, kani }, info) => {
+  const { id } = await kani.series();
+  const menu = page.getByRole('button', { name: 'More for this page' });
+  const items = page.getByRole('menuitem');
+  await page.goto('/');
+  await menu.click();
+  await expect(items).toHaveText([
+    'Scan for chapters', 'Refresh details', 'Categories', 'Collections', 'Duplicates', 'Trash',
+  ]);
+  await page.getByRole('menuitem', { name: 'Collections' }).click();
+  await expect(page).toHaveURL(/section=collections/);
+
+  const name = `menu-${info.project.name}`;
+  const reader = await kani.person(name);
+  const person = (await kani.admin.call('GET', '/admin/users')).find((u) => u.username === name);
+  await kani.admin.call('POST', '/admin/roles', { slug: name, permissions: ['library:view', 'settings:view'] });
+  await kani.admin.call('POST', `/admin/users/${person.id}/roles`, { role_slug: name });
+  await kani.admin.call('DELETE', `/admin/users/${person.id}/roles/user`);
+  await context.clearCookies();
+  await context.addCookies(reader.cookies());
+  await page.goto('/');
+  await menu.click();
+  await expect(items).toHaveText(['Trash']);
+
+  await kani.admin.call('PATCH', `/admin/roles/${name}`, { permissions: ['library:view'] });
+  await page.reload();
+  await expect(page.locator(`.manga-grid [data-manga-id="${id}"]`)).toBeVisible();
+  await expect(menu).toHaveCount(0);
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await page.locator(`.manga-grid [data-manga-id="${id}"]`).click({ position: { x: 30, y: 60 } });
+  await expect(page.getByText('1 selected')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Mark as read' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Categories' })).toHaveCount(0);
+});
+
+test('a selected card shows its whole outline', async ({ page, kani }) => {
+  await kani.series();
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  const card = page.locator('.manga-grid [data-manga-id]').first();
+  await card.click({ position: { x: 30, y: 60 } });
+  await expect(page.getByText('1 selected').first()).toBeVisible();
+  const room = await card.evaluate((el) => {
+    let scroller = el.parentElement;
+    while (getComputedStyle(scroller).overflowY === 'visible') scroller = scroller.parentElement;
+    const [inner, outer] = [el.getBoundingClientRect(), scroller.getBoundingClientRect()];
+    return Math.min(inner.left - outer.left, inner.top - outer.top);
+  });
+  expect(room).toBeGreaterThanOrEqual(2);
+});
+
+test('a phone shows series without scrolling, and selecting takes over its bars', async ({ page, kani }, info) => {
+  test.skip(info.project.name !== 'phone');
+  const { id } = await kani.series();
+  await page.goto('/');
+  const card = page.locator(`.manga-grid [data-manga-id]`).first();
+  await expect(card).toBeVisible();
+  expect((await card.boundingBox()).y).toBeLessThan(330);
+
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await expect(page.locator('#bottom-nav')).toHaveAttribute('inert', '');
+  await page.locator(`.manga-grid [data-manga-id="${id}"]`).click({ position: { x: 30, y: 60 } });
+  const actions = page.getByRole('group', { name: '1 selected' }).last();
+  await expect(actions.getByRole('button')).toHaveText(['Categories', 'Mark as read', 'Remove', 'More']);
+  for (const button of await actions.getByRole('button').all()) {
+    expect(await button.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(button).toBeInViewport({ ratio: 1 });
+  }
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.locator('#bottom-nav')).not.toHaveAttribute('inert');
 });
 
 test('first setup asks whether to look for new chapters automatically', async ({ page, kani }) => {

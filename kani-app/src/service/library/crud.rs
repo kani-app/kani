@@ -59,12 +59,12 @@ impl AppService {
             .map_err(Into::into)
     }
 
-    /// Filtered/paginated library query. Returns (rows, has_next_page, total_pages).
+    /// Filtered/paginated library query. Returns (rows, has_next_page, matching series on all pages).
     pub async fn get_library_filtered(
         &self,
         user_id: UserId,
         f: &LibraryFilter,
-    ) -> Result<(Vec<crate::models::LibraryManga>, bool, Option<u32>)> {
+    ) -> Result<(Vec<crate::models::LibraryManga>, bool, u32)> {
         use kani_shared::types::MangaSortOrder;
 
         let filter_hash = compute_filter_hash(f);
@@ -225,8 +225,7 @@ impl AppService {
         for manga in &mut records {
             manga.resume = points.remove(&manga.id).filter(|next| next.started);
         }
-        let ps = page_size as i64;
-        let total_pages = Some(((total_count + ps - 1) / ps).max(0) as u32);
+        let total = u32::try_from(total_count).unwrap_or(0);
 
         self.cache
             .insert_library_listing(
@@ -234,11 +233,11 @@ impl AppService {
                 filter_hash,
                 page,
                 page_size,
-                Arc::new((records.clone(), has_next_page, total_pages)),
+                Arc::new((records.clone(), has_next_page, total)),
             )
             .await;
 
-        Ok((records, has_next_page, total_pages))
+        Ok((records, has_next_page, total))
     }
 
     /// Records which indexed field each row matched on, for rows the search did

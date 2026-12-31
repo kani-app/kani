@@ -6,20 +6,20 @@ import * as api from '../api.js';
 import { hasPermission } from '../session.js';
 import { getState, setState, updateState, subscribe } from '../cache.js';
 import { isReturning, keepScroll, navigate } from '../router.js';
-import { debounce, hasNextPage, deferredSkeleton, addPullToRefresh, withBusy } from '../utils.js';
+import { hasNextPage, deferredSkeleton, addPullToRefresh, withBusy } from '../utils.js';
 import { getTileSize, setTileSize } from '../tile-size.js';
-import { showConfirm, Modal, mountIntoModalRoot } from '../components/modal.js';
-import { TileSizeSelect } from '../components/tile-size-select.js';
+import { mountIntoModalRoot } from '../components/modal.js';
 import { BulkBar } from '../components/bulk-bar.js';
-import { mountSavedSearches } from '../components/library/saved-searches.js';
+import { LibraryToolbar } from '../components/library/library-toolbar.js';
 import { showCategoryAssignModal } from '../components/library/category-assign-modal.js';
 import { mountContinueShelf } from '../components/library/continue-shelf.js';
 import { getParam, pushState, replaceState } from '../url-params.js';
+import {
+  ANY_REMOVED_SOURCE, activeFilters, cleared, emptyFilters, filtersFromParams, filtersFromQuery, filtersToParams,
+  filtersToQuery, isWholeLibrary,
+} from '../library-filters.js';
+import { getLibrarySort, setLibrarySort } from '../library-sort.js';
 
-import { Combobox } from '../components/combobox.js';
-import { Select } from '../components/form/select.js';
-import { createSearchInput } from '../components/form/search-input.js';
-import { mountDisplayMenu } from '../components/library/display-menu.js';
 import { renderCategoryTabs } from '../components/tabs.js';
 import { openBulkMigrationDialogue } from '../components/bulk-migration-dialogue.js';
 import { renderPagination } from '../components/pagination.js';
@@ -29,32 +29,20 @@ import { createGridPlace } from '../grid-place.js';
 import { startLoading, finishLoading } from '../components/page-loading-bar.js';
 import { createErrorState } from '../components/error-state.js';
 import { createEmptyState } from '../components/empty-state.js';
-import { iconBookOpen, iconChevronDown, iconRefresh, iconCheck} from '../icons.js';
+import { iconBookOpen, iconRefresh, iconCheck } from '../icons.js';
 import { showToast, showApiError } from '../components/toast.js';
 import { showContextMenu } from '../components/menu.js';
 import { trashSeries } from '../components/trash-series.js';
 import { setPageHeader, clearPageHeader } from '../components/app-header.js';
 import { t } from '../i18n.js';
 import { prefersInfiniteScroll } from '../pagination-mode.js';
-import { MANGA_STATUSES } from '../manga-status.js';
 const html = htm.bind(h);
 
 
-const ANY_REMOVED_SOURCE = -1;
-
-let _search = '';
-let _statusFilter = /** @type {string|null} */ (null);
-let _tagFilter    = /** @type {number|null} */ (null);
-let _authorFilter = /** @type {number|null} */ (null);
-let _artistFilter = /** @type {number|null} */ (null);
-let _sourceFilter = /** @type {number|null} */ (null);
-let _orphanedFilter = false;
-let _catFilter        = /** @type {number|null} */ (null);
-let _collectionFilter = /** @type {number|null} */ (null);
-let _readingStatusFilter = /** @type {number|null} */ (null);
-let _hideNoUnread = false;
-let _hideCompletedStatus = false;
-let _sortOrder = 'up';
+let _filters = emptyFilters();
+let _sortOrder = '';
+/** @type {number|null} */ let _libraryTotal = null;
+/** @type {number|null} */ let _matching = null;
 let _page = 1;
 const PAGE_SIZE = 60;
 /** @type {import('../tile-size.js').TileSize} */
@@ -86,7 +74,6 @@ function _isInfinite() {
 /** @type {AbortController|null} */ let _abort = null;
 /** @type {(() => void)|null} */   let _removePullToRefresh = null;
 /** @type {{ destroy: () => void }|null} */ let _shelfHandle = null;
-/** @type {HTMLElement|null} */ let _savedSearchesEl = null;
 /** @type {(() => void)|null} */   let _unsubRefresh = null;
 /** @type {(() => void)|null} */   let _unsubInvalidation = null;
 /** @type {(() => void)|null} */   let _unsubScanning = null;
@@ -95,7 +82,10 @@ function _isInfinite() {
 /** True while a scan triggered from this page is in flight. */
 let _scanInProgress = false;
 let _scanSubmitting = false;
-/** @type {(() => void)|null} */   let _paintScanButton = null;
+/** @type {(() => void)|null} */   let _paintHeader = null;
+/** @type {(() => void)|null} */   let _renderToolbar = null;
+/** @type {HTMLElement|null} */    let _toolbarEl = null;
+/** @type {HTMLElement|null} */    let _shelfEl = null;
 /** @type {(() => void)|null} */   let _unsubScanState = null;
 /** @type {(() => void)|null} */   let _destroyPagination = null;
 /** @type {(() => void)|null} */   let _destroyTabs = null;
@@ -103,21 +93,9 @@ let _scanSubmitting = false;
 const _mangaById = new Map();
 /** @type {IntersectionObserver|null} */ let _sentinelObserver = null;
 
-/** @type {HTMLElement|null} */    let _authorContainer = null;
-/** @type {HTMLElement|null} */    let _artistContainer = null;
-/** @type {HTMLElement|null} */    let _tagsContainer = null;
-/** @type {HTMLElement|null} */    let _sourceContainer = null;
-/** @type {HTMLElement[]} */       let _sortMountEls = [];
-/** @type {HTMLElement|null} */    let _statusMountEl = null;
-/** @type {HTMLElement|null} */    let _readingStatusMountEl = null;
-/** @type {HTMLElement[]} */       let _displayMountEls = [];
 /** @type {HTMLElement|null} */    let _gridEl = null;
 /** @type {HTMLElement|null} */    let _paginEl = null;
-/** @type {NodeListOf<HTMLInputElement>|null} */ let _searchEls = null;
 /** @type {HTMLElement|null} */    let _container = null;
-/** @type {(() => void)|null} */   let _mountComboboxesFn = null;
-/** @type {(() => void)|null} */   let _renderFilterControlsFn = null;
-/** @type {(() => void)|null} */   let _updateFilterCountFn = null;
 /** @type {(() => void)|null} */   let _cancelInitSkeleton = null;
 
 let _selectMode = false;
@@ -133,33 +111,12 @@ const CONTEXT_MENU_AFTER_LONG_PRESS_GUARD_MS = 500;
 /** @type {ReturnType<typeof setTimeout>|null} */ let _lpTimer = null;
 
 
-function _hasActiveFilters() {
-  return !!(_search || _statusFilter || _readingStatusFilter != null ||
-    _hideNoUnread || _hideCompletedStatus || _tagFilter != null ||
-    _authorFilter != null || _artistFilter != null || _sourceFilter != null || _orphanedFilter);
-}
-
-function _clearAllFilters() {
-  _search = '';
-  _statusFilter = null;
-  _readingStatusFilter = null;
-  _hideNoUnread = false;
-  _hideCompletedStatus = false;
-  _tagFilter = null;
-  _authorFilter = null;
-  _artistFilter = null;
-  _sourceFilter = null;
-  _orphanedFilter = false;
-  _catFilter = null;
-  _collectionFilter = null;
+/** @param {Partial<import('../library-filters.js').LibraryFilters>} change */
+function _changeFilters(change) {
+  _filters = { ..._filters, ...change };
   _page = 1;
-  if (_container) {
-    for (const el of _container.querySelectorAll('.js-search')) /** @type {HTMLInputElement} */ (el).value = '';
-    _mountComboboxesFn?.();
-    _renderFilterControlsFn?.();
-    _updateFilterCountFn?.();
-  }
-  _updateUrl();
+  _updateUrl(Object.keys(change).join() === 'search');
+  _renderToolbar?.();
   _fetchLibrary();
 }
 
@@ -169,75 +126,80 @@ export async function init(container) {
   document.title = t('library.title');
   _tileSize = getTileSize();
 
-  // Restore filter state from URL params
-  _page       = parseInt(getParam('page') ?? '1', 10) || 1;
-  _search     = getParam('search') ?? '';
-  _statusFilter = getParam('status') || null;
-  _tagFilter  = getParam('tag_id')    ? Number(getParam('tag_id'))    : null;
-  _authorFilter = getParam('author_id') ? Number(getParam('author_id')) : null;
-  _artistFilter = getParam('artist_id') ? Number(getParam('artist_id')) : null;
-  _sourceFilter = getParam('source_id') ? Number(getParam('source_id')) : null;
-  _orphanedFilter = getParam('orphaned') === '1';
-  _catFilter        = getParam('cat_id')        ? Number(getParam('cat_id'))        : null;
-  _collectionFilter = getParam('collection_id') ? Number(getParam('collection_id')) : null;
-  _readingStatusFilter = getParam('reading_status') ? Number(getParam('reading_status')) : null;
-  _hideNoUnread = getParam('hide_no_unread') === '1';
-  _hideCompletedStatus = getParam('hide_completed') === '1';
-  _sortOrder  = getParam('sort') ?? 'updated_desc';
+  _page = parseInt(getParam('page') ?? '1', 10) || 1;
+  _filters = filtersFromParams(getParam);
+  _sortOrder = getParam('sort') ?? getLibrarySort();
 
-  let refreshBtn = /** @type {HTMLButtonElement|null} */ (null);
+  const canRefresh = hasPermission('library:refresh');
+  const canManage = hasPermission('library:manage');
+  const canOpenSettings = hasPermission('settings:view');
 
-  if (hasPermission('library:refresh')) {
-    refreshBtn = document.createElement('button');
-    refreshBtn.type = 'button';
-    refreshBtn.className = 'btn-secondary btn-sm flex items-center gap-2';
-    refreshBtn.innerHTML = `<span class="icon-sm shrink-0">${iconRefresh}</span><span>${t('library.refresh_all')}</span>`;
-  }
+  const selectBtn = document.createElement('button');
+  selectBtn.type = 'button';
+  selectBtn.className = 'btn-secondary btn-sm header-select';
+  selectBtn.textContent = t('library.menu.select');
+  selectBtn.addEventListener('click', () => { if (_selectMode) _exitSelectMode(); else _enterSelectMode(); });
 
-  let scanAllBtn = /** @type {HTMLButtonElement|null} */ (null);
-  if (hasPermission('library:refresh')) {
-    scanAllBtn = document.createElement('button');
-    scanAllBtn.type = 'button';
-    scanAllBtn.className = 'btn-ghost btn-sm';
-    scanAllBtn.textContent = t('library.scan_all');
-    scanAllBtn.addEventListener('click', async () => {
-      _scanInProgress = true;
-      _scanSubmitting = true;
-      _applyScanState(getState('scanState'));
-      try {
-        await api.scanMangaMultiple('all', { categoryId: _catFilter, collectionId: _collectionFilter });
-      } catch (e) {
-        showApiError(e);
-        _scanInProgress = false;
-      } finally {
-        _scanSubmitting = false;
-        _applyScanState(getState('scanState'));
-      }
-    });
-  }
+  const progressEl = document.createElement('span');
+  progressEl.className = 'hidden items-center gap-1.5 text-sm text-text-muted whitespace-nowrap';
+  progressEl.innerHTML = `<span class="icon-sm shrink-0 animate-spin" aria-hidden="true">${iconRefresh}</span>`
+    + '<span class="js-progress-label" role="status"></span><span class="js-progress-share" aria-hidden="true"></span>';
 
-  function _applyScanState(state) {
-    if (!scanAllBtn) return;
-    const isRunning = state.type === 'running';
-    scanAllBtn.disabled = isRunning || _scanSubmitting;
-    if (isRunning) {
-      _showProgress(scanAllBtn, state, t('library.scanning'));
-    } else {
-      const inTab = _catFilter != null || _collectionFilter != null;
-      scanAllBtn.textContent = inTab ? t('library.scan_tab') : t('library.scan_all');
+  const _scan = async () => {
+    _scanInProgress = true;
+    _scanSubmitting = true;
+    _paintHeader?.();
+    try {
+      await api.scanMangaMultiple('all', { categoryId: _filters.category, collectionId: _filters.collection });
+    } catch (e) {
+      showApiError(e);
+      _scanInProgress = false;
+    } finally {
+      _scanSubmitting = false;
+      _paintHeader?.();
     }
-  }
+  };
 
-  /** @param {HTMLButtonElement} btn @param {{ completed: number, total: number }} state @param {string} label */
-  function _showProgress(btn, { completed, total }, label) {
-    const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
-    btn.innerHTML = `<span class="icon-sm shrink-0 animate-spin">${iconRefresh}</span><span>${pct > 0 ? `${pct}%` : label}</span>`;
-  }
+  let _headerShown = '';
+  _paintHeader = () => {
+    const scan = getState('scanState');
+    const refresh = getState('refreshState');
+    const scanning = scan.type === 'running' || _scanSubmitting;
+    const refreshing = refresh.type === 'running';
+    const inTab = _filters.category != null || _filters.collection != null;
 
-  const _hdrActions = /** @type {HTMLElement[]} */ ([]);
-  if (scanAllBtn) _hdrActions.push(scanAllBtn);
-  if (refreshBtn) _hdrActions.push(refreshBtn);
-  setPageHeader({ crumbs: [{ label: t('library.nav.title') }], actions: _hdrActions.length ? _hdrActions : null });
+    const running = scan.type === 'running' ? scan : refreshing ? refresh : null;
+    const label = scanning ? t('library.scanning') : refreshing ? t('library.refreshing') : '';
+    const share = running && running.total > 0 ? Math.round((running.completed / running.total) * 100) : 0;
+    const labelEl = /** @type {HTMLElement} */ (progressEl.querySelector('.js-progress-label'));
+    if (labelEl.textContent !== label) labelEl.textContent = label;
+    /** @type {HTMLElement} */ (progressEl.querySelector('.js-progress-share')).textContent = share > 0 ? `${share}%` : '';
+    progressEl.classList.toggle('hidden', !label);
+    progressEl.classList.toggle('inline-flex', !!label);
+
+    const shown = JSON.stringify([scanning, refreshing, inTab, _libraryTotal]);
+    if (shown === _headerShown) return;
+    _headerShown = shown;
+    setPageHeader({
+      crumbs: [{ label: t('library.nav.title'), count: _libraryTotal }],
+      actions: [progressEl, selectBtn],
+      keepInBar: true,
+      menu: [
+        ...(canRefresh ? [
+          { label: inTab ? t('library.scan_tab') : t('library.scan_all'), action: _scan, disabled: scanning },
+          { label: t('library.refresh_all'), action: () => { api.startRefreshAll().catch(showApiError); }, disabled: refreshing },
+          { divider: /** @type {const} */ (true) },
+        ] : []),
+        ...(canManage && canOpenSettings ? [
+          { label: t('library.bulk.categories'), href: '/settings?section=library' },
+          { label: t('settings.section.collections.label'), href: '/settings?section=collections' },
+          { label: t('library.menu.duplicates'), href: '/settings?section=manga-management' },
+        ] : []),
+        ...(canOpenSettings ? [{ label: t('settings.section.trash.label'), href: '/settings?section=trash' }] : []),
+      ],
+    });
+  };
+  _paintHeader();
 
   // Desktop and tablet fill the shell exactly: the tabs, filters and pager
   // hold their place and only the grid moves. Mobile scrolls the document.
@@ -249,50 +211,7 @@ export async function init(container) {
       <!-- Category tabs (horizontal scroll on mobile) -->
       <div class="js-tabs shrink-0 overflow-x-auto [scrollbar-width:none] [-webkit-overflow-scrolling:touch]"></div>
 
-      <!-- Search bar (mobile only — on desktop it lives inline in the controls row) -->
-      <div class="js-search-slot-mobile lg:hidden"></div>
-
-      <!-- Controls row: search (desktop) + Filters toggle + sort + card size + display -->
-      <div class="flex items-center gap-2">
-        <div class="js-search-slot-desktop hidden lg:block lg:flex-1"></div>
-        <button
-          type="button"
-          class="js-filter-toggle input flex items-center justify-between gap-2 text-left w-full lg:w-auto flex-1 lg:flex-none"
-          aria-expanded="false"
-          aria-controls="library-filters"
-        >
-          <span class="flex items-center gap-2 text-sm font-medium">
-            ${t('library.filters')}
-            <span class="js-filter-count hidden items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-accent text-on-accent text-xs font-medium"></span>
-          </span>
-          <span class="icon-sm text-text-muted transition-transform js-filter-chevron">${iconChevronDown}</span>
-        </button>
-        <div class="js-sort-mount hidden lg:block shrink-0"></div>
-        <div class="js-tile-size-mount w-28 shrink-0"></div>
-        <div class="js-display-mount shrink-0"></div>
-      </div>
-
-      <!-- Parking spot for the filter panel while its sheet is closed. -->
-      <div class="js-filters-home hidden"></div>
-
-      <!-- Filter panel — moved into a sheet when open, never shown in flow -->
-      <div id="library-filters" class="js-filters hidden flex-col gap-2">
-        <!-- Sort. Inline in the controls row on desktop. -->
-        <div class="flex items-center gap-2 lg:hidden">
-          <div class="js-sort-mount flex-1"></div>
-        </div>
-        <!-- One column, uniform widths. The ragged mix of intrinsic and
-             full-width pills had no edge to follow down either side. -->
-        <div class="flex flex-col gap-2">
-          <div class="js-status-mount w-full"></div>
-          <div class="js-reading-status-mount w-full"></div>
-          <div class="js-tags-combobox w-full"></div>
-          <div class="js-author-combobox w-full"></div>
-          <div class="js-artist-combobox w-full"></div>
-          <div class="js-source-combobox w-full"></div>
-          <div class="js-saved-searches flex items-center gap-2"></div>
-        </div>
-      </div>
+      <div class="js-toolbar shrink-0 flex flex-col gap-3"></div>
 
       <!-- The scrolling region. The shelf scrolls with the grid rather than
            pinning: on a 720 px screen a pinned shelf would leave the grid a
@@ -312,39 +231,11 @@ export async function init(container) {
 
   _gridEl          = /** @type {HTMLElement} */ (container.querySelector('.js-grid'));
   _paginEl         = /** @type {HTMLElement} */ (container.querySelector('.js-pagination'));
-  _authorContainer = /** @type {HTMLElement} */ (container.querySelector('.js-author-combobox'));
-  _artistContainer = /** @type {HTMLElement} */ (container.querySelector('.js-artist-combobox'));
-  _tagsContainer   = /** @type {HTMLElement} */ (container.querySelector('.js-tags-combobox'));
-  _sourceContainer = /** @type {HTMLElement} */ (container.querySelector('.js-source-combobox'));
+  _toolbarEl       = /** @type {HTMLElement} */ (container.querySelector('.js-toolbar'));
+  _shelfEl         = /** @type {HTMLElement} */ (container.querySelector('.js-shelf'));
 
   const tabsEl           = /** @type {HTMLElement} */ (container.querySelector('.js-tabs'));
 
-  // Search fields (one per breakpoint, values kept in sync). Built via the
-  // shared factory; the inputs keep the js-search class so the sync/clear-all
-  // wiring below is unchanged.
-  for (const slotSel of ['.js-search-slot-mobile', '.js-search-slot-desktop']) {
-    const slot = /** @type {HTMLElement} */ (container.querySelector(slotSel));
-    if (!slot) continue;
-    const { el } = createSearchInput({
-      value: _search,
-      placeholder: t('library.search.placeholder'),
-      ariaLabel: t('library.search.aria'),
-      inputClass: 'js-search',
-    });
-    slot.appendChild(el);
-  }
-  const searchEls        = /** @type {NodeListOf<HTMLInputElement>} */ (container.querySelectorAll('.js-search'));
-  _searchEls = searchEls;
-  _sortMountEls         = [...container.querySelectorAll('.js-sort-mount')].map(el => /** @type {HTMLElement} */ (el));
-  _statusMountEl        = /** @type {HTMLElement} */ (container.querySelector('.js-status-mount'));
-  _readingStatusMountEl = /** @type {HTMLElement} */ (container.querySelector('.js-reading-status-mount'));
-  _displayMountEls      = [...container.querySelectorAll('.js-display-mount')].map(el => /** @type {HTMLElement} */ (el));
-  const sizeMountEls     = /** @type {NodeListOf<HTMLElement>} */ (container.querySelectorAll('.js-tile-size-mount'));
-  const shelfEl          = /** @type {HTMLElement} */ (container.querySelector('.js-shelf'));
-  const filterToggle    = /** @type {HTMLButtonElement} */ (container.querySelector('.js-filter-toggle'));
-  const filtersEl       = /** @type {HTMLElement} */ (container.querySelector('.js-filters'));
-  const filterCountEl   = /** @type {HTMLElement} */ (container.querySelector('.js-filter-count'));
-  const filterChevronEl = /** @type {HTMLElement} */ (container.querySelector('.js-filter-chevron'));
   _gridEl.addEventListener('contextmenu', (e) => {
     const card = /** @type {HTMLElement|null} */ (/** @type {HTMLElement} */ (e.target)?.closest('[data-manga-id]'));
     if (!card) return;
@@ -390,62 +281,43 @@ export async function init(container) {
   };
   document.addEventListener('keydown', _escHandler);
 
-  function _updateFilterCount() {
-    if (!filterCountEl) return;
-    const count = [_statusFilter, _readingStatusFilter != null ? true : null, _hideNoUnread || null, _hideCompletedStatus || null, _tagFilter != null ? true : null, _authorFilter != null ? true : null, _artistFilter != null ? true : null, _sourceFilter != null || _orphanedFilter ? true : null].filter(Boolean).length;
-    if (count > 0) {
-      filterCountEl.textContent = String(count);
-      filterCountEl.classList.remove('hidden');
-      filterCountEl.classList.add('inline-flex');
-    } else {
-      filterCountEl.classList.add('hidden');
-      filterCountEl.classList.remove('inline-flex');
-    }
-  }
-  _updateFilterCountFn = _updateFilterCount;
-  _updateFilterCount();
-
-  // Overlays the grid rather than expanding in flow, so results stay visible.
-  // modal.js's default is the design system's rule — sheet on mobile, centred
-  // card from sm: up. `sheet` would force the sheet at every width.
-  const filtersHomeEl = /** @type {HTMLElement} */ (container.querySelector('.js-filters-home'));
-
-  function _setFiltersOpen(open) {
-    if (open) {
-      filtersEl.classList.remove('hidden');
-      filtersEl.classList.add('flex');
-    } else {
-      // Re-parent before unmounting, or Preact takes the panel down with it.
-      filtersHomeEl?.appendChild(filtersEl);
-      filtersEl.classList.add('hidden');
-      filtersEl.classList.remove('flex');
-    }
-    filterChevronEl?.classList.toggle('rotate-180', open);
-    filterToggle?.setAttribute('aria-expanded', String(open));
-
-    mountIntoModalRoot(open
-      ? html`
-        <${Modal}
-          open=${true}
-          title=${t('library.filters')}
-          onClose=${() => _setFiltersOpen(false)}
-        >
-          <div class="flex flex-col gap-2" ref=${(el) => { if (el) el.appendChild(filtersEl); }}></div>
-        <//>
-      `
-      : null);
-  }
-
-  filterToggle?.addEventListener('click', () => {
-    _setFiltersOpen(filterToggle.getAttribute('aria-expanded') !== 'true');
-  });
+  let options = /** @type {import('../components/library/library-toolbar.js').FilterOptions} */ (
+    { tags: [], authors: [], artists: [], sources: [] });
+  _renderToolbar = () => {
+    if (!_toolbarEl) return;
+    render(html`<${LibraryToolbar}
+      filters=${_filters}
+      options=${options}
+      sort=${_sortOrder}
+      tileSize=${_tileSize}
+      matching=${_matching}
+      onFilters=${_changeFilters}
+      onSort=${(/** @type {string} */ sort) => {
+        _sortOrder = sort;
+        setLibrarySort(sort);
+        _page = 1;
+        _updateUrl(true);
+        _renderToolbar?.();
+        _fetchLibrary();
+      }}
+      onTileSize=${(/** @type {import('../tile-size.js').TileSize} */ size) => {
+        _tileSize = size;
+        setTileSize(size);
+        _place?.hold();
+        _renderToolbar?.();
+      }}
+      onApplySaved=${_applySearchQuery}
+      getSavedQuery=${_currentFiltersForSavedSearch}
+    />`, _toolbarEl);
+  };
+  _renderToolbar();
 
   // Show skeleton only if data takes > 150 ms
   _cancelInitSkeleton = deferredSkeleton(() => {
     const grid = _mangaGridEl();
     if (grid) grid.innerHTML = skeletonGridItems(PAGE_SIZE);
   });
-  _place = createGridPlace(container, { watch: [_gridEl, shelfEl], returning: isReturning() });
+  _place = createGridPlace(container, { watch: [_gridEl, _shelfEl], returning: isReturning() });
 
   const [tags, authors, artists, categories, collectionsRaw, sourcesRaw] = await Promise.allSettled([
     api.getTags(), api.getAuthors(), api.getArtists(), api.getCategories(),
@@ -462,25 +334,16 @@ export async function init(container) {
   ];
 
   function _activeTabId() {
-    if (_collectionFilter != null) return -(_collectionFilter);
-    return _catFilter;
+    if (_filters.collection != null) return -(_filters.collection);
+    return _filters.category;
   }
 
   function _onTabSelect(id) {
-    if (id === null) {
-      _catFilter = null;
-      _collectionFilter = null;
-    } else if (id < 0) {
-      _catFilter = null;
-      _collectionFilter = -(id);
-    } else {
-      _catFilter = id;
-      _collectionFilter = null;
-    }
-    _page = 1;
-    _updateUrl();
+    _changeFilters({
+      category: id !== null && id > 0 ? id : null,
+      collection: id !== null && id < 0 ? -id : null,
+    });
     tabsHandle.update(_activeTabId());
-    _fetchLibrary();
   }
 
   const tabsHandle = renderCategoryTabs(tabsEl, {
@@ -490,173 +353,24 @@ export async function init(container) {
   });
   _destroyTabs = tabsHandle.destroy;
 
-  // Mount Preact Combobox for tags/author/artist
-  const tagOptions    = (Array.isArray(tags)    ? tags    : []).map(t => ({ id: t.id ?? t, name: t.name ?? t }));
-  const authorOptions = (Array.isArray(authors) ? authors : []).map(a => ({ id: a.id, name: a.name }));
-  const artistOptions = (Array.isArray(artists) ? artists : []).map(a => ({ id: a.id, name: a.name }));
   const sourceList = Array.isArray(sourcesRaw) ? sourcesRaw : [];
   const removedSources = sourceList.filter(src => src.status === 'removed');
-  const sourceOptions = [
-    ...sourceList.filter(src => src.status !== 'removed').map(src => ({ id: src.id, name: src.name })),
-    ...(removedSources.length > 0 ? [{ id: ANY_REMOVED_SOURCE, name: t('library.filter.source.any_removed') }] : []),
-    ...removedSources.map(src => ({ id: src.id, name: t('library.filter.source.removed', { name: src.name }) })),
-  ];
-
-  function _mountComboboxes() {
-    if (_tagsContainer) {
-      render(html`<${Combobox}
-        options=${tagOptions}
-        value=${_tagFilter}
-        onChange=${(id) => { _tagFilter = id; _page = 1; _mountComboboxes(); _updateFilterCount(); _updateUrl(); _fetchLibrary(); }}
-        placeholder=${t('library.filter.all_tags')}
-      />`, _tagsContainer);
-    }
-    if (_authorContainer) {
-      render(html`<${Combobox}
-        options=${authorOptions}
-        value=${_authorFilter}
-        onChange=${(id) => { _authorFilter = id; _page = 1; _mountComboboxes(); _updateFilterCount(); _updateUrl(); _fetchLibrary(); }}
-        placeholder=${t('library.filter.author')}
-      />`, _authorContainer);
-    }
-    if (_artistContainer) {
-      render(html`<${Combobox}
-        options=${artistOptions}
-        value=${_artistFilter}
-        onChange=${(id) => { _artistFilter = id; _page = 1; _mountComboboxes(); _updateFilterCount(); _updateUrl(); _fetchLibrary(); }}
-        placeholder=${t('library.filter.artist')}
-      />`, _artistContainer);
-    }
-    if (_sourceContainer) {
-      render(html`<${Combobox}
-        options=${sourceOptions}
-        value=${_orphanedFilter ? ANY_REMOVED_SOURCE : _sourceFilter}
-        onChange=${(id) => { _orphanedFilter = id === ANY_REMOVED_SOURCE; _sourceFilter = _orphanedFilter ? null : id; _page = 1; _mountComboboxes(); _updateFilterCount(); _updateUrl(); _fetchLibrary(); }}
-        placeholder=${t('library.filter.source')}
-      />`, _sourceContainer);
-    }
-  }
-  _mountComboboxesFn = _mountComboboxes;
-  _mountComboboxes();
-
-  _savedSearchesEl = /** @type {HTMLElement|null} */ (container.querySelector('.js-saved-searches'));
-  if (_savedSearchesEl) mountSavedSearches(_savedSearchesEl, { getCurrentFilters: _currentFiltersForSavedSearch, onApply: _applySearchQuery });
-
-  for (const searchEl of searchEls) {
-    searchEl.addEventListener('input', debounce(() => {
-      _search = searchEl.value.trim();
-      for (const other of searchEls) { if (other !== searchEl) other.value = searchEl.value; }
-      _page = 1;
-      _updateUrl(true);
-      _fetchLibrary();
-    }, 300));
-  }
-
-  const SORT_OPTIONS = [
-    ['updated_desc', t('library.sort.updated_desc')],
-    ['updated_asc', t('library.sort.updated_asc')],
-    ['name_asc', t('library.sort.name_asc')],
-    ['name_desc', t('library.sort.name_desc')],
-    ['added_desc', t('library.sort.added_desc')],
-    ['added_asc', t('library.sort.added_asc')],
-    ['score_desc', t('library.sort.score_desc')],
-    ['score_asc', t('library.sort.score_asc')],
-    ['last_read_desc', t('library.sort.last_read_desc')],
-  ].map(([value, label]) => ({ value, label }));
-
-  const STATUS_OPTIONS = ['', ...MANGA_STATUSES].map(v => ({
-    value: v,
-    label: v ? t(`manga.status.${v}`) : t('library.status.all'),
-  }));
-
-  const READING_STATUS_OPTIONS = [
-    ['', t('library.reading_status.all')],
-    ['0', t('library.reading_status.reading')],
-    ['1', t('library.reading_status.on_hold')],
-    ['2', t('library.reading_status.dropped')],
-    ['3', t('library.reading_status.plan_to_read')],
-    ['4', t('library.reading_status.completed')],
-    ['5', t('library.reading_status.rereading')],
-  ].map(([value, label]) => ({ value, label }));
-
-  function _renderFilterControls() {
-    for (const el of _sortMountEls) {
-      render(html`<${Select}
-        options=${SORT_OPTIONS}
-        value=${_sortOrder}
-        ariaLabel=${t('library.sort.aria')}
-        onChange=${(/** @type {string} */ v) => { _sortOrder = v; _page = 1; _renderFilterControls(); _updateUrl(); _fetchLibrary(); }}
-      />`, el);
-    }
-    if (_statusMountEl) {
-      render(html`<${Select}
-        options=${STATUS_OPTIONS}
-        value=${_statusFilter ?? ''}
-        ariaLabel=${t('library.status.aria')}
-        onChange=${(/** @type {string} */ v) => { _statusFilter = v || null; _page = 1; _renderFilterControls(); _updateFilterCount(); _updateUrl(); _fetchLibrary(); }}
-      />`, _statusMountEl);
-    }
-    if (_readingStatusMountEl) {
-      render(html`<${Select}
-        options=${READING_STATUS_OPTIONS}
-        value=${_readingStatusFilter != null ? String(_readingStatusFilter) : ''}
-        ariaLabel=${t('library.reading_status.aria')}
-        onChange=${(/** @type {string} */ v) => { _readingStatusFilter = v ? Number(v) : null; _page = 1; _renderFilterControls(); _updateFilterCount(); _updateUrl(); _fetchLibrary(); }}
-      />`, _readingStatusMountEl);
-    }
-    for (const el of _displayMountEls) {
-      mountDisplayMenu(el, {
-        hideRead: _hideNoUnread,
-        hideCompleted: _hideCompletedStatus,
-        onChangeHideRead: (/** @type {boolean} */ v) => { _hideNoUnread = v; _page = 1; _renderFilterControls(); _updateFilterCount(); _updateUrl(); _fetchLibrary(); },
-        onChangeHideCompleted: (/** @type {boolean} */ v) => { _hideCompletedStatus = v; _page = 1; _renderFilterControls(); _updateFilterCount(); _updateUrl(); _fetchLibrary(); },
-      });
-    }
-  }
-  _renderFilterControlsFn = _renderFilterControls;
-  _renderFilterControls();
-
-  const _renderTileSize = () => {
-    for (const mountEl of sizeMountEls) {
-      render(html`<${TileSizeSelect}
-        value=${_tileSize}
-        onChange=${(/** @type {import('../tile-size.js').TileSize} */ size) => {
-          _tileSize = size;
-          setTileSize(size);
-          _place?.hold();
-          _renderTileSize();
-        }}
-      />`, mountEl);
-    }
+  const named = (/** @type {any} */ list) => (Array.isArray(list) ? list : []).map(({ id, name }) => ({ id, name }));
+  options = {
+    tags: named(tags),
+    authors: named(authors),
+    artists: named(artists),
+    sources: [
+      ...sourceList.filter(src => src.status !== 'removed').map(src => ({ id: src.id, name: src.name })),
+      ...(removedSources.length > 0 ? [{ id: ANY_REMOVED_SOURCE, name: t('library.filter.source.any_removed') }] : []),
+      ...removedSources.map(src => ({ id: src.id, name: t('library.filter.source.removed', { name: src.name }) })),
+    ],
   };
-  _renderTileSize();
+  _renderToolbar?.();
 
-  refreshBtn?.addEventListener('click', async () => {
-    if (refreshBtn) refreshBtn.disabled = true;
-    try {
-      await api.startRefreshAll();
-    } catch (e) {
-      if (refreshBtn) refreshBtn.disabled = false;
-      showApiError(e);
-    }
-  });
-
-
-  function _applyRefreshState(state) {
-    if (!refreshBtn) return;
-    refreshBtn.disabled = state.type === 'running';
-    if (state.type === 'running') {
-      _showProgress(refreshBtn, state, t('library.refreshing'));
-    } else {
-      refreshBtn.innerHTML = `<span class="icon-sm shrink-0">${iconRefresh}</span><span>${t('library.refresh_all')}</span>`;
-    }
-  }
-
-  _unsubRefresh = subscribe('refreshState', _applyRefreshState);
-  _applyRefreshState(getState('refreshState'));
-  _paintScanButton = () => _applyScanState(getState('scanState'));
-  _unsubScanState = subscribe('scanState', _paintScanButton);
-  _paintScanButton();
+  _unsubRefresh = subscribe('refreshState', () => _paintHeader?.());
+  _unsubScanState = subscribe('scanState', () => _paintHeader?.());
+  _paintHeader?.();
 
   let _lastInvalidation = getState('libraryInvalidation');
   _unsubInvalidation = subscribe('libraryInvalidation', (val) => {
@@ -715,8 +429,8 @@ export async function init(container) {
     });
   });
 
-  if (shelfEl) {
-    _shelfHandle = mountContinueShelf(shelfEl, {
+  if (_shelfEl) {
+    _shelfHandle = mountContinueShelf(_shelfEl, {
       loadItems: () => api.getContinueReadingShelf(12),
     });
   }
@@ -734,22 +448,11 @@ export async function init(container) {
 
 
 function _updateUrl(replace = false) {
-  _paintScanButton?.();
+  _paintHeader?.();
   const params = {
-    page:            _page > 1                    ? _page          : null,
-    search:          _search                      || null,
-    status:          _statusFilter                || null,
-    tag_id:          _tagFilter                   ?? null,
-    author_id:       _authorFilter                ?? null,
-    artist_id:       _artistFilter                ?? null,
-    source_id:       _sourceFilter                ?? null,
-    orphaned:        _orphanedFilter              ? '1' : null,
-    cat_id:          _catFilter                   ?? null,
-    collection_id:   _collectionFilter            ?? null,
-    reading_status:  _readingStatusFilter != null ? _readingStatusFilter : null,
-    hide_no_unread:  _hideNoUnread                ? '1' : null,
-    hide_completed:  _hideCompletedStatus         ? '1' : null,
-    sort:            _sortOrder && _sortOrder !== 'updated_desc' ? _sortOrder : null,
+    ...filtersToParams(_filters),
+    page: _page > 1 ? _page : null,
+    sort: _sortOrder === getLibrarySort() ? null : _sortOrder,
   };
   if (replace) replaceState(params);
   else pushState(params);
@@ -764,6 +467,7 @@ function _fetchLibrary({ reload = false } = {}) {
   const firstPage = infinite && reload ? 1 : _page;
   const pages = Array.from({ length: _page - firstPage + 1 }, (_, i) => firstPage + i);
   _placePagination(infinite);
+  if (_shelfEl) _shelfEl.hidden = !isWholeLibrary(_filters);
 
   _abort?.abort();
   _abort = new AbortController();
@@ -783,20 +487,9 @@ function _fetchLibrary({ reload = false } = {}) {
   startLoading();
 
   Promise.all(pages.map((page) => api.getLibrary({
+    ...filtersToQuery(_filters),
     page,
     page_size: PAGE_SIZE,
-    search: _search || undefined,
-    status_filter: _statusFilter ? MANGA_STATUSES.indexOf(_statusFilter) : undefined,
-    reading_status_filter: _readingStatusFilter ?? undefined,
-    hide_no_unread: _hideNoUnread || undefined,
-    hide_completed_status: _hideCompletedStatus || undefined,
-    tag_filter: _tagFilter ?? undefined,
-    author_filter: _authorFilter ?? undefined,
-    artist_filter: _artistFilter ?? undefined,
-    source_id: _sourceFilter ?? undefined,
-    orphaned: _orphanedFilter || undefined,
-    category_filter: _catFilter ?? undefined,
-    collection_id: _collectionFilter ?? undefined,
     sort_by: _sortOrder,
   }, signal))).then(results => {
     if (!_gridEl || !_paginEl) return;
@@ -809,6 +502,14 @@ function _fetchLibrary({ reload = false } = {}) {
       : [];
     const items = results.flatMap(itemsOf);
     const result = results[results.length - 1];
+    _matching = result?.total ?? null;
+    _renderToolbar?.();
+    if (isWholeLibrary(_filters)) {
+      _libraryTotal = _matching;
+      _paintHeader?.();
+    } else if (reload || _libraryTotal == null) {
+      _countLibrary();
+    }
     for (const m of items) _mangaById.set(Number(m.id), { id: Number(m.id), title: m.title, cover_url: m.cover_url ?? null });
 
     if (reload && !infinite && items.length === 0 && _page > 1) {
@@ -824,13 +525,11 @@ function _fetchLibrary({ reload = false } = {}) {
     if (!isAppend) _gridEl.innerHTML = '';
 
     if (items.length === 0 && !isAppend) {
-      const hasFilters = _hasActiveFilters();
-      const hasCategoryOnly = !hasFilters && _catFilter != null;
       let emptyOpts;
-      if (hasCategoryOnly) {
-        emptyOpts = { icon: iconBookOpen, title: t('library.empty.category') };
-      } else if (hasFilters || _catFilter != null) {
-        emptyOpts = { icon: iconBookOpen, title: t('library.empty.filters'), subtitle: t('library.empty.filters.subtitle'), action: { label: t('library.empty.filters.action'), onClick: _clearAllFilters } };
+      if (_filters.search || activeFilters(_filters).length > 0) {
+        emptyOpts = { icon: iconBookOpen, title: t('library.empty.filters'), action: { label: t('library.empty.filters.action'), onClick: () => _changeFilters({ search: '', ...cleared() }) } };
+      } else if (_filters.category != null || _filters.collection != null) {
+        emptyOpts = { icon: iconBookOpen, title: _filters.category != null ? t('library.empty.category') : t('library.empty.collection') };
       } else {
         emptyOpts = { icon: iconBookOpen, title: t('library.empty.title'), subtitle: t('library.empty.subtitle'), action: { label: t('library.empty.action'), href: '/sources' } };
       }
@@ -894,6 +593,13 @@ function _fetchLibrary({ reload = false } = {}) {
       }));
     }
   });
+}
+
+function _countLibrary() {
+  api.getLibrary({ page: 1, page_size: 1 }).then((all) => {
+    _libraryTotal = all?.total ?? null;
+    _paintHeader?.();
+  }).catch(() => {});
 }
 
 /** Appends manga cards to the persistent grid inside `_gridEl`. */
@@ -1011,12 +717,12 @@ function _paintSelection() {
     const on = _selected.has(Number(card.dataset.mangaId));
     card.classList.toggle('ring-2', on);
     card.classList.toggle('ring-accent', on);
-    if (on) card.classList.add('rounded-sm');
+    card.classList.toggle('rounded-sm', on);
     const mark = card.querySelector('.js-select-overlay');
     if (!on) mark?.remove();
     else if (!mark) {
       const overlay = document.createElement('div');
-      overlay.className = 'js-select-overlay absolute top-1 right-1 w-5 h-5 bg-accent rounded-full flex items-center justify-center text-on-accent text-xs font-bold pointer-events-none z-10 icon-2xs';
+      overlay.className = 'js-select-overlay manga-card__selected';
       overlay.innerHTML = iconCheck;
       card.querySelector('.relative')?.appendChild(overlay);
     }
@@ -1114,15 +820,15 @@ function _renderBulkBar() {
   const hasSelection = _selected.size > 0;
   render(html`<${BulkBar}
     countLabel=${t('library.bulk.selected', { count: _selected.size })}
-    helpers=${[{ label: t('library.bulk.all'), title: t('library.bulk.select_all'), onClick: _onSelectAll }]}
+    helpers=${[{ label: t('library.bulk.select_all'), onClick: _onSelectAll }]}
     actions=${[
-      { label: t('library.bulk.download'), title: t('library.bulk.download.title'), onClick: _onDownload, disabled: !hasSelection },
-      { label: t('library.bulk.scan'), title: t('library.bulk.scan.title'), onClick: _onScan, disabled: !hasSelection },
+      ...(hasPermission('library:manage') ? [{ label: t('library.bulk.categories'), onClick: _onCategories, disabled: !hasSelection }] : []),
       { label: t('library.bulk.mark_read'), onClick: _onMarkRead, disabled: !hasSelection },
       { label: t('library.bulk.mark_unread'), onClick: _onMarkUnread, disabled: !hasSelection },
-      { label: t('library.bulk.categories'), onClick: _onCategories, disabled: !hasSelection },
+      ...(hasPermission('chapter:download') ? [{ label: t('library.bulk.download'), title: t('library.bulk.download.title'), onClick: _onDownload, disabled: !hasSelection }] : []),
+      ...(hasPermission('library:refresh') ? [{ label: t('library.bulk.scan'), title: t('library.bulk.scan.title'), onClick: _onScan, disabled: !hasSelection }] : []),
       ...(hasPermission('library:manage') ? [{ label: t('library.bulk.migrate'), title: t('library.bulk.migrate.title'), onClick: _onMigrate, disabled: !hasSelection }] : []),
-      ...(hasPermission('library:delete') ? [{ label: t('trash.action.move'), kind: 'danger', onClick: _onDelete, disabled: !hasSelection }] : []),
+      ...(hasPermission('library:delete') ? [{ label: t('trash.action.move'), short: t('common.remove'), kind: 'danger', onClick: _onDelete, disabled: !hasSelection }] : []),
     ]}
     onCancel=${_exitSelectMode}
   />`, _bulkBarEl);
@@ -1156,7 +862,7 @@ function _showMangaContextMenu(manga, x, y, cardEl) {
       try { await api.markChaptersUpTo(manga.id, 99999, false); showToast(t('library.toast.marked_unread')); }
       catch { showToast(t('common.error.failed')); }
     }},
-    { label: t('library.menu.set_categories'), action: () => _showBulkCategoryModal([manga.id]) },
+    ...(hasPermission('library:manage') ? [{ label: t('library.menu.set_categories'), action: () => _showBulkCategoryModal([manga.id]) }] : []),
     ...(hasPermission('library:delete') ? [{ divider: true }, { label: t('trash.action.move'), danger: true, action: () => trashSeries([manga], {
       onTrashed: () => _fetchLibrary({ reload: true }),
       onRestored: _reloadIfShown,
@@ -1189,9 +895,11 @@ function _showBulkCategoryModal(mangaIds) {
 /** @param {HTMLElement} container */
 export function destroy(container) {
   clearPageHeader();
-  // The filter panel may be parented into the sheet; take the sheet down first
-  // so it is not left mounted over the next page.
   mountIntoModalRoot(null);
+  if (_toolbarEl) render(null, _toolbarEl);
+  _toolbarEl = null;
+  _shelfEl = null;
+  _renderToolbar = null;
   _abort?.abort();
   _abort = null;
   _removePullToRefresh?.();
@@ -1202,7 +910,7 @@ export function destroy(container) {
   _unsubRefresh = null;
   _unsubScanState?.();
   _unsubScanState = null;
-  _paintScanButton = null;
+  _paintHeader = null;
   _unsubInvalidation?.();
   _unsubInvalidation = null;
   _unsubScanning?.();
@@ -1218,32 +926,11 @@ export function destroy(container) {
   _destroyTabs?.();
   _destroyTabs = null;
   _mangaById.clear();
-  if (_tagsContainer)   render(null, _tagsContainer);
-  if (_authorContainer) render(null, _authorContainer);
-  if (_artistContainer) render(null, _artistContainer);
-  for (const el of _sortMountEls) render(null, el);
-  if (_statusMountEl)        render(null, _statusMountEl);
-  if (_readingStatusMountEl) render(null, _readingStatusMountEl);
-  for (const el of _displayMountEls) render(null, el);
-  if (_savedSearchesEl)      render(null, _savedSearchesEl);
-  _savedSearchesEl = null;
-  _tagsContainer   = null;
-  _sourceContainer = null;
-  _authorContainer = null;
-  _artistContainer = null;
-  _sortMountEls = [];
-  _statusMountEl = null;
-  _readingStatusMountEl = null;
-  _displayMountEls = [];
   _place?.destroy();
   _place = null;
   _gridEl = null;
   _paginEl = null;
-  _searchEls = null;
   _container = null;
-  _mountComboboxesFn = null;
-  _renderFilterControlsFn = null;
-  _updateFilterCountFn = null;
   _cancelInitSkeleton?.();
   _cancelInitSkeleton = null;
   if (_bulkBarEl) render(null, _bulkBarEl);
@@ -1260,41 +947,12 @@ export function destroy(container) {
 /** @param {string} queryJson */
 function _applySearchQuery(queryJson) {
   try {
-    const q = JSON.parse(queryJson);
-    _search           = q.search ?? '';
-    _statusFilter     = q.status_filter != null ? Object.keys({ ongoing: 0, completed: 1, hiatus: 2, cancelled: 3, unknown: 4 }).find(k => ({ ongoing: 0, completed: 1, hiatus: 2, cancelled: 3, unknown: 4 }[k] === q.status_filter) ?? null) ?? null : null;
-    _readingStatusFilter = q.reading_status_filter ?? null;
-    _hideNoUnread     = q.hide_no_unread ?? false;
-    _hideCompletedStatus = q.hide_completed_status ?? false;
-    _tagFilter        = q.tag_filter ?? null;
-    _authorFilter     = q.author_filter ?? null;
-    _artistFilter     = q.artist_filter ?? null;
-    _sourceFilter     = q.source_id ?? null;
-    _orphanedFilter   = q.orphaned ?? false;
-    _catFilter        = q.category_filter ?? null;
-    _collectionFilter = null;
-    _page = 1;
-    if (_searchEls) for (const el of _searchEls) el.value = _search;
-    _mountComboboxesFn?.();
-    _renderFilterControlsFn?.();
-    _updateFilterCountFn?.();
-    _updateUrl(true);
-    _fetchLibrary();
-  } catch { }
+    _changeFilters(filtersFromQuery(JSON.parse(queryJson)));
+  } catch (e) {
+    showApiError(e);
+  }
 }
 
 function _currentFiltersForSavedSearch() {
-  return {
-    search: _search || undefined,
-    status_filter: _statusFilter ? ({ ongoing: 0, completed: 1, hiatus: 2, cancelled: 3, unknown: 4 }[_statusFilter]) : undefined,
-    reading_status_filter: _readingStatusFilter ?? undefined,
-    hide_no_unread: _hideNoUnread || undefined,
-    hide_completed_status: _hideCompletedStatus || undefined,
-    tag_filter: _tagFilter ?? undefined,
-    author_filter: _authorFilter ?? undefined,
-    artist_filter: _artistFilter ?? undefined,
-    source_id: _sourceFilter ?? undefined,
-    orphaned: _orphanedFilter || undefined,
-    category_filter: _catFilter ?? undefined,
-  };
+  return filtersToQuery({ ..._filters, collection: null });
 }

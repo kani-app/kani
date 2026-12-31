@@ -906,6 +906,8 @@ pub struct LibraryPage {
     pub items: Vec<MangaListItem>,
     pub has_next_page: bool,
     pub total_pages: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u32>,
 }
 
 #[cfg(feature = "host")]

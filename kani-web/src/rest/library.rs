@@ -104,8 +104,8 @@ pub(super) async fn get_library_filtered(
         include_trashed: false,
         manga_id_filter,
     };
-    let (records, has_next_page, total_pages) =
-        state.get_library_filtered(user.id, &filter).await?;
+    let (records, has_next_page, total) = state.get_library_filtered(user.id, &filter).await?;
+    let page_size = u32::try_from(filter.page_size).unwrap_or(1).max(1);
 
     let items = records
         .into_iter()
@@ -133,7 +133,8 @@ pub(super) async fn get_library_filtered(
     Ok(Json(crate::types::LibraryPage {
         items,
         has_next_page,
-        total_pages,
+        total_pages: Some(total.div_ceil(page_size)),
+        total: Some(total),
     }))
 }
 

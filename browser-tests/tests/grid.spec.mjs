@@ -23,16 +23,23 @@ async function scrollTo(page, title) {
   await page.waitForTimeout(300);
 }
 
-async function keepsItsPlace(page, title) {
+async function setCardSize(page, value) {
+  const behind = page.getByRole('main').getByRole('button', { name: /^(Display|Sort and filter)/ });
+  const inside = await behind.isVisible();
+  if (inside) await behind.click();
+  await page.getByLabel('Tile size').and(page.locator(':visible')).selectOption(value);
+  if (inside) await page.keyboard.press('Escape');
+}
+
+async function keepsItsPlace(page, title, sizes = true) {
   await scrollTo(page, title);
   const first = await firstInView(page);
   const size = page.viewportSize();
   for (const change of [
-    () => page.getByLabel('Tile size').and(page.locator(':visible')).selectOption('sm'),
-    () => page.getByLabel('Tile size').and(page.locator(':visible')).selectOption('lg'),
+    ...(sizes ? [() => setCardSize(page, 'sm'), () => setCardSize(page, 'lg')] : []),
     () => page.setViewportSize({ width: size.width - 80, height: size.height - 90 }),
     () => page.setViewportSize(size),
-    () => page.getByLabel('Tile size').and(page.locator(':visible')).selectOption('md'),
+    ...(sizes ? [() => setCardSize(page, 'md')] : []),
   ]) {
     await change();
     await page.waitForTimeout(400);
@@ -75,12 +82,12 @@ test('Popular and Search in a source each keep their own page', async ({ page, k
   await expect(card(page, kani.site.titles[30].title)).toBeVisible();
 });
 
-test('the library keeps your place through a new card size, a new window size and Back', async ({ page, kani }) => {
+test('the library keeps your place through a new card size, a new window size and Back', async ({ page, kani }, info) => {
   const added = kani.site.titles.slice(40).filter((t) => !t.title.includes('Glasshouse')).slice(0, 36);
   for (const { id } of added) await kani.admin.add(kani.sources.two, id);
   await page.goto('/?sort=name_asc');
   const { title } = [...added].sort((a, b) => a.title.localeCompare(b.title))[25];
-  await keepsItsPlace(page, title);
+  await keepsItsPlace(page, title, info.project.name === 'desktop');
 
   await scrollTo(page, title);
   const before = await top(page, title);
@@ -99,18 +106,25 @@ test('the card size control is in the same place in every tab of a source', asyn
   await expect.poll(() => size.boundingBox()).toEqual(popular);
 });
 
-test('the controls above the library share one height and text size', async ({ page }) => {
+test('the controls of the library share one height and text size', async ({ page }, info) => {
   await page.goto('/');
-  const looks = await Promise.all([
-    page.getByRole('button', { name: 'Filters' }),
-    page.getByLabel('Tile size').and(page.locator(':visible')),
-    page.getByRole('button', { name: 'Display' }),
-  ].map((control) => control.evaluate((el) => {
-    const { fontSize, fontWeight } = getComputedStyle(el.querySelector('span') ?? el);
-    return { height: el.offsetHeight, fontSize, fontWeight };
-  })));
-  expect(looks[1]).toEqual(looks[0]);
-  expect(looks[2].height).toBe(looks[0].height);
+  const main = page.getByRole('main');
+  const phone = info.project.name === 'phone';
+  const look = (control) => control.evaluate((el) => ({
+    height: el.offsetHeight, fontSize: getComputedStyle(el.querySelector('span:not([aria-hidden])') ?? el).fontSize,
+  }));
+  const wanted = await look(main.getByRole('searchbox', { name: 'Search library' }));
+  if (phone) {
+    expect((await look(main.getByRole('button', { name: 'Sort and filter' }))).height).toBe(wanted.height);
+  } else {
+    for (const name of ['Filters', 'Sort order', 'Display']) {
+      expect(await look(main.getByRole('button', { name, exact: true })), name).toEqual(wanted);
+    }
+  }
+  await main.getByRole('button', { name: phone ? 'Sort and filter' : 'Filters' }).click();
+  const fields = page.getByRole('dialog').locator('.input');
+  await expect(fields).toHaveCount(phone ? 8 : 6);
+  for (const field of await fields.all()) expect(await look(field)).toEqual(wanted);
 });
 
 test('a large library comes back whole after scrolling far down it', async ({ page }) => {
