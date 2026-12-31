@@ -207,13 +207,8 @@ async function _route(path, fromPopstate = false) {
   _activePage = null;
   _currentParams = params;
 
-  // A page opts into the fixed-viewport layout by adding `page-fixed` to the shared container;
-  // the router takes it back off on the way out. Left on, it applies `overflow: hidden` to the
-  // next page too — statistics lost 615 px with no way to scroll to it after any visit to a manga.
-  _container.classList.remove('page-fixed');
-
   if (!matched) {
-    _container.innerHTML = `<div style="padding:2rem;text-align:center;color:var(--color-text-muted)">${t('router.not_found')}</div>`;
+    _freshContainer().innerHTML = `<div style="padding:2rem;text-align:center;color:var(--color-text-muted)">${t('router.not_found')}</div>`;
     document.title = t('router.not_found.title');
   } else {
     try {
@@ -227,12 +222,9 @@ async function _route(path, fromPopstate = false) {
       let pending = null;
       const swap = async () => {
         if (generation !== _navGeneration) return;
-        // Pages paint their own skeleton synchronously before their first
-        // await, so clearing here is enough — the skeleton is in the DOM by the
-        // time the grace period is up.
-        /** @type {HTMLElement} */ (_container).innerHTML = '';
+        const container = _freshContainer();
         _activePage = mod;
-        pending = Promise.resolve(mod.init(_container, params));
+        pending = Promise.resolve(mod.init(container, params));
         await Promise.race([pending, _sleep(SKELETON_GRACE_MS)]);
       };
       const vt = /** @type {any} */ (document).startViewTransition;
@@ -268,6 +260,16 @@ async function _route(path, fromPopstate = false) {
   for (const cb of _navCallbacks) {
     try { cb(pathname); } catch {}
   }
+}
+
+/** @returns {HTMLElement} */
+function _freshContainer() {
+  const used = /** @type {HTMLElement} */ (_container);
+  const fresh = /** @type {HTMLElement} */ (used.cloneNode(false));
+  fresh.classList.remove('page-fixed');
+  used.replaceWith(fresh);
+  _container = fresh;
+  return fresh;
 }
 
 /** Moves keyboard/screen-reader focus to the new page's heading (or the
