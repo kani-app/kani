@@ -19,7 +19,7 @@ const TABS = () => [
 /** @param {string} tab @param {any} ctx */
 function section(tab, ctx) {
   switch (tab) {
-    case 'layout':   return h(LayoutSection,   { prefs: ctx.prefs, handlers: ctx.layoutHandlers, onPageOverlay: ctx.onOverlay, onEndCard: ctx.onEndCard, onMiniStrip: ctx.onMiniStrip });
+    case 'layout':   return h(LayoutSection,   { prefs: ctx.prefs, handlers: ctx.layoutHandlers, onPageOverlay: ctx.onOverlay, onMiniStrip: ctx.onMiniStrip });
     case 'image':    return h(ImageSection,    { prefs: ctx.prefs, setPref: ctx.setPref, applyPresentation: ctx.applyPresentation, applyCropToAll: ctx.applyCropToAll, applyTint: ctx.applyTint });
     case 'controls': return h(ControlsSection, { prefs: ctx.prefs, onZone: ctx.onZone, hint: ctx.tapHint, shortcuts: ctx.shortcuts, showWake: ctx.showWake, wakeChecked: ctx.wakeChecked, onWake: ctx.onWake, showOrient: ctx.showOrient, orient: ctx.orient, onOrient: ctx.onOrient });
     case 'behavior': return h(BehaviorSection, { prefs: ctx.prefs, setPref: ctx.setPref, onSavePage: ctx.onSavePage, onSleep: ctx.onSleep, slideshowActive: ctx.slideshowActive, onSlideshow: ctx.onSlideshow, stats: ctx.stats });

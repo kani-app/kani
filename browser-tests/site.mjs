@@ -10,7 +10,8 @@ const DIGITS = {
   '-': ['   ', '   ', '###', '   ', '   '],
 };
 
-const PLACES = ['Lantern', 'Orchard', 'Tidewater', 'Vermilion', 'Clockwork', 'Paperback', 'Midnight', 'Glasshouse', 'Saltmarsh', 'Winter Road'];
+const PLACES = ['Lantern', 'Orchard', 'Tidewater', 'Vermilion', 'Clockwork', 'Paperback', 'Midnight', 'Glasshouse', 'Saltmarsh', 'Winter Road',
+  'Copper Mill', 'Rooftop', 'Marigold', 'Snowfield', 'Attic', 'Compass', 'Thimble', 'Quarry', 'Riverbank', 'Night Ferry'];
 const SHAPES = [
   (p) => `${p} Diaries`, (p) => `Beyond the ${p}`, (p) => `My Neighbour Owns a ${p}`, (p) => `${p}!`,
   (p) => `Knights of ${p}`, (p) => `Who Broke the ${p}?`, (p) => `${p} Cooking Club`, (p) => `Zero ${p} Protocol`,
@@ -62,9 +63,9 @@ export function png(width, height, label, [r, g, b]) {
 
 function catalogue() {
   const now = Date.now();
-  return Array.from({ length: 100 }, (_, i) => {
+  return Array.from({ length: 200 }, (_, i) => {
     const count = i === 3 ? 320 : 4 + ((i * 7) % 36);
-    const title = SHAPES[i % 10](PLACES[(i + Math.floor(i / 10)) % 10]);
+    const title = SHAPES[i % 10](PLACES[((i + Math.floor(i / 10)) % 10) + 10 * Math.floor(i / 100)]);
     return {
       id: `t${i + 1}`,
       n: i + 1,

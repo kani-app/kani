@@ -4,6 +4,7 @@ use super::*;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/chapter/{id}/place", get(get_chapter_place))
         .route("/chapter/{id}/pages", get(get_chapter_page_manifest))
         .route("/chapter/{id}/progress", put(set_chapter_progress_handler))
         .route(
@@ -34,6 +35,25 @@ pub fn router() -> Router<AppState> {
             "/manga/{id}/chapters/mark_from",
             post(mark_chapters_from_handler),
         )
+}
+
+#[utoipa::path(
+    get, path = "/rest/chapter/{id}/place",
+    params(("id" = i64, Path, description = "Chapter ID")),
+    responses(
+        (status = 200, description = "The chapter's series and the chapters either side of it, whether or not it is downloaded"),
+        (status = 401, description = "Not authenticated"),
+        (status = 404, description = "Chapter not found"),
+    ),
+    security(("session" = [])),
+    tag = "chapters"
+)]
+pub(super) async fn get_chapter_place(
+    AuthGuard(_user, _): AuthGuard<crate::permissions::guards::LibraryView>,
+    State(svc): State<Arc<dyn ChapterDomain>>,
+    Path(id): Path<ChapterId>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(svc.chapter_place(id).await?))
 }
 
 #[utoipa::path(
@@ -280,7 +300,7 @@ mod tests {
     use super::*;
     use axum::extract::{Path, State};
     use kani_app::ids::{ChapterId, MangaId, UserId};
-    use kani_app::models::ChapterPageManifest;
+    use kani_app::models::{ChapterPageManifest, ChapterPlace};
     use kani_app::service::traits::ChapterDomain;
     use kani_shared::types::ContinueReadingChapter;
     use std::sync::Arc;
@@ -289,6 +309,9 @@ mod tests {
 
     #[async_trait::async_trait]
     impl ChapterDomain for StubChapters {
+        async fn chapter_place(&self, _: ChapterId) -> kani_app::error::Result<ChapterPlace> {
+            unimplemented!()
+        }
         async fn get_bookmarks(
             &self,
             _: UserId,

@@ -36,12 +36,12 @@ import { getLocal, setLocal, getLocalJson, setLocalJson } from './utils.js';
  * @property {string}          tapLeft
  * @property {string}          tapCenter
  * @property {string}          tapRight
+ * @property {boolean}         tapV2        — sentinel: true means the sides swap when reading right to left
  * @property {string}          tintColor
  * @property {number}          tintOpacity
  * @property {TintBlend}       tintBlend
  * @property {number}          slideshowInterval
  * @property {number}          inactivityTimeout
- * @property {boolean}         endCardInPaged — show the end-of-chapter card in paged/continuous modes
  * @property {MiniStripMode}   miniStrip       — bottom progress strip: full segments / page-count only / off
  */
 
@@ -72,12 +72,12 @@ const DEFAULTS = /** @type {ReaderPrefs} */ ({
   tapLeft:     'prev',
   tapCenter:   'menu',
   tapRight:    'next',
+  tapV2:       true,
   tintColor:          '#ff9966', // audit-ignore: default tint colour value
   tintOpacity:        0,
   tintBlend:          'multiply',
   slideshowInterval:  5,
   inactivityTimeout:  0,
-  endCardInPaged:     false,
   miniStrip:          'full',
 });
 
@@ -115,9 +115,44 @@ function _fromLocalStorage() {
   if (getLocal(LS_MAP.autoSpread)   === 'false') p.autoSpread   = false;
 
   const ext = getLocalJson('kani_reader_prefs_global');
-  if (ext && typeof ext === 'object') Object.assign(p, ext);
+  if (ext && typeof ext === 'object') _applyStored(p, ext);
 
   return p;
+}
+
+/** @param {ReaderPrefs} prefs @param {Partial<ReaderPrefs>} stored */
+function _applyStored(prefs, stored) {
+  Object.assign(prefs, stored, { tapV2: stored.tapV2 === true });
+}
+
+/** @param {ReaderPrefs} prefs */
+function _mirrorTapSides(prefs) {
+  const { tapLeft, tapRight } = prefs;
+  const chosen = tapLeft !== DEFAULTS.tapLeft || tapRight !== DEFAULTS.tapRight;
+  if (!prefs.tapV2 && chosen && prefs.direction === 'rtl') {
+    Object.assign(prefs, { tapLeft: tapRight, tapRight: tapLeft });
+  }
+  prefs.tapV2 = true;
+}
+
+/**
+ * @param {'tapLeft' | 'tapCenter' | 'tapRight'} key
+ * @param {Direction} direction
+ * @returns {'tapLeft' | 'tapCenter' | 'tapRight'}
+ */
+export function tapKey(key, direction) {
+  if (direction !== 'rtl' || key === 'tapCenter') return key;
+  return key === 'tapLeft' ? 'tapRight' : 'tapLeft';
+}
+
+/** @param {ReaderPrefs | null} prefs @param {Direction} direction */
+export function tapZones(prefs, direction) {
+  const from = prefs ?? DEFAULTS;
+  return {
+    left: from[tapKey('tapLeft', direction)],
+    center: from.tapCenter,
+    right: from[tapKey('tapRight', direction)],
+  };
 }
 
 /**
@@ -134,6 +169,7 @@ export async function loadReaderPrefs(mangaId) {
   base.mangaId = mangaId;
 
   if (!mangaId) {
+    _mirrorTapSides(base);
     _cache.set(null, base);
     return base;
   }
@@ -143,7 +179,7 @@ export async function loadReaderPrefs(mangaId) {
     if (tracking?.reader_prefs) {
       const serverPrefs = JSON.parse(tracking.reader_prefs);
       if (serverPrefs && typeof serverPrefs === 'object' && !Array.isArray(serverPrefs)) {
-        Object.assign(base, serverPrefs);
+        _applyStored(base, serverPrefs);
       }
     }
     if (tracking?.reading_direction === 'ltr' || tracking?.reading_direction === 'rtl') {
@@ -159,6 +195,7 @@ export async function loadReaderPrefs(mangaId) {
     base.cropV2 = true;
   }
 
+  _mirrorTapSides(base);
   _cache.set(mangaId, base);
   return base;
 }

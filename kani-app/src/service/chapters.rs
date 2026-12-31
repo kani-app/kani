@@ -363,11 +363,13 @@ impl AppService {
         });
 
         let prev_chapter_id = self
-            .adjacent_chapter_id(manga_id, chapter_number, false)
-            .await?;
+            .nearby_chapter(manga_id, chapter_number, false)
+            .await?
+            .map(|chapter| chapter.id);
         let next_chapter_id = self
-            .adjacent_chapter_id(manga_id, chapter_number, true)
-            .await?;
+            .nearby_chapter(manga_id, chapter_number, true)
+            .await?
+            .map(|chapter| chapter.id);
 
         let last_page_read = self
             .get_chapter_progress(user_id, chapter_id)
@@ -414,27 +416,61 @@ impl AppService {
         })
     }
 
-    /// Returns the id of the nearest chapter before (`next=false`) or after
+    pub async fn chapter_place(
+        &self,
+        chapter_id: ChapterId,
+    ) -> Result<crate::models::ChapterPlace> {
+        let here = sqlx::query!(
+            r#"SELECT c.manga_id, c.chapter_number, c.name,
+                      c.download_error AS "download_error: sqlx::types::Json<serde_json::Value>",
+                      shown.name AS "manga_title!: String"
+               FROM chapters c JOIN series shown ON shown.id = c.manga_id
+               WHERE c.id = ?"#,
+            chapter_id
+        )
+        .fetch_optional(&self.db_read)
+        .await?
+        .ok_or_else(|| ServiceError::NotFound(format!("Chapter {chapter_id} not found")))?;
+
+        let manga_id = MangaId(here.manga_id);
+        Ok(crate::models::ChapterPlace {
+            manga_id,
+            manga_title: here.manga_title,
+            number: here.chapter_number,
+            title: here.name,
+            download_error: here.download_error.map(|error| error.0),
+            previous: self
+                .nearby_chapter(manga_id, here.chapter_number, false)
+                .await?,
+            next: self
+                .nearby_chapter(manga_id, here.chapter_number, true)
+                .await?,
+        })
+    }
+
+    /// Returns the nearest chapter before (`next=false`) or after
     /// (`next=true`) `chapter_number`, respecting scanlator preferences.
     /// Does not filter by download status — the reader handles downloading.
-    async fn adjacent_chapter_id(
+    async fn nearby_chapter(
         &self,
         manga_id: MangaId,
         chapter_number: f64,
         next: bool,
-    ) -> Result<Option<ChapterId>> {
+    ) -> Result<Option<crate::models::NearbyChapter>> {
         let (cmp, order) = if next { (">", "ASC") } else { ("<", "DESC") };
         let sql = format!(
-            "SELECT id FROM allowed_chapters WHERE manga_id = ? AND chapter_number {cmp} ? \
-             ORDER BY chapter_number {order}, download_status = 2 DESC, scanlator_priority DESC, id \
+            "SELECT c.id, c.chapter_number AS number, c.name AS title, c.volume, c.page_count \
+             FROM allowed_chapters a JOIN chapters c ON c.id = a.id \
+             WHERE a.manga_id = ? AND a.chapter_number {cmp} ? \
+             ORDER BY a.chapter_number {order}, a.download_status = 2 DESC, \
+                      a.scanlator_priority DESC, a.id \
              LIMIT 1"
         );
-        let id: Option<i64> = sqlx::query_scalar(&sql)
+        Ok(sqlx::query_as(&sql)
             .bind(manga_id)
             .bind(chapter_number)
             .fetch_optional(&self.db_read)
-            .await?;
-        Ok(id.map(ChapterId))
+            .await?)
     }
 
     /// Reads a single page image from a downloaded chapter's CBZ archive.

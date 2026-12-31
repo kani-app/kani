@@ -6,7 +6,7 @@
 use crate::error::Result;
 use crate::ids::{ChapterId, MangaId, UserId};
 use crate::models::{
-    ChapterPageManifest, LocalMetadataUpdate, Manga, OrphanedManga, PendingImportRow,
+    ChapterPageManifest, ChapterPlace, LocalMetadataUpdate, Manga, OrphanedManga, PendingImportRow,
     RefreshOptions, SourceHealthRow,
 };
 use crate::service::AppService;
@@ -314,6 +314,7 @@ impl JobDomain for AppService {
 #[async_trait::async_trait]
 /// Chapter listing, progress, annotation, and page-manifest boundary.
 pub trait ChapterDomain: Send + Sync {
+    async fn chapter_place(&self, chapter_id: ChapterId) -> Result<ChapterPlace>;
     async fn get_chapter_page_manifest(
         &self,
         chapter_id: ChapterId,
@@ -373,6 +374,10 @@ pub trait ChapterDomain: Send + Sync {
 
 #[async_trait::async_trait]
 impl ChapterDomain for AppService {
+    async fn chapter_place(&self, chapter_id: ChapterId) -> Result<ChapterPlace> {
+        self.chapter_place(chapter_id).await
+    }
+
     async fn get_chapter_page_manifest(
         &self,
         chapter_id: ChapterId,
@@ -1585,6 +1590,9 @@ mod tests {
 
     #[async_trait::async_trait]
     impl ChapterDomain for FixedChapters {
+        async fn chapter_place(&self, _chapter_id: ChapterId) -> Result<ChapterPlace> {
+            unimplemented!()
+        }
         async fn get_bookmarks(
             &self,
             _user_id: UserId,

@@ -2,13 +2,12 @@
 import * as api from '../../api.js';
 import { t } from '../../i18n.js';
 import { setLocalJson } from '../../utils.js';
-import { createEmptyState } from '../../components/empty-state.js';
-import { iconChevronLeft, iconChevronRight } from '../../icons.js';
+import { h, render } from 'preact';
+import { EndScreen, PageFailed, ReaderScreen } from '../../components/reader/reader-screen.js';
 import { zoomStep, clampPan, ZOOM_MIN, ZOOM_MAX } from './zoom.js';
 import { isWideImage, spreadPairVerdict, edgeMatchResult } from './spread-detect.js';
 import { cropStyles, croppedWidth, croppedHeight, cropSourceRect } from './crop.js';
 import { pagesPerMinute, minutesRemaining, adaptivePreloadCount, preloadThreshold } from './preload.js';
-import { finishChapter } from './chapter-end.js';
 import { holdPage } from './held-page.js';
 
 /**
@@ -22,7 +21,7 @@ import { holdPage } from './held-page.js';
  *   imgDims: Map<number, {w: number, h: number, edgeMatch?: boolean|null}>,
  *   lastLayoutPage: number, hasServerAnalysis: boolean,
  *   serverDoublePages: Set<number>,
- *   chapterInfo: { prev_chapter_id?: number|null, next_chapter_id?: number|null },
+ *   place: import('../../components/reader/reader-screen.js').Place | null, loadFailed: boolean,
  *   scrollObs: IntersectionObserver|null,
  *   loaded: Set<number>, failed: Set<number>,
  *   cpTrack: HTMLElement|null, preloadDone: boolean,
@@ -38,15 +37,19 @@ import { holdPage } from './held-page.js';
  *   chapterId: number,
  *   getPrefs: () => ReaderPrefs | null,
  *   reportProgress: () => void,
- *   navigateChapter: (chId: number, targetPage?: number) => void,
+ *   navigateChapter: (chId: number, targetPage?: number | 'last') => void,
  *   navigateToManga: () => void,
+ *   navigateToLibrary: () => void,
+ *   reload: () => void,
+ *   onEnd: (reached: boolean) => void,
  * }} ReaderEngineDeps
  */
 
 export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
   const {
     pagesEl, canvasEl, tintOverlay, readerRoot, pageNumOverlay,
-    state, chapterId, getPrefs, reportProgress, navigateChapter, navigateToManga,
+    state, chapterId, getPrefs, reportProgress,
+    navigateChapter, navigateToManga, navigateToLibrary, reload, onEnd,
   } = deps;
 
   /** @type {Array<() => void>} */
@@ -178,11 +181,11 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
 
 
   function _maybePreloadNext() {
-    if (state.preloadDone || !state.chapterInfo.next_chapter_id) return;
+    const nextId = state.place?.next?.id;
+    if (state.preloadDone || !nextId) return;
     const threshold = preloadThreshold(state.mode, state.pages.length);
     if (state.currentPage < threshold) return;
     state.preloadDone = true;
-    const nextId = state.chapterInfo.next_chapter_id;
     api.getChapterPages(nextId).then((data) => {
       if (!Array.isArray(data?.pages)) return;
       data.pages.slice(0, 3).forEach((p) => {
@@ -339,7 +342,7 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
             }
           }
         });
-        img.addEventListener('error', () => { state.failed.add(prefIdx); state.loadVersion++; });
+        img.addEventListener('error', () => _recordFailure([prefIdx]));
         img.src = url;
       }
     }
@@ -507,7 +510,7 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
     const dx = e.changedTouches[0].clientX - _touchStartX;
     const dy = e.changedTouches[0].clientY - _touchStartY;
 
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) _goPage(dx < 0 ? 1 : -1);
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) _goToward(dx < 0 ? 'right' : 'left');
   });
 
   // Paged + fit=both: plain wheel zooms. Paged + fit=width/height: plain wheel scrolls the
@@ -617,43 +620,152 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
     return `flex-1 ${overflow} ${align} relative flex justify-center`;
   }
 
-  /**
-   * Build the end-of-chapter card. Shared by scroll mode (appended after the
-   * last page) and paged/continuous modes (shown as a final screen when the
-   * endCardInPaged pref is on). @param {boolean} inPaged
-   */
-  function _buildEndCard(inPaged) {
-    const card = document.createElement('div');
-    card.className = inPaged
-      ? 'flex-1 min-h-full w-full flex flex-col items-center justify-center gap-5 py-16'
-      : 'w-full shrink-0 flex flex-col items-center justify-center gap-5 py-16';
-    const hasNext = !!state.chapterInfo.next_chapter_id;
-    const hasPrev = !!state.chapterInfo.prev_chapter_id;
-    card.innerHTML = `
-      <div class="flex flex-col items-center gap-1">
-        <p class="text-text text-base font-medium">${t('reader.end.chapter')}</p>
-        <p class="text-text-muted text-xs">${t('reader.end.finished')}</p>
-      </div>
-      <div class="flex flex-col items-stretch gap-2 w-full max-w-xs px-6">
-        ${hasNext ? `<button data-act="next" class="btn-primary flex items-center justify-center gap-1">${t('reader.end.next_chapter')} ${iconChevronRight}</button>` : ''}
-        ${hasPrev ? `<button data-act="prev" class="btn-secondary flex items-center justify-center gap-1">${iconChevronLeft} ${t('reader.end.prev_chapter')}</button>` : ''}
-        <button data-act="manga" class="btn-secondary flex items-center justify-center gap-1">${t('reader.back_to_manga')}</button>
-        ${inPaged ? `<button data-act="reread" class="btn-secondary text-sm flex items-center justify-center gap-1">${iconChevronLeft} ${t('reader.end.last_page')}</button>` : ''}
-      </div>`;
-    card.querySelector('[data-act="next"]')?.addEventListener('click', () => { if (state.chapterInfo.next_chapter_id) navigateChapter(state.chapterInfo.next_chapter_id); });
-    card.querySelector('[data-act="prev"]')?.addEventListener('click', () => { if (state.chapterInfo.prev_chapter_id) navigateChapter(state.chapterInfo.prev_chapter_id); });
-    card.querySelector('[data-act="manga"]')?.addEventListener('click', () => navigateToManga());
-    card.querySelector('[data-act="reread"]')?.addEventListener('click', () => { state.currentPage = state.pages.length - 1; _renderPages(); });
-    return card;
+  let _ended = false;
+  let _gaveUp = false;
+  let _saved = /** @type {Promise<unknown>} */ (Promise.resolve());
+
+  const _toList = () => { _saved.then(navigateToManga); };
+
+  function _endScreen() {
+    const { place } = state;
+    const host = document.createElement('div');
+    host.className = 'w-full min-h-full shrink-0 flex';
+    if (place) {
+      render(h(EndScreen, {
+        cover: api.getMangaCoverUrl(place.manga_id, 'medium'),
+        here: { ...place, id: chapterId }, previous: place.previous, next: place.next,
+        onOpen: (id) => navigateChapter(id),
+        onList: _toList,
+        onLibrary: () => { _saved.then(navigateToLibrary); },
+      }), host);
+    }
+    return host;
   }
 
-  /** Replace the page surface with the end card (paged/continuous end-of-chapter). */
-  function _showPagedEndCard() {
+  /** @param {HTMLElement} screen */
+  function _showOnly(screen) {
+    _stopScrollMode();
+    state.cpTrack = null;
     resetZoom();
-    pagesEl.innerHTML = '';
-    pagesEl.style.transform = '';
-    pagesEl.appendChild(_buildEndCard(true));
+    pagesEl.className = 'flex-1 overflow-y-auto overflow-x-hidden flex flex-col items-center';
+    pagesEl.replaceChildren(screen);
     state.loadVersion++;
+  }
+
+  /** @param {{ title: string, onRetry?: () => void }} props */
+  function _showBroken({ title, onRetry }) {
+    const next = state.place?.next;
+    const host = document.createElement('div');
+    host.className = 'w-full min-h-full shrink-0 flex';
+    render(h(ReaderScreen, {
+      broken: true,
+      title,
+      primary: onRetry && { label: t('common.retry'), onClick: onRetry },
+      others: [
+        next && { label: t('reader.next_chapter'), onClick: () => navigateChapter(next.id) },
+        { label: t('reader.end.list'), onClick: _toList },
+      ],
+    }), host);
+    _showOnly(host);
+  }
+
+  function _finish() {
+    _saved = api.setChapterReadStatus([chapterId], true).catch(() => {});
+    _showOnly(_endScreen());
+    _ended = true;
+    onEnd(true);
+  }
+
+  /** @param {number[]} indexes */
+  function _recordFailure(indexes) {
+    for (const i of indexes) { state.failed.add(i); state.loaded.delete(i); }
+    state.loadVersion++;
+    if (_gaveUp || state.loaded.size > 0 || state.failed.size < Math.min(3, state.pages.length)) return;
+    _gaveUp = true;
+    _showBroken({
+      title: t('reader.failed.pages'),
+      onRetry: () => { state.failed.clear(); _renderPages(); },
+    });
+  }
+
+  /**
+   * @param {HTMLElement} el
+   * @param {number[]} indexes
+   * @param {string} label
+   * @param {(notice: HTMLElement) => void} retry
+   */
+  function _failInPlace(el, indexes, label, retry) {
+    _recordFailure(indexes);
+    if (_gaveUp || !el.isConnected) return;
+    const notice = document.createElement('div');
+    notice.className = 'reader-page-failed';
+    notice.dataset.index = String(Math.min(...indexes));
+    render(h(PageFailed, {
+      label,
+      onRetry: () => {
+        for (const i of indexes) state.failed.delete(i);
+        retry(notice);
+      },
+    }), notice);
+    state.scrollObs?.unobserve(el);
+    el.replaceWith(notice);
+    state.scrollObs?.observe(notice);
+  }
+
+  /** @param {HTMLImageElement} img @param {number} idx */
+  function _onImageError(img, idx) {
+    _failInPlace(img, [idx], t('reader.failed.page', { page: idx + 1 }), (notice) => {
+      state.scrollObs?.unobserve(notice);
+      img.removeAttribute('src');
+      notice.replaceWith(img);
+      state.scrollObs?.observe(img);
+      img.src = state.pages[idx];
+      state.loadVersion++;
+    });
+  }
+
+  /** @param {number} leftIdx @param {number} rightIdx */
+  function _spreadCanvas(leftIdx, rightIdx) {
+    const pair = [leftIdx, rightIdx];
+    const known = pair.map((i) => /** @type {{w:number,h:number}} */ (state.imgDims.get(i)));
+    const canvas = document.createElement('canvas');
+    canvas.className = _spreadClass();
+    canvas.width  = known[0].w + known[1].w;
+    canvas.height = Math.max(known[0].h, known[1].h);
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label',
+      `Spread: pages ${Math.min(...pair) + 1}–${Math.max(...pair) + 1}`);
+
+    const images = pair.map(() => new Image());
+    const ready = new Set();
+    const draw = () => {
+      if (ready.size < 2) return;
+      const [left, right] = images;
+      const height = Math.max(_cH(left), _cH(right));
+      canvas.width  = _cW(left) + _cW(right);
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      _drawPage(ctx, left,  0,         (height - _cH(left))  / 2);
+      _drawPage(ctx, right, _cW(left), (height - _cH(right)) / 2);
+      for (const i of pair) state.loaded.add(i);
+      state.loadVersion++;
+    };
+    let failed = false;
+    images.forEach((img, side) => {
+      img.addEventListener('load', () => {
+        ready.add(side);
+        _setDims(pair[side], img.naturalWidth, img.naturalHeight);
+        draw();
+      });
+      img.addEventListener('error', () => {
+        if (failed) return;
+        failed = true;
+        _failInPlace(canvas, pair, t('reader.failed.spread'), () => _renderPages());
+      });
+      img.src = state.pages[pair[side]];
+    });
+    return canvas;
   }
 
 
@@ -688,7 +800,7 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
         if (img.naturalWidth > 0) _setDims(_i, img.naturalWidth, img.naturalHeight);
         state.loadVersion++;
       });
-      img.addEventListener('error', () => { state.failed.add(_i); state.loaded.delete(_i); state.loadVersion++; });
+      img.addEventListener('error', () => _onImageError(img, _i));
       if (img.complete && img.naturalWidth) {
         img.style.aspectRatio = '';
         state.loaded.add(i); _setDims(i, img.naturalWidth, img.naturalHeight);
@@ -727,16 +839,13 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
     _stopScrollMode();
     resetZoom();
     pagesEl.innerHTML = '';
+    _ended = false;
+    _gaveUp = false;
+    onEnd(false);
 
     if (state.pages.length === 0) {
-      pagesEl.className = 'flex-1 overflow-y-auto overflow-x-hidden flex flex-col items-center';
-      const emptyWrap = document.createElement('div');
-      emptyWrap.className = 'flex items-center justify-center min-h-full';
-      emptyWrap.appendChild(createEmptyState(state.loadFailed
-        ? { title: t('reader.error.chapter') }
-        : { title: t('reader.empty.title'), subtitle: t('reader.empty.subtitle') }));
-      pagesEl.appendChild(emptyWrap);
-      state.loadVersion++;
+      if (state.loadFailed) _showBroken({ title: t('reader.failed.chapter'), onRetry: reload });
+      else _showBroken({ title: t('reader.empty') });
       return;
     }
 
@@ -811,18 +920,17 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
           }
           state.loadVersion++;
         });
-        img.addEventListener('error', () => { state.failed.add(_i); state.loaded.delete(_i); state.loadVersion++; });
-        if (img.complete) {
-          if (img.naturalWidth) { state.loaded.add(i); _setDims(i, img.naturalWidth, img.naturalHeight); }
-          else state.failed.add(i);
+        img.addEventListener('error', () => _onImageError(img, _i));
+        if (img.complete && img.naturalWidth) {
+          state.loaded.add(i); _setDims(i, img.naturalWidth, img.naturalHeight);
         }
         _applyCropToImg(img);
         _scrollImgs.set(i, img);
         pagesEl.appendChild(img);
       }
 
-      const endCard = _buildEndCard(false);
-      pagesEl.appendChild(endCard);
+      const endScreen = _endScreen();
+      pagesEl.appendChild(endScreen);
 
       let atEnd = false;
       const held = holdPage(pagesEl, state.currentPage);
@@ -848,9 +956,10 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
 
       _endObs = new IntersectionObserver(([e]) => {
         atEnd = e.isIntersecting;
+        onEnd(e.intersectionRatio >= 0.5);
         _track();
-      }, { root: pagesEl });
-      _endObs.observe(endCard);
+      }, { root: pagesEl, threshold: [0, 0.5] });
+      _endObs.observe(endScreen);
 
     } else {
       state.currentPage = Math.max(0, Math.min(state.pages.length - 1, state.currentPage));
@@ -891,21 +1000,11 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
           }
           state.loadVersion++;
         });
-        img.addEventListener('error', () => {
-          state.failed.add(pageIdx); state.loaded.delete(pageIdx); state.loadVersion++;
-          const err = document.createElement('div');
-          err.className = 'absolute inset-0 flex flex-col items-center justify-center gap-3 pointer-events-none';
-          err.innerHTML = `<p class="text-text-muted text-sm">${t('reader.error.page', { page: pageIdx + 1 })}</p>`;
-          pagesEl.appendChild(err);
-        });
-        if (img.complete) {
-          if (img.naturalWidth) {
-            img.style.aspectRatio = '';
-            state.loaded.add(pageIdx);
-            _setDims(pageIdx, img.naturalWidth, img.naturalHeight);
-          } else {
-            state.failed.add(pageIdx);
-          }
+        img.addEventListener('error', () => _onImageError(img, pageIdx));
+        if (img.complete && img.naturalWidth) {
+          img.style.aspectRatio = '';
+          state.loaded.add(pageIdx);
+          _setDims(pageIdx, img.naturalWidth, img.naturalHeight);
         }
         _applyCropToImg(img);
         return img;
@@ -922,75 +1021,7 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
           img.className = _imgClass('paged-single');
           pagesEl.appendChild(img);
         } else if (_isSpreadPair(state.currentPage) && leftIdx < state.pages.length && rightIdx < state.pages.length) {
-          const a = /** @type {{w:number,h:number}} */ (state.imgDims.get(leftIdx));
-          const b = /** @type {{w:number,h:number}} */ (state.imgDims.get(rightIdx));
-          const expectedW = a.w + b.w;
-          const expectedH = Math.max(a.h, b.h);
-
-          const canvas = document.createElement('canvas');
-          canvas.className = _spreadClass();
-          canvas.width  = expectedW;
-          canvas.height = expectedH;
-          canvas.setAttribute('role', 'img');
-          canvas.setAttribute('aria-label',
-            `Spread: pages ${Math.min(leftIdx, rightIdx) + 1}–${Math.max(leftIdx, rightIdx) + 1}`);
-
-          const leftImg  = new Image();
-          const rightImg = new Image();
-          leftImg.src  = state.pages[leftIdx];
-          rightImg.src = state.pages[rightIdx];
-
-          let _lReady = false;
-          let _rReady = false;
-          const _drawSpread = () => {
-            if (!_lReady || !_rReady) return;
-            const W = _cW(leftImg) + _cW(rightImg);
-            const H = Math.max(_cH(leftImg), _cH(rightImg));
-            canvas.width  = W;
-            canvas.height = H;
-            const ctx = canvas.getContext('2d');
-            if (!ctx) return;
-            _drawPage(ctx, leftImg,  0,            (H - _cH(leftImg))  / 2);
-            _drawPage(ctx, rightImg, _cW(leftImg),  (H - _cH(rightImg)) / 2);
-            state.loaded.add(leftIdx); state.loaded.add(rightIdx);
-            state.loadVersion++;
-          };
-          leftImg.addEventListener('load', () => {
-            _lReady = true;
-            _setDims(leftIdx,  leftImg.naturalWidth,  leftImg.naturalHeight);
-            _drawSpread();
-          });
-          rightImg.addEventListener('load', () => {
-            _rReady = true;
-            _setDims(rightIdx, rightImg.naturalWidth, rightImg.naturalHeight);
-            _drawSpread();
-          });
-          let _spreadErrorShown = false;
-          const _showSpreadError = () => {
-            state.failed.add(leftIdx); state.failed.add(rightIdx);
-            state.loadVersion++;
-            if (_spreadErrorShown) return;
-            _spreadErrorShown = true;
-            canvas.remove();
-            const err = document.createElement('div');
-            err.className = 'absolute inset-0 flex flex-col items-center justify-center gap-3';
-            err.innerHTML = `
-              <p class="text-text-muted text-sm">${t('reader.spread.load_failed')}</p>
-              <button class="btn-ghost">${t('common.retry')}</button>
-            `;
-            err.querySelector('button')?.addEventListener('click', () => {
-              state.failed.delete(leftIdx); state.failed.delete(rightIdx);
-              _renderPages();
-            });
-            pagesEl.appendChild(err);
-          };
-          leftImg.addEventListener('error',  _showSpreadError);
-          rightImg.addEventListener('error', _showSpreadError);
-          if (leftImg.complete && leftImg.naturalWidth)   { _lReady = true;  _setDims(leftIdx,  leftImg.naturalWidth,  leftImg.naturalHeight);  }
-          if (rightImg.complete && rightImg.naturalWidth) { _rReady = true;  _setDims(rightIdx, rightImg.naturalWidth, rightImg.naturalHeight); }
-          _drawSpread();
-
-          pagesEl.appendChild(canvas);
+          pagesEl.appendChild(_spreadCanvas(leftIdx, rightIdx));
         } else if (_isWideImage(state.currentPage) || (state.currentPage + 1 < state.pages.length && _isWideImage(state.currentPage + 1))) {
           const img = _makePageImg(state.currentPage, `Page ${state.currentPage + 1}`);
           img.className = _imgClass('paged-single');
@@ -1006,72 +1037,11 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
       } else if (state.autoSpread && _isSpreadPair(state.currentPage) && state.currentPage + 1 < state.pages.length) {
         const leftIdx  = state.direction === 'rtl' ? state.currentPage + 1 : state.currentPage;
         const rightIdx = state.direction === 'rtl' ? state.currentPage     : state.currentPage + 1;
-        const a = /** @type {{w:number,h:number}} */ (state.imgDims.get(leftIdx));
-        const b = /** @type {{w:number,h:number}} */ (state.imgDims.get(rightIdx));
-
-        const canvas = document.createElement('canvas');
-        canvas.className = _spreadClass();
-        canvas.width  = a.w + b.w;
-        canvas.height = Math.max(a.h, b.h);
-        canvas.setAttribute('role', 'img');
-        canvas.setAttribute('aria-label',
-          `Spread: pages ${Math.min(leftIdx, rightIdx) + 1}–${Math.max(leftIdx, rightIdx) + 1}`);
-
-        const leftImg  = new Image();
-        const rightImg = new Image();
-        leftImg.src  = state.pages[leftIdx];
-        rightImg.src = state.pages[rightIdx];
-
-        let _lReady = false, _rReady = false;
-        const _draw = () => {
-          if (!_lReady || !_rReady) return;
-          const W = _cW(leftImg) + _cW(rightImg);
-          const H = Math.max(_cH(leftImg), _cH(rightImg));
-          canvas.width = W; canvas.height = H;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) return;
-          _drawPage(ctx, leftImg,  0,            (H - _cH(leftImg))  / 2);
-          _drawPage(ctx, rightImg, _cW(leftImg),  (H - _cH(rightImg)) / 2);
-          state.loaded.add(leftIdx); state.loaded.add(rightIdx);
-          state.loadVersion++;
-        };
-        leftImg.addEventListener('load',  () => { _lReady = true;  _setDims(leftIdx,  leftImg.naturalWidth,  leftImg.naturalHeight);  _draw(); });
-        rightImg.addEventListener('load', () => { _rReady = true;  _setDims(rightIdx, rightImg.naturalWidth, rightImg.naturalHeight); _draw(); });
-        let _errShown = false;
-        const _onErr = () => {
-          state.failed.add(leftIdx); state.failed.add(rightIdx); state.loadVersion++;
-          if (_errShown) return; _errShown = true;
-          canvas.remove();
-          const err = document.createElement('div');
-          err.className = 'absolute inset-0 flex flex-col items-center justify-center gap-3';
-          err.innerHTML = `<p class="text-text-muted text-sm">${t('reader.error.spread')}</p><button class="btn-ghost">${t('common.retry')}</button>`;
-          err.querySelector('button')?.addEventListener('click', () => { state.failed.delete(leftIdx); state.failed.delete(rightIdx); _renderPages(); });
-          pagesEl.appendChild(err);
-        };
-        leftImg.addEventListener('error', _onErr);
-        rightImg.addEventListener('error', _onErr);
-        if (leftImg.complete  && leftImg.naturalWidth)  { _lReady = true;  _setDims(leftIdx,  leftImg.naturalWidth,  leftImg.naturalHeight);  }
-        if (rightImg.complete && rightImg.naturalWidth) { _rReady = true;  _setDims(rightIdx, rightImg.naturalWidth, rightImg.naturalHeight); }
-        _draw();
-        pagesEl.appendChild(canvas);
+        pagesEl.appendChild(_spreadCanvas(leftIdx, rightIdx));
         _prefetch(state.currentPage + 2);
       } else {
         const img = _makePageImg(state.currentPage, `Page ${state.currentPage + 1}`);
         img.className = _imgClass('paged-single');
-        img.addEventListener('error', () => {
-          const failedPage = state.currentPage;
-          const err = document.createElement('div');
-          err.className = 'absolute inset-0 flex flex-col items-center justify-center gap-3';
-          err.innerHTML = `
-            <p class="text-text-muted text-sm">${t('reader.error.page', { page: failedPage + 1 })}</p>
-            <button class="btn-ghost">${t('common.retry')}</button>
-          `;
-          err.querySelector('button')?.addEventListener('click', () => {
-            state.failed.delete(failedPage);
-            _renderPages();
-          });
-          pagesEl.appendChild(err);
-        });
         pagesEl.appendChild(img);
         _prefetch(state.currentPage);
         if (state.autoSpread && !state.hasServerAnalysis && state.currentPage > 0) _isSpreadPair(state.currentPage - 1);
@@ -1082,25 +1052,29 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
   }
 
 
-  function _goPage(rawDelta) {
-    if (state.mode !== 'paged' && state.mode !== 'continuous-paged') return;
-    const delta = state.direction === 'rtl' ? -rawDelta : rawDelta;
-    const next  = delta > 0 ? _nextStop(state.currentPage) : _prevStop(state.currentPage);
+  /** @param {'left' | 'right'} side */
+  function _goToward(side) {
+    _goPage((side === 'right') === (state.direction !== 'rtl') ? 1 : -1);
+  }
 
+  /** @param {number} delta */
+  function _goPage(delta) {
+    if (state.mode !== 'paged' && state.mode !== 'continuous-paged') return;
+    const { place } = state;
+    if (_ended) {
+      if (delta < 0) _renderPages();
+      else if (place?.next) navigateChapter(place.next.id);
+      return;
+    }
+    if (_gaveUp || state.pages.length === 0) return;
+
+    const next = delta > 0 ? _nextStop(state.currentPage) : _prevStop(state.currentPage);
     if (next < 0) {
-      if (state.chapterInfo.prev_chapter_id) {
-        navigateChapter(state.chapterInfo.prev_chapter_id, 'last');
-      }
+      if (place?.previous) navigateChapter(place.previous.id, 'last');
       return;
     }
     if (next >= state.pages.length) {
-      finishChapter({
-        api, chapterId,
-        nextChapterId: state.chapterInfo.next_chapter_id,
-        showEndCard: !!getPrefs()?.endCardInPaged,
-        onEndCard: _showPagedEndCard,
-        navigateChapter, navigateToManga,
-      });
+      _finish();
       return;
     }
 
@@ -1132,6 +1106,7 @@ export function createReaderEngine(/** @type {ReaderEngineDeps} */ deps) {
     zoomAt, resetZoom, isZoomed,
     render: _renderPages,
     goPage: _goPage,
+    goToward: _goToward,
     applyCropToAll: _applyCropToAllImages,
     etaText,
     ppm: _ppm,

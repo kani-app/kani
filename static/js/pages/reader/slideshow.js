@@ -4,7 +4,7 @@
 
 /**
  * @param {{
- *   state: { mode: string, direction: string, chapterInfo: { next_chapter_id?: number|null } },
+ *   state: { mode: string, direction: string, place: { next?: { id: number } | null } | null },
  *   pagesEl: HTMLElement,
  *   engine: { goPage: (d: number) => void },
  *   getPrefs: () => { slideshowInterval?: number, inactivityTimeout?: number } | null,
@@ -38,12 +38,13 @@ export function createSlideshow({ state, pagesEl, engine, getPrefs, slideshowSig
         if (!active) return;
         if (Math.abs(pagesEl.scrollTop - before) < 4 ||
             pagesEl.scrollTop + pagesEl.clientHeight >= pagesEl.scrollHeight - 4) {
-          if (state.chapterInfo.next_chapter_id) navigateChapter(state.chapterInfo.next_chapter_id);
+          const next = state.place?.next;
+          if (next) navigateChapter(next.id);
+          else stop();
         }
       }, 600);
     } else {
-      // Always advance forward: compensate for RTL so goPage's direction flip doesn't reverse us.
-      engine.goPage(state.direction === 'rtl' ? -1 : 1);
+      engine.goPage(1);
     }
   }
 

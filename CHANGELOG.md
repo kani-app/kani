@@ -35,6 +35,13 @@ Kani uses [Semantic Versioning](https://semver.org/).
   read and downloaded. Its menu holds the link to the site, selecting chapters, dismissing new ones and the trash.
 - Chapters are named the same everywhere, such as "Ch. 40 · Salt and paper", without repeating the number. OPDS puts the
   volume in the entry's text. File names stay as they are.
+- The reader shows its bars when a chapter opens, on a computer too: the series, the chapter, the page, and the chapters
+  before and after. Every reading mode ends a chapter on the same screen, which names the next one. The setting for that
+  screen is gone.
+- When you read from right to left, tapping the left side goes forward, like the arrow keys and swiping. If you chose
+  what a side does, it stays as it was.
+- The reader says which page could not be loaded and offers another try, says why a chapter could not be downloaded, and
+  no longer waits for a chapter that does not exist. `GET /rest/chapter/{id}/place` returns a chapter's neighbours.
 - The library's default order puts the series with the newest chapter first. It used to move a series to the top when
   you edited its settings, and ignored new chapters.
 - The bell shows only what needs you: downloads that failed and series that could not be checked.
@@ -63,6 +70,9 @@ Kani uses [Semantic Versioning](https://semver.org/).
 - A chapter whose download failed while no page was open says that it failed.
 - The chapter filters no longer show above the Manage tab of a series.
 - Starting or cancelling a series' downloads keeps your place in its chapter list.
+- Downloading ahead while you read gets as many chapters as you asked for. It stopped after the first one that was not
+  downloaded yet.
+- The reader's volume keys, media keys and down arrow go forward when you read from right to left.
 - Counts on tabs and buttons stay in place when the sidebar is collapsed.
 - `kani-cli repl` works on a `popular` endpoint that uses another one, as the scaffold's does.
 - `kani-cli new --rust` creates a crate that `kani-cli build` finds and builds.

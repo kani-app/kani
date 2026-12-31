@@ -2,6 +2,7 @@
 import { h } from 'preact';
 import htm from 'htm';
 import { t } from '../../i18n.js';
+import { tapZones } from '../../reader-prefs.js';
 import { Group, ToggleRow, SliderRow, SegmentedRow, ActionBtn } from './settings-controls.js';
 
 const html = htm.bind(h);
@@ -50,8 +51,8 @@ function ShortcutList({ shortcuts }) {
     </div>`;
 }
 
-/** @param {{ prefs: any, handlers: Record<string, (v: boolean) => void>, onPageOverlay: (v: boolean) => void, onEndCard: (v: boolean) => void, onMiniStrip: (v: string) => void }} props */
-export function LayoutSection({ prefs: p, handlers, onPageOverlay, onEndCard, onMiniStrip }) {
+/** @param {{ prefs: any, handlers: Record<string, (v: boolean) => void>, onPageOverlay: (v: boolean) => void, onMiniStrip: (v: string) => void }} props */
+export function LayoutSection({ prefs: p, handlers, onPageOverlay, onMiniStrip }) {
   if (!p) return null;
   return html`
     <div class="flex flex-col gap-5">
@@ -60,6 +61,8 @@ export function LayoutSection({ prefs: p, handlers, onPageOverlay, onEndCard, on
           onChange=${(/** @type {boolean} */ v) => handlers.smooth(v)} />
         <${ToggleRow} label=${t('reader.settings.page_overlay')} checked=${p.pageOverlay}
           onChange=${(/** @type {boolean} */ v) => onPageOverlay(v)} />
+        <${SegmentedRow} label=${t('reader.settings.progress_strip')} options=${STRIP_OPTIONS()}
+          selected=${p.miniStrip ?? 'full'} onSelect=${(/** @type {string} */ v) => onMiniStrip(v)} />
       <//>
       <${Group} title=${t('reader.group.spreads')}>
         <${ToggleRow} label=${t('reader.settings.double_page')} checked=${p.doublePage}
@@ -68,12 +71,6 @@ export function LayoutSection({ prefs: p, handlers, onPageOverlay, onEndCard, on
           onChange=${(/** @type {boolean} */ v) => handlers.autoSpread(v)} />
         <${ToggleRow} label=${t('reader.settings.spread_offset')} checked=${p.spreadOffset ?? false}
           onChange=${(/** @type {boolean} */ v) => handlers.spreadOffset(v)} />
-      <//>
-      <${Group} title=${t('reader.group.end_chapter')}>
-        <${ToggleRow} label=${t('reader.settings.end_card_paged')} checked=${p.endCardInPaged ?? false}
-          onChange=${(/** @type {boolean} */ v) => onEndCard(v)} />
-        <${SegmentedRow} label=${t('reader.settings.progress_strip')} options=${STRIP_OPTIONS()}
-          selected=${p.miniStrip ?? 'full'} onSelect=${(/** @type {string} */ v) => onMiniStrip(v)} />
       <//>
     </div>`;
 }
@@ -140,14 +137,15 @@ export function ImageSection({ prefs: p, setPref, applyPresentation, applyCropTo
  */
 export function ControlsSection({ prefs: p, onZone, hint, shortcuts, showWake, wakeChecked, onWake, showOrient, orient, onOrient }) {
   if (!p) return null;
+  const zones = tapZones(p, p.direction);
   return html`
     <div class="flex flex-col gap-5">
       <${Group} title=${t('reader.panel.tap_zones')} first=${true}>
-        <${SegmentedRow} label=${t('reader.settings.zone_left')} options=${ZONE_OPTIONS()} selected=${p.tapLeft}
+        <${SegmentedRow} label=${t('reader.settings.zone_left')} options=${ZONE_OPTIONS()} selected=${zones.left}
           onSelect=${(/** @type {string} */ v) => onZone('tapLeft', v)} />
-        <${SegmentedRow} label=${t('reader.settings.zone_center')} options=${ZONE_OPTIONS()} selected=${p.tapCenter}
+        <${SegmentedRow} label=${t('reader.settings.zone_center')} options=${ZONE_OPTIONS()} selected=${zones.center}
           onSelect=${(/** @type {string} */ v) => onZone('tapCenter', v)} />
-        <${SegmentedRow} label=${t('reader.settings.zone_right')} options=${ZONE_OPTIONS()} selected=${p.tapRight}
+        <${SegmentedRow} label=${t('reader.settings.zone_right')} options=${ZONE_OPTIONS()} selected=${zones.right}
           onSelect=${(/** @type {string} */ v) => onZone('tapRight', v)} />
         ${hint ? html`<p class="text-xs text-danger">${t('reader.tap_zone.guard')}</p>` : null}
       <//>

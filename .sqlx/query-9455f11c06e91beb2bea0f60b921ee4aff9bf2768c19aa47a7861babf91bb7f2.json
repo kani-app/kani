@@ -1,0 +1,44 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT c.manga_id, c.chapter_number, c.name,\n                      c.download_error AS \"download_error: sqlx::types::Json<serde_json::Value>\",\n                      shown.name AS \"manga_title!: String\"\n               FROM chapters c JOIN series shown ON shown.id = c.manga_id\n               WHERE c.id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "manga_id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "chapter_number",
+        "ordinal": 1,
+        "type_info": "Float"
+      },
+      {
+        "name": "name",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "download_error: sqlx::types::Json<serde_json::Value>",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "manga_title!: String",
+        "ordinal": 4,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "9455f11c06e91beb2bea0f60b921ee4aff9bf2768c19aa47a7861babf91bb7f2"
+}
