@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH mine AS MATERIALIZED (SELECT id FROM new_chapters WHERE user_id = ?1),\n                    found AS (\n                        SELECT r.manga_id, MAX(mine.id IS NOT NULL) AS is_new,\n                               COALESCE(MAX(CASE WHEN mine.id IS NOT NULL THEN r.discovered_at END),\n                                        MAX(r.discovered_at)) AS found_at\n                        FROM released_chapters r LEFT JOIN mine ON mine.id = r.id\n                        GROUP BY r.manga_id)\n               SELECT m.id AS \"id!: i64\", m.source_id AS \"source_id!: i64\",\n                      m.name AS \"name!: String\", m.cover_url, m.local_cover_path, m.cover_hash,\n                      s.base_url, found.found_at AS \"found_at!: time::OffsetDateTime\"\n               FROM found\n               JOIN series m ON m.id = found.manga_id\n               JOIN sources s ON s.id = m.source_id\n               WHERE NOT ?2 OR m.id IN (SELECT manga_id FROM followed_series WHERE user_id = ?1)\n               ORDER BY found.is_new DESC, found.found_at DESC, m.id LIMIT ?3 OFFSET ?4",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "source_id!: i64",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "name!: String",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "cover_url",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "local_cover_path",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "cover_hash",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "base_url",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "found_at!: time::OffsetDateTime",
+        "ordinal": 7,
+        "type_info": "Datetime"
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "f81bb65ad42cad8a96703c2a27b309b32bb2becce175b49b39f7c3edd90d9e04"
+}

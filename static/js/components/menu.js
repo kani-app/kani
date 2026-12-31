@@ -71,7 +71,9 @@ export function ContextMenu({ items, trigger, onClose, id }) {
 
   useEffect(() => {
     function handleMouseDown(/** @type {MouseEvent} */ e) {
-      if (menuRef.current?.contains(/** @type {Node} */(e.target))) return;
+      const target = /** @type {Node} */ (e.target);
+      if (menuRef.current?.contains(target)) return;
+      if ('current' in trigger && trigger.current?.contains(target)) return;
       onCloseRef.current();
     }
     function handleScroll() { onCloseRef.current(); }
@@ -134,9 +136,10 @@ export function ContextMenu({ items, trigger, onClose, id }) {
  *
  * @param {MenuItem[]} items
  * @param {{ current: HTMLElement | null } | { x: number, y: number }} trigger
+ * @param {() => void} [onClose]
  * @returns {() => void}
  */
-export function showContextMenu(items, trigger) {
+export function showContextMenu(items, trigger, onClose) {
   const container = document.createElement('div');
   document.body.appendChild(container);
   let closed = false;
@@ -145,6 +148,7 @@ export function showContextMenu(items, trigger) {
     closed = true;
     render(null, container);
     container.remove();
+    onClose?.();
   };
   render(html`<${ContextMenu} items=${items} trigger=${trigger} onClose=${close} />`, container);
   return close;

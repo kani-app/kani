@@ -871,48 +871,6 @@
     color: var(--color-text-muted);
   }
 
-
-  .update-day__label {
-    font-family: var(--font-display);
-    font-size: var(--text-sm);
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--color-text-muted);
-    margin-bottom: 0.5rem;
-  }
-  .update-day__items {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    gap: 1.25rem;
-    padding-left: 1.25rem;
-    border-left: 1px solid var(--color-border-subtle);
-  }
-  .update-group {
-    position: relative;
-    min-width: 0;
-  }
-  .update-group::before {
-    content: "";
-    position: absolute;
-    left: calc(-1.25rem - 3px);
-    top: 1.25rem;
-    width: 5px;
-    height: 5px;
-    border-radius: var(--radius-full);
-    background: var(--color-border);
-  }
-  .update-group__chapters {
-    display: flex;
-    flex-direction: column;
-    margin-top: 0.5rem;
-    margin-left: 3.5rem;
-  }
-  .update-chapter-row {
-    padding-block: calc(0.5rem * var(--density));
-  }
-
   /* Settings rows — vertical padding lives here (not in a py-* utility) so the
      density token can scale it. */
   [data-settings-row] {
@@ -1328,23 +1286,6 @@
   }
 
 
-  .dl-btn {
-    @apply inline-flex items-center justify-center gap-1 w-9 h-9 text-xs font-medium rounded-md cursor-pointer select-none;
-    border: 1px solid var(--color-border);
-    background-color: transparent;
-    color: var(--color-text-muted);
-    transition: background-color var(--motion-base) ease, border-color var(--motion-base) ease, color var(--motion-base) ease;
-    touch-action: manipulation;
-    flex-shrink: 0;
-    &:focus-visible {
-      outline: none;
-      box-shadow: var(--shadow-focus-ring);
-    }
-    &:active { transform: scale(0.95); }
-  }
-  @media (hover: none) {
-    .dl-btn { width: 2.5rem; height: 2.5rem; }
-  }
   .page-loading-bar {
     position: fixed; top: 0; left: 0; right: 0;
     height: 3px;

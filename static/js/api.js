@@ -642,8 +642,8 @@ export async function getLibrary(params, signal) {
 }
 
 /** @param {number} page @param {boolean} followed only the series this person follows @param {AbortSignal} [signal] */
-export async function getRecentUpdates(page, followed, signal) {
-  return _req('GET', '/recent_updates', { params: { page, followed }, signal });
+export async function getUpdates(page, followed, signal) {
+  return _req('GET', '/updates', { params: { page, followed }, signal });
 }
 
 /** @param {boolean} followed only the series this person follows */

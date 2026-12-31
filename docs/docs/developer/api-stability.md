@@ -65,7 +65,7 @@ contract lives, not about its tier:
   links rather than asserting on strings.
 - The authoritative schema is the OPDS and PSE specifications. Restating an external standard in
   our own document creates two definitions that can disagree.
-- No OPDS reader consumes OpenAPI. Describing nine Atom endpoints there would add maintenance
+- No OPDS reader consumes OpenAPI. Describing ten Atom endpoints there would add maintenance
   surface with no consumer.
 
 The route set is instead pinned directly by `kani-web/tests/opds_stability_tests.rs`, which fails

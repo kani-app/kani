@@ -5,9 +5,6 @@
 import { createSignalStore } from './signal-store.js';
 
 const _store = createSignalStore({
-  /** @type {Set<number>} */
-  inFlightChapters: new Set(),
-
   /** @type {Map<number, boolean>} */
   mangaNotifyPrefs: new Map(),
 

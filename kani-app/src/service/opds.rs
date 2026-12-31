@@ -58,6 +58,14 @@ impl AppService {
             &updated,
             &format!("{base_url}/opds/catalogue"),
         );
+        nav_entry(
+            &mut w,
+            "urn:kani:new",
+            "New chapters",
+            "Downloaded chapters you have not read",
+            &updated,
+            &format!("{base_url}/opds/new"),
+        );
         w.close("feed");
         w.finish()
     }
@@ -170,6 +178,75 @@ impl AppService {
         Ok(w.finish())
     }
 
+    pub async fn opds_new_feed(
+        &self,
+        user_id: UserId,
+        page: i32,
+        base_url: &str,
+    ) -> Result<String> {
+        const PAGE: i64 = 50;
+        let offset = i64::from(page - 1).max(0) * PAGE;
+        let limit = PAGE + 1;
+        let mut chapters = sqlx::query!(
+            r#"SELECT c.id AS "id!: i64", m.name AS "series!: String", c.name, c.chapter_number,
+                      c.volume, c.page_count, c.discovered_at AS "found_at!: OffsetDateTime"
+               FROM new_chapters n
+               JOIN chapters c ON c.id = n.id
+               JOIN series m ON m.id = c.manga_id
+               WHERE n.user_id = ?1 AND c.download_status = 2
+                 AND n.manga_id IN (SELECT manga_id FROM followed_series WHERE user_id = ?1)
+               ORDER BY c.discovered_at DESC, m.id, c.chapter_number LIMIT ?2 OFFSET ?3"#,
+            user_id,
+            limit,
+            offset
+        )
+        .fetch_all(&self.db_read)
+        .await?;
+        let has_next = chapters.len() as i64 > PAGE;
+        chapters.truncate(PAGE as usize);
+
+        let mut w = Utf8Writer::new();
+        w.decl();
+        w.open(
+            "feed",
+            &[
+                ("xmlns", "http://www.w3.org/2005/Atom"),
+                ("xmlns:opds", "http://opds-spec.org/2010/catalog"),
+                ("xmlns:pse", "http://vaemendis.net/opds-pse/2017"),
+            ],
+        );
+        w.leaf("id", &[], "urn:kani:new");
+        w.leaf("title", &[], "New chapters");
+        w.leaf("updated", &[], &now_rfc3339());
+        let at = |page: i32| format!("{base_url}/opds/new?page={page}");
+        let mut links = vec![("self", at(page)), ("start", format!("{base_url}/opds"))];
+        if page > 1 {
+            links.push(("previous", at(page - 1)));
+        }
+        if has_next {
+            links.push(("next", at(page + 1)));
+        }
+        for (rel, href) in &links {
+            w.self_close(
+                "link",
+                &[("rel", rel), ("href", href), ("type", ATOM_PROFILE)],
+            );
+        }
+        for c in &chapters {
+            let name = chapter_name(c.volume, c.chapter_number, c.name.as_deref());
+            chapter_entry(
+                &mut w,
+                base_url,
+                &c.id.to_string(),
+                &format!("{} {name}", c.series),
+                &rfc3339(c.found_at),
+                c.page_count,
+            );
+        }
+        w.close("feed");
+        Ok(w.finish())
+    }
+
     /// Acquisition feed of downloaded chapters for one manga.
     pub async fn opds_manga_feed(
         &self,
@@ -234,44 +311,7 @@ impl AppService {
 
         for ch in &chapters {
             let title = chapter_display_title(ch);
-            w.open("entry", &[]);
-            w.leaf("id", &[], &format!("urn:kani:chapter:{}", ch.id));
-            w.leaf("title", &[], &title);
-            w.leaf("updated", &[], &updated);
-            w.self_close(
-                "link",
-                &[
-                    ("rel", "http://opds-spec.org/acquisition"),
-                    ("href", &format!("{base_url}/opds/chapters/{}/file", ch.id)),
-                    ("type", "application/vnd.comicbook+zip"),
-                    ("title", &title),
-                ],
-            );
-            w.self_close(
-                "link",
-                &[
-                    ("rel", "subsection"),
-                    ("href", &format!("{base_url}/opds/chapters/{}", ch.id)),
-                    ("type", ATOM_PROFILE),
-                ],
-            );
-            if let Some(count) = ch.page_count {
-                let count_str = count.to_string();
-                let stream_href = format!(
-                    "{base_url}/opds/chapters/{}/page?page={{pageNumber}}",
-                    ch.id
-                );
-                w.self_close(
-                    "link",
-                    &[
-                        ("rel", "http://vaemendis.net/opds-pse/stream"),
-                        ("href", &stream_href),
-                        ("type", "image/jpeg"),
-                        ("pse:count", &count_str),
-                    ],
-                );
-            }
-            w.close("entry");
+            chapter_entry(&mut w, base_url, &ch.id, &title, &updated, ch.page_count);
         }
 
         w.close("feed");
@@ -489,8 +529,11 @@ impl AppService {
 const ATOM_PROFILE: &str = "application/atom+xml;profile=opds-catalog";
 
 fn now_rfc3339() -> String {
-    OffsetDateTime::now_utc()
-        .format(&time::format_description::well_known::Rfc3339)
+    rfc3339(OffsetDateTime::now_utc())
+}
+
+fn rfc3339(at: OffsetDateTime) -> String {
+    at.format(&time::format_description::well_known::Rfc3339)
         .unwrap_or_else(|_| "1970-01-01T00:00:00Z".into())
 }
 
@@ -503,21 +546,71 @@ fn catalogue_href(base_url: &str, page: i32, page_size: i32, search: Option<&str
 }
 
 fn chapter_display_title(ch: &kani_shared::types::Chapter) -> String {
+    chapter_name(ch.volume, ch.number, ch.title.as_deref())
+}
+
+fn chapter_name(volume: Option<i64>, number: f64, title: Option<&str>) -> String {
     let mut s = String::new();
-    if let Some(vol) = ch.volume {
+    if let Some(vol) = volume {
         s.push_str(&format!("Vol. {vol} "));
     }
-    if ch.number.fract().abs() < f64::EPSILON {
-        s.push_str(&format!("Ch. {}", ch.number as i64));
+    if number.fract().abs() < f64::EPSILON {
+        s.push_str(&format!("Ch. {}", number as i64));
     } else {
-        s.push_str(&format!("Ch. {:.1}", ch.number));
+        s.push_str(&format!("Ch. {number:.1}"));
     }
-    if let Some(ref title) = ch.title
+    if let Some(title) = title
         && !title.is_empty()
     {
         s.push_str(&format!(" - {title}"));
     }
     s
+}
+
+fn chapter_entry(
+    w: &mut Utf8Writer,
+    base_url: &str,
+    id: &str,
+    title: &str,
+    updated: &str,
+    page_count: Option<i64>,
+) {
+    w.open("entry", &[]);
+    w.leaf("id", &[], &format!("urn:kani:chapter:{id}"));
+    w.leaf("title", &[], title);
+    w.leaf("updated", &[], updated);
+    w.self_close(
+        "link",
+        &[
+            ("rel", "http://opds-spec.org/acquisition"),
+            ("href", &format!("{base_url}/opds/chapters/{id}/file")),
+            ("type", "application/vnd.comicbook+zip"),
+            ("title", title),
+        ],
+    );
+    w.self_close(
+        "link",
+        &[
+            ("rel", "subsection"),
+            ("href", &format!("{base_url}/opds/chapters/{id}")),
+            ("type", ATOM_PROFILE),
+        ],
+    );
+    if let Some(count) = page_count {
+        w.self_close(
+            "link",
+            &[
+                ("rel", "http://vaemendis.net/opds-pse/stream"),
+                (
+                    "href",
+                    &format!("{base_url}/opds/chapters/{id}/page?page={{pageNumber}}"),
+                ),
+                ("type", "image/jpeg"),
+                ("pse:count", &count.to_string()),
+            ],
+        );
+    }
+    w.close("entry");
 }
 
 fn nav_entry(w: &mut Utf8Writer, id: &str, title: &str, content: &str, updated: &str, href: &str) {

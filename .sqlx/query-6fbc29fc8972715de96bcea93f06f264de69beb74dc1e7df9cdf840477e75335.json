@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT c.id AS \"id!: i64\", m.name AS \"series!: String\", c.name, c.chapter_number,\n                      c.volume, c.page_count, c.discovered_at AS \"found_at!: OffsetDateTime\"\n               FROM new_chapters n\n               JOIN chapters c ON c.id = n.id\n               JOIN series m ON m.id = c.manga_id\n               WHERE n.user_id = ?1 AND c.download_status = 2\n                 AND n.manga_id IN (SELECT manga_id FROM followed_series WHERE user_id = ?1)\n               ORDER BY c.discovered_at DESC, m.id, c.chapter_number LIMIT ?2 OFFSET ?3",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "series!: String",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "name",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "chapter_number",
+        "ordinal": 3,
+        "type_info": "Float"
+      },
+      {
+        "name": "volume",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "page_count",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "found_at!: OffsetDateTime",
+        "ordinal": 6,
+        "type_info": "Datetime"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "6fbc29fc8972715de96bcea93f06f264de69beb74dc1e7df9cdf840477e75335"
+}

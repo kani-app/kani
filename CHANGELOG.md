@@ -17,13 +17,19 @@ Kani uses [Semantic Versioning](https://semver.org/).
   does reading one of its chapters unless you drop it. If you are the only user, you follow your whole library.
 - Updates in the menu shows how many new chapters your series have, and Upgrades how many better versions there are.
   `GET /rest/me/attention` returns these counts, and `POST /rest/recent_updates/dismiss` clears the new chapters.
+- Reader apps that use OPDS find a **New chapters** list, with the downloaded chapters you have not read.
+- Clicking a browser message about new chapters opens the series.
 
 ### Changed
 
 - A chapter is new until you read it or dismiss it. Opening its series no longer clears it, and the library, the series,
   Updates and the menu always agree. The series page marks new chapters and can dismiss them, as can Updates.
-- Updates opens on the series you follow. **All series** shows the rest. It lists a chapter once, however many groups
-  released it, and leaves out groups you blocked.
+- Updates has one row for each series you follow, with what is new first. A row opens the first new chapter, whether or
+  not it is downloaded, and its arrow lists every new chapter with its own download. What you read or dismissed moves
+  to **Earlier**. The page can start a scan, and its menu shows all series. A chapter is listed once, however many
+  groups released it, and groups you blocked are left out. `GET /rest/updates` returns this.
+- The library's default order puts the series with the newest chapter first. It used to move a series to the top when
+  you edited its settings, and ignored new chapters.
 - The bell shows only what needs you: downloads that failed and series that could not be checked.
 - On a new installation only administrators change the scan schedule and which categories download automatically. An
   existing installation keeps the permissions it has.

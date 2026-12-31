@@ -51,6 +51,7 @@ pub fn router() -> Router<AppState> {
             "/library/duplicates/{a}/{b}/dismiss",
             post(library_dismiss_duplicate),
         )
+        .route("/updates", get(get_updates))
         .route("/recent_updates", get(get_recent_updates))
         .route("/recent_updates/dismiss", post(dismiss_recent_updates))
         .route("/me/attention", get(get_attention))
@@ -814,6 +815,42 @@ pub(super) async fn get_recent_updates(
         has_next_page,
         total_pages,
     }))
+}
+
+#[utoipa::path(
+    get, path = "/rest/updates",
+    params(
+        ("page" = Option<u32>, Query, description = "Page number"),
+        ("followed" = Option<bool>, Query, description = "Only series the caller follows (default false)"),
+    ),
+    responses(
+        (status = 200, description = "Series with released chapters, those with new ones first. `state` is `new`, `read`, `dismissed` or `earlier`; `chapters` holds the new chapters, or else those of the latest find"),
+        (status = 400, description = "Invalid page"),
+        (status = 401, description = "Not authenticated"),
+    ),
+    security(("session" = [])),
+    tag = "library"
+)]
+pub(super) async fn get_updates(
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::LibraryView>,
+    State(state): State<AppState>,
+    ValidatedQuery(q): ValidatedQuery<RecentUpdatesQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    let (mut series, total_pages) = state.updated_series(user.id, q.page, q.followed).await?;
+    for s in &mut series {
+        s.cover_url = if s.local_cover_path.is_some() {
+            Some(local_cover_url(s.manga_id, "sm", s.cover_hash.as_deref()))
+        } else {
+            s.cover_url
+                .as_deref()
+                .map(|url| sign_image_url(url, &s.base_url, s.source_id, &state, None))
+        };
+    }
+    Ok(Json(serde_json::json!({
+        "series": series,
+        "has_next_page": i64::from(q.page) < i64::from(total_pages),
+        "total_pages": total_pages,
+    })))
 }
 
 #[utoipa::path(

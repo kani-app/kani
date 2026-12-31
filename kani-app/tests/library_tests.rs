@@ -1,5 +1,5 @@
 use crate::common;
-use common::{insert_manga, insert_source, test_service};
+use common::{insert_chapter, insert_manga, insert_source, test_service};
 use kani_app::ids::{MangaId, UserId};
 use kani_app::service::library::LibraryFilter;
 use kani_shared::types::MangaSortOrder;
@@ -285,5 +285,54 @@ async fn continue_reading_shelf_excludes_trashed_manga() {
         shelf.is_empty(),
         "a trashed manga must not appear on the continue-reading shelf, got {:?}",
         shelf.iter().map(|i| i.manga_id).collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+async fn the_library_is_ordered_by_newest_chapter_and_not_by_edits() {
+    let svc = test_service().await;
+    let src = insert_source(&svc.db, "src").await;
+    for (name, added, found) in [
+        ("Quiet", "2026-01-05 00:00:00", None),
+        ("Edited", "2026-01-01 00:00:00", Some("2026-01-02 00:00:00")),
+        ("Found", "2026-01-01 00:00:00", Some("2026-01-09 00:00:00")),
+    ] {
+        let id = insert_manga(&svc.db, src, name, name).await;
+        let chapter = insert_chapter(&svc.db, id, &format!("{name}-1"), 1.0).await;
+        sqlx::query("UPDATE chapters SET discovered_at = ? WHERE id = ?")
+            .bind(found)
+            .bind(chapter)
+            .execute(&svc.db)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE manga SET created_at = ?, updated_at = ? WHERE id = ?")
+            .bind(added)
+            .bind(if name == "Edited" {
+                "2026-02-01 00:00:00"
+            } else {
+                added
+            })
+            .bind(id)
+            .execute(&svc.db)
+            .await
+            .unwrap();
+    }
+    let order = async |sort_by: MangaSortOrder| {
+        let filter = LibraryFilter {
+            page: 1,
+            page_size: 20,
+            sort_by,
+            ..Default::default()
+        };
+        let (rows, _, _) = svc.get_library_filtered(UserId(1), &filter).await.unwrap();
+        rows.into_iter().map(|r| r.name).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        order(MangaSortOrder::UpdatedDesc).await,
+        ["Found", "Quiet", "Edited"]
+    );
+    assert_eq!(
+        order(MangaSortOrder::UpdatedAsc).await,
+        ["Edited", "Quiet", "Found"]
     );
 }

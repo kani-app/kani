@@ -8,6 +8,7 @@ import { getState as getUiState } from './ui-state.js';
 import { postToServiceWorker, cacheChapter } from './offline.js';
 import { showToast } from './components/toast.js';
 import { t } from './i18n.js';
+import { navigate } from './router.js';
 import * as api from './api.js';
 
 const SSE_URL = '/rest/events';
@@ -351,7 +352,12 @@ function _handleEvent(data) {
         ? (data.chapter_names?.[0] ?? 'New chapter available')
         : `${count} new chapters`;
       try {
-        new Notification(data.manga_name ?? 'New chapters', { body, tag: `kani-manga-${mangaId}` });
+        const notification = new Notification(data.manga_name ?? 'New chapters', { body, tag: `kani-manga-${mangaId}` });
+        notification.onclick = () => {
+          notification.close();
+          window.focus();
+          navigate(`/manga/${mangaId}`);
+        };
       } catch { }
     }
   }

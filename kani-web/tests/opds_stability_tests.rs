@@ -9,6 +9,7 @@ use std::path::PathBuf;
 const STABLE_OPDS_ROUTES: &[&str] = &[
     "/",
     "/catalogue",
+    "/new",
     "/chapters/{id}",
     "/chapters/{id}/file",
     "/chapters/{id}/page",
