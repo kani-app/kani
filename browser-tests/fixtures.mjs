@@ -18,6 +18,7 @@ export const test = base.extend({
     };
     kani.unusedTitle = () => {
       const title = kani.site.titles.find(({ id }) => !taken.has(id));
+      if (!title) throw new Error('Every series of the test site is taken: add more in site.mjs');
       taken.add(title.id);
       return title;
     };
