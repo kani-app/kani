@@ -32,10 +32,10 @@ pub fn run_replay(
     expected_path: &str,
     url_contains: Option<&str>,
 ) -> Result<(), CliError> {
-    let (ext, ep) = load_endpoint(file, endpoint)?;
+    let (ext, ep, endpoint) = load_endpoint(file, endpoint)?;
     let har = har::load(har_path)?;
     let body = find_response_body(&har, &ep, url_contains)?;
-    let actual = extract_rows(&ext, &ep, endpoint, &body)?;
+    let actual = extract_rows(&ext, &ep, &endpoint, &body)?;
 
     let expected_src = std::fs::read_to_string(expected_path)?;
     let expected: serde_json::Value = serde_json::from_str(&expected_src)
@@ -65,10 +65,10 @@ fn evaluate_endpoint_count(
     endpoint: &str,
     url_contains: Option<&str>,
 ) -> Result<usize, CliError> {
-    let (ext, ep) = load_endpoint(file, endpoint)?;
+    let (ext, ep, endpoint) = load_endpoint(file, endpoint)?;
     let har = har::load(har_path)?;
     let body = find_response_body(&har, &ep, url_contains)?;
-    let rows = extract_rows(&ext, &ep, endpoint, &body)?;
+    let rows = extract_rows(&ext, &ep, &endpoint, &body)?;
     match rows {
         serde_json::Value::Array(arr) => Ok(arr.len()),
         _ => Ok(1),
@@ -78,7 +78,7 @@ fn evaluate_endpoint_count(
 pub fn load_endpoint(
     file: &str,
     endpoint: &str,
-) -> Result<(ValidatedExtension, ValidatedEndpoint), CliError> {
+) -> Result<(ValidatedExtension, ValidatedEndpoint, String), CliError> {
     let path = Path::new(file);
     let src = std::fs::read_to_string(path)?;
     let ext: YamlExtension = serde_yaml::from_str(&src)
@@ -90,23 +90,27 @@ pub fn load_endpoint(
         CliError::Other(format!("{} validation error(s)", errors.len()))
     })?;
 
-    let selected = match endpoint {
+    let endpoint = match (endpoint, &validated.popular) {
+        ("popular", Some(ValidatedPopular::Delegated { delegate_to, .. })) => delegate_to.clone(),
+        ("details", _) => "manga_details".to_string(),
+        ("chapters", _) => "chapter_list".to_string(),
+        (named, _) => named.to_string(),
+    };
+
+    let selected = match endpoint.as_str() {
         "popular" => match validated.popular.take() {
             Some(ValidatedPopular::Full(ep)) => Ok(*ep),
-            Some(ValidatedPopular::Delegated { delegate_to, .. }) => Err(CliError::Other(format!(
-                "popular endpoint delegates to {delegate_to}, not a direct fetch"
-            ))),
-            None => Err(CliError::Other("no popular endpoint defined".into())),
+            _ => Err(CliError::Other("no popular endpoint defined".into())),
         },
         "search" => validated
             .search
             .take()
             .ok_or_else(|| CliError::Other("no search endpoint defined".into())),
-        "manga_details" | "details" => validated
+        "manga_details" => validated
             .manga_details
             .take()
             .ok_or_else(|| CliError::Other("no manga_details endpoint defined".into())),
-        "chapter_list" | "chapters" => validated
+        "chapter_list" => validated
             .chapter_list
             .take()
             .ok_or_else(|| CliError::Other("no chapter_list endpoint defined".into())),
@@ -117,7 +121,7 @@ pub fn load_endpoint(
         other => Err(CliError::Other(format!("unknown endpoint: {other}"))),
     }?;
 
-    Ok((validated, selected))
+    Ok((validated, selected, endpoint))
 }
 
 /// The literal parts of a route, in order, with `$placeholder$` spans removed.
@@ -308,7 +312,7 @@ mod tests {
     /// A real validated endpoint with its route swapped, so matching is exercised
     /// against the same type the commands pass in.
     fn route_ep(route: &str) -> ValidatedEndpoint {
-        let (_ext, mut ep) =
+        let (_ext, mut ep, _) =
             load_endpoint("tests/fixtures/chapter_list.yaml", "chapter_list").unwrap();
         ep.route = route.to_string();
         ep

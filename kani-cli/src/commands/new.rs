@@ -1,7 +1,7 @@
 use crate::error::CliError;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-pub fn run(name: &str, rust: bool) -> Result<(), CliError> {
+fn identifiers(name: &str) -> (String, String) {
     let id = name.replace(' ', "-").to_lowercase();
     let struct_name = id
         .split('-')
@@ -12,14 +12,18 @@ pub fn run(name: &str, rust: bool) -> Result<(), CliError> {
                 Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
             }
         })
-        .collect::<String>();
+        .collect();
+    (id, struct_name)
+}
 
-    if rust {
-        return scaffold_rust(name, &id, &struct_name);
-    }
+pub fn run(name: &str) -> Result<(), CliError> {
+    run_in(Path::new(""), name)
+}
 
+pub fn run_in(dir: &Path, name: &str) -> Result<(), CliError> {
+    let (id, struct_name) = identifiers(name);
     let filename = format!("{name}.yaml");
-    let path = Path::new(&filename);
+    let path = dir.join(&filename);
 
     if path.exists() {
         return Err(CliError::Other(format!("{filename} already exists")));
@@ -117,12 +121,86 @@ preferences: []
     Ok(())
 }
 
-fn scaffold_rust(name: &str, id: &str, struct_name: &str) -> Result<(), CliError> {
-    let crate_name = format!("kani-{id}");
-    let dir = Path::new(&crate_name);
-    if dir.exists() {
-        return Err(CliError::Other(format!("{crate_name} already exists")));
+/// Where a new extension crate goes, and what it needs around it to build there.
+#[derive(Debug, PartialEq, Eq)]
+enum Home {
+    /// The server checkout, whose workspace takes in everything under `kani-extensions/`.
+    Server,
+    /// A workspace of extensions, which lists its members.
+    Workspace,
+    /// Anywhere else: the crate is its own workspace.
+    Alone,
+}
+
+fn home(ext_dir: &Path) -> Home {
+    if ext_dir.join("../kani-shared/Cargo.toml").is_file() {
+        Home::Server
+    } else if ext_dir.join("Cargo.toml").is_file() {
+        Home::Workspace
+    } else {
+        Home::Alone
     }
+}
+
+const STANDALONE: &str = r#"
+[workspace]
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[profile.wasm-debug]
+inherits = "wasm-release"
+opt-level = 1
+debug = true
+strip = "none"
+debug-assertions = true
+"#;
+
+fn add_member(manifest: &Path, crate_name: &str) -> Result<(), CliError> {
+    let text = std::fs::read_to_string(manifest)?;
+    let with_member = text.replacen(
+        "members = [\n",
+        &format!("members = [\n    \"{crate_name}\",\n"),
+        1,
+    );
+    if with_member == text {
+        println!(
+            "Add \"{crate_name}\" to the members in {}",
+            manifest.display()
+        );
+        return Ok(());
+    }
+    std::fs::write(manifest, with_member)?;
+    println!("Added {crate_name} to {}", manifest.display());
+    Ok(())
+}
+
+pub fn run_rust(
+    name: &str,
+    ext_dir: Option<&str>,
+    kani_shared: Option<&Path>,
+) -> Result<(), CliError> {
+    let (id, struct_name) = identifiers(name);
+    let crate_name = format!("kani-{id}");
+    let ext_dir = match super::build::extension_dir(ext_dir) {
+        dir if dir.is_dir() => dir,
+        _ => PathBuf::new(),
+    };
+    let dir = ext_dir.join(&crate_name);
+    if dir.exists() {
+        return Err(CliError::Other(format!("{} already exists", dir.display())));
+    }
+    let home = home(&ext_dir);
+    let shared = match (kani_shared, &home) {
+        (Some(path), _) => format!("path = {:?}", std::path::absolute(path)?),
+        (None, Home::Server) => "path = \"../../kani-shared\"".to_string(),
+        (None, _) => "git = \"https://github.com/kani-app/kani\", branch = \"develop\"".to_string(),
+    };
     std::fs::create_dir_all(dir.join("src"))?;
 
     let cargo_toml = format!(
@@ -133,15 +211,20 @@ edition = "2024"
 
 [package.metadata]
 id = "{id}"
+name = "{name}"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-kani-shared = {{ path = "../kani-shared", features = ["meta"] }}
-"#
+kani-shared = {{ {shared}, features = ["meta"] }}
+{}"#,
+        if home == Home::Alone { STANDALONE } else { "" }
     );
     std::fs::write(dir.join("Cargo.toml"), cargo_toml)?;
+    if home == Home::Workspace {
+        add_member(&ext_dir.join("Cargo.toml"), &crate_name)?;
+    }
 
     let lib_rs = format!(
         r#"use kani_shared::bindings::exports::kani::extension::manga_provider::Guest;
@@ -240,6 +323,13 @@ impl Guest for {struct_name} {{
         get_extension()
             .get_chapter_list(&manga_id, page, page_size, sort)
             .map_err(|e| e.into_wit())
+    }}
+
+    async fn get_chapter_list_stream(
+        manga_id: String,
+        sort: Option<String>,
+    ) -> kani_shared::StreamReader<Result<wit_types::ChapterInfo, wit_types::ExtensionError>> {{
+        kani_shared::bridge_chapter_list_stream(get_extension(), manga_id, sort)
     }}
 
     fn get_chapter_sort_list() -> Result<Vec<wit_types::SortOption>, wit_types::ExtensionError> {{
@@ -356,8 +446,47 @@ bindings::export!({struct_name});
     std::fs::write(dir.join("src/lib.rs"), lib_rs)?;
 
     println!(
-        "Created {crate_name}/ — add it to the workspace members, implement the trait methods, \
-         then run `kani-cli build {crate_name}`"
+        "Created {} — implement the trait methods, then run `kani-cli build {crate_name}`",
+        dir.display()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn a_crate_joins_the_workspace_it_is_created_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Cargo.toml");
+        std::fs::write(&root, "[workspace]\nmembers = [\n    \"kani-a\",\n]\n").unwrap();
+        run_rust("My Site", tmp.path().to_str(), None).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(root).unwrap(),
+            "[workspace]\nmembers = [\n    \"kani-my-site\",\n    \"kani-a\",\n]\n"
+        );
+        let manifest = std::fs::read_to_string(tmp.path().join("kani-my-site/Cargo.toml")).unwrap();
+        assert!(manifest.contains("git = "), "{manifest}");
+        assert!(!manifest.contains("[workspace]"), "{manifest}");
+    }
+
+    #[test]
+    fn a_crate_in_the_server_checkout_uses_its_shared_code() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ext_dir = tmp.path().join("kani-extensions");
+        std::fs::create_dir_all(tmp.path().join("kani-shared")).unwrap();
+        std::fs::create_dir_all(&ext_dir).unwrap();
+        std::fs::write(tmp.path().join("kani-shared/Cargo.toml"), "").unwrap();
+        run_rust("site", ext_dir.to_str(), None).unwrap();
+
+        let manifest = std::fs::read_to_string(ext_dir.join("kani-site/Cargo.toml")).unwrap();
+        assert!(
+            manifest.contains("path = \"../../kani-shared\""),
+            "{manifest}"
+        );
+        assert!(!manifest.contains("[workspace]"), "{manifest}");
+    }
 }

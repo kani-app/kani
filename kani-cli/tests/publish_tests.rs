@@ -57,6 +57,7 @@ fn publish_yaml_creates_artifact_and_signature() {
         None,
         None,
         &Default::default(),
+        false,
     )
     .unwrap();
 
@@ -93,6 +94,7 @@ fn publish_upserts_index_entry() {
         None,
         None,
         &Default::default(),
+        false,
     )
     .unwrap();
 
@@ -136,6 +138,7 @@ fn publish_with_repo_sign_key_creates_index_sig() {
         Some(&maintainer_key_path),
         None,
         &Default::default(),
+        false,
     )
     .unwrap();
 
@@ -183,6 +186,7 @@ fn repo_verify_detects_tampered_artifact() {
         Some(&maintainer_key_path),
         None,
         &Default::default(),
+        false,
     )
     .unwrap();
 
@@ -302,6 +306,7 @@ fn repo_list_shows_extensions() {
         None,
         None,
         &Default::default(),
+        false,
     )
     .unwrap();
 
@@ -342,6 +347,7 @@ fn repo_add_copies_artifact_and_updates_index() {
         None,
         None,
         &Default::default(),
+        false,
     )
     .unwrap();
 
@@ -350,8 +356,15 @@ fn repo_add_copies_artifact_and_updates_index() {
     let repo_dir = tmp.path().join("repo");
     kani_cli::commands::repo::run_init(&repo_dir, "Curated Repo", &author_pub_path).unwrap();
 
-    kani_cli::commands::repo::run_add(&staged_artifact, &author_pub_path, &repo_dir, None, None)
-        .unwrap();
+    kani_cli::commands::repo::run_add(
+        &staged_artifact,
+        &author_pub_path,
+        &repo_dir,
+        None,
+        None,
+        false,
+    )
+    .unwrap();
 
     let artifact_dest = repo_dir.join("extensions/test-source/1.0.0/extension.yaml");
     assert!(artifact_dest.exists(), "artifact should be copied to repo");
@@ -382,6 +395,7 @@ fn repo_add_rejects_tampered_artifact() {
         None,
         None,
         &Default::default(),
+        false,
     )
     .unwrap();
 
@@ -400,8 +414,14 @@ fn repo_add_rejects_tampered_artifact() {
     let repo_dir = tmp.path().join("repo");
     std::fs::create_dir_all(&repo_dir).unwrap();
 
-    let result =
-        kani_cli::commands::repo::run_add(&artifact_path, &author_pub_path, &repo_dir, None, None);
+    let result = kani_cli::commands::repo::run_add(
+        &artifact_path,
+        &author_pub_path,
+        &repo_dir,
+        None,
+        None,
+        false,
+    );
     let error = result
         .expect_err("add must fail on a tampered artifact")
         .to_string();
@@ -433,142 +453,201 @@ fn repo_init_creates_index_and_extensions_dir() {
     assert!(index.extensions.is_empty());
 }
 
-/// Bytes that look enough like a component for publishing: the metadata string an extension
-/// reports is embedded in the binary, which is what the ID sanity check looks for.
-fn fake_wasm(id: &str) -> Vec<u8> {
-    let mut bytes = b"\0asm\x01\0\0\0".to_vec();
-    bytes.extend_from_slice(format!(r#"{{"id":"{id}","name":"Whatever"}}"#).as_bytes());
-    bytes
+struct Shop {
+    dir: tempfile::TempDir,
+    author: std::path::PathBuf,
+    author_pub: std::path::PathBuf,
+    maintainer: std::path::PathBuf,
 }
 
-fn wasm_meta(id: &str, version: &str) -> kani_cli::commands::publish::WasmMetadata {
-    kani_cli::commands::publish::WasmMetadata {
-        id: Some(id.to_string()),
-        name: Some("Example Source".to_string()),
-        version: Some(version.to_string()),
-        ..Default::default()
+impl Shop {
+    fn open() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let (author_pub, author) = write_key_file(dir.path(), "author", &gen_signing_key());
+        let (maintainer_pub, maintainer) =
+            write_key_file(dir.path(), "maintainer", &gen_signing_key());
+        kani_cli::commands::repo::run_init(&dir.path().join("repo"), "Shop", &maintainer_pub)
+            .unwrap();
+        Self {
+            dir,
+            author,
+            author_pub,
+            maintainer,
+        }
+    }
+
+    fn repo(&self) -> std::path::PathBuf {
+        self.dir.path().join("repo")
+    }
+
+    fn file(&self, text: &str) -> std::path::PathBuf {
+        let path = self.dir.path().join("source.yaml");
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    fn publish(&self, file: &Path, minimum: Option<&str>, force: bool) -> Result<(), String> {
+        self.publish_stated(file, minimum, force, &Default::default())
+    }
+
+    fn publish_stated(
+        &self,
+        file: &Path,
+        minimum: Option<&str>,
+        force: bool,
+        stated: &kani_cli::commands::publish::WasmMetadata,
+    ) -> Result<(), String> {
+        kani_cli::commands::publish::run(
+            file,
+            &self.author,
+            &self.repo(),
+            Some(&self.maintainer),
+            minimum,
+            stated,
+            force,
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    fn entry(&self) -> kani_cli::commands::publish::RepoEntry {
+        load_index(&self.repo()).unwrap().0.extensions.remove(0)
+    }
+
+    fn verify(&self) {
+        kani_cli::commands::repo::run_verify(&self.repo(), None).unwrap();
     }
 }
 
-fn wasm_fixture(dir: &std::path::Path, id: &str) -> std::path::PathBuf {
-    let path = dir.join(format!("{id}.wasm"));
-    std::fs::write(&path, fake_wasm(id)).unwrap();
-    path
+fn error_of(result: Result<(), String>, part: &str) {
+    let error = result.unwrap_err();
+    assert!(error.contains(part), "{error}");
 }
 
 #[test]
-fn publishing_a_wasm_with_metadata_flags_writes_a_signed_artifact() {
-    let tmp = tempfile::tempdir().unwrap();
-    let author = gen_signing_key();
-    let (_, author_key_path) = write_key_file(tmp.path(), "author", &author);
-    let wasm_path = wasm_fixture(tmp.path(), "example-source");
-    let repo_dir = tmp.path().join("repo");
-    std::fs::create_dir_all(&repo_dir).unwrap();
+fn a_published_source_carries_the_minimum_version_from_its_own_file() {
+    let shop = Shop::open();
+    shop.publish(&shop.file(MINIMAL_YAML), None, false).unwrap();
+    assert_eq!(shop.entry().min_kani_version, None);
 
-    kani_cli::commands::publish::run(
-        &wasm_path,
-        &author_key_path,
-        &repo_dir,
-        None,
-        None,
-        &wasm_meta("example-source", "2.1.0"),
-    )
-    .unwrap();
-
-    let artifact = repo_dir.join("extensions/example-source/2.1.0/extension.wasm");
-    assert!(artifact.exists(), "artifact should exist at {artifact:?}");
-    assert!(
-        repo_dir
-            .join("extensions/example-source/2.1.0/extension.wasm.sig")
-            .exists(),
-        "signature should exist"
+    let needs = format!("{MINIMAL_YAML}min_kani_version: \"1.1.0\"\n");
+    let needs = shop.file(&needs.replace("1.0.0", "1.0.1"));
+    error_of(
+        shop.publish(&needs, Some("1.0.0"), false),
+        "the extension itself says 1.1.0",
     );
-
-    let index: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(repo_dir.join("index.json")).unwrap()).unwrap();
-    let entry = &index["extensions"][0];
-    assert_eq!(entry["id"], "example-source");
-    assert_eq!(entry["version"], "2.1.0");
-    assert_eq!(entry["format"], "wasm");
+    shop.publish(&needs, None, false).unwrap();
+    assert_eq!(shop.entry().min_kani_version.as_deref(), Some("1.1.0"));
 }
 
 #[test]
-fn publishing_a_wasm_without_metadata_names_the_missing_flags() {
-    let tmp = tempfile::tempdir().unwrap();
-    let author = gen_signing_key();
-    let (_, author_key_path) = write_key_file(tmp.path(), "author", &author);
-    let wasm_path = wasm_fixture(tmp.path(), "example-source");
-    let repo_dir = tmp.path().join("repo");
-    std::fs::create_dir_all(&repo_dir).unwrap();
+fn a_published_version_is_replaced_only_when_forced() {
+    let shop = Shop::open();
+    shop.publish(&shop.file(MINIMAL_YAML), None, false).unwrap();
+    shop.publish(&shop.file(MINIMAL_YAML), None, false).unwrap();
+    let first = shop.entry().sha256;
 
-    let err = kani_cli::commands::publish::run(
-        &wasm_path,
-        &author_key_path,
-        &repo_dir,
+    let changed = shop.file(&MINIMAL_YAML.replace("Test Source", "Better Source"));
+    error_of(
+        shop.publish(&changed, None, false),
+        "already published with different contents",
+    );
+    assert_eq!(shop.entry().sha256, first);
+    shop.verify();
+
+    shop.publish(&changed, None, true).unwrap();
+    assert_eq!(shop.entry().name, "Better Source");
+    shop.verify();
+
+    let next = shop.file(&MINIMAL_YAML.replace("1.0.0", "1.1.0"));
+    shop.publish(&next, None, false).unwrap();
+    error_of(
+        shop.publish(&shop.file(MINIMAL_YAML), None, false),
+        "already published with different contents",
+    );
+}
+
+#[test]
+fn a_signed_index_is_never_left_with_an_old_signature() {
+    let shop = Shop::open();
+    shop.publish(&shop.file(MINIMAL_YAML), None, false).unwrap();
+
+    let next = shop.file(&MINIMAL_YAML.replace("1.0.0", "1.1.0"));
+    let unsigned = kani_cli::commands::publish::run(
+        &next,
+        &shop.author,
+        &shop.repo(),
         None,
         None,
         &Default::default(),
-    )
-    .unwrap_err()
-    .to_string();
+        false,
+    );
+    error_of(unsigned.map_err(|e| e.to_string()), "--repo-sign-key");
+    assert_eq!(shop.entry().version, "1.0.0");
+    shop.verify();
+}
 
-    for flag in ["--ext-id", "--ext-name", "--ext-version"] {
-        assert!(err.contains(flag), "error should name {flag}, got: {err}");
+#[test]
+fn what_kani_would_refuse_is_not_published() {
+    let shop = Shop::open();
+    let refused = [
+        (
+            format!("{MINIMAL_YAML}min_kani_version: \"99.0.0\"\n"),
+            "99.0.0",
+        ),
+        (
+            format!("{MINIMAL_YAML}requires_capabilities: [teleport]\n"),
+            "unsupported capability 'teleport'",
+        ),
+    ];
+    for (text, reason) in refused {
+        let file = shop.file(&text);
+        error_of(shop.publish(&file, None, false), reason);
+
+        let bytes = std::fs::read(&file).unwrap();
+        let key = signing::load_signing_key(&shop.author).unwrap();
+        let signature = signing::signature_b64(&signing::sign_artifact(&bytes, &key));
+        std::fs::write(shop.dir.path().join("source.yaml.sig"), signature).unwrap();
+        let added = kani_cli::commands::repo::run_add(
+            &file,
+            &shop.author_pub,
+            &shop.repo(),
+            None,
+            Some(&shop.maintainer),
+            false,
+        );
+        error_of(added.map_err(|e| e.to_string()), reason);
     }
+    assert!(load_index(&shop.repo()).unwrap().0.extensions.is_empty());
 }
 
 #[test]
-fn a_wrong_ext_id_is_refused_rather_than_published() {
-    let tmp = tempfile::tempdir().unwrap();
-    let author = gen_signing_key();
-    let (_, author_key_path) = write_key_file(tmp.path(), "author", &author);
-    let wasm_path = wasm_fixture(tmp.path(), "example-source");
-    let repo_dir = tmp.path().join("repo");
-    std::fs::create_dir_all(&repo_dir).unwrap();
-
-    let err = kani_cli::commands::publish::run(
-        &wasm_path,
-        &author_key_path,
-        &repo_dir,
-        None,
-        None,
-        &wasm_meta("exmaple-surce", "1.0.0"),
-    )
-    .unwrap_err()
-    .to_string();
-
-    assert!(
-        err.contains("does not appear"),
-        "a typo'd ID must be caught before it reaches the index, got: {err}"
+fn a_compiled_extension_is_published_as_what_it_says_it_is() {
+    let shop = Shop::open();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wasm_sources/fixture.wasm");
+    let stated = |id: &str| kani_cli::commands::publish::WasmMetadata {
+        id: Some(id.to_string()),
+        ..Default::default()
+    };
+    error_of(
+        shop.publish_stated(&fixture, None, false, &stated("fixtrue")),
+        "--ext-id is 'fixtrue', but the extension itself says 'fixture'",
     );
-    assert!(
-        !repo_dir.join("index.json").exists(),
-        "nothing should be written when the ID is rejected"
+    shop.publish_stated(&fixture, None, false, &stated("fixture"))
+        .unwrap();
+
+    let entry = shop.entry();
+    assert_eq!(
+        (
+            entry.id.as_str(),
+            entry.name.as_str(),
+            entry.version.as_str()
+        ),
+        ("fixture", "Fixture Source", "0.1.0")
     );
-}
+    assert_eq!(entry.language.as_deref(), Some("en"));
+    shop.verify();
 
-#[test]
-fn a_non_semver_ext_version_is_refused() {
-    let tmp = tempfile::tempdir().unwrap();
-    let author = gen_signing_key();
-    let (_, author_key_path) = write_key_file(tmp.path(), "author", &author);
-    let wasm_path = wasm_fixture(tmp.path(), "example-source");
-    let repo_dir = tmp.path().join("repo");
-    std::fs::create_dir_all(&repo_dir).unwrap();
-
-    let err = kani_cli::commands::publish::run(
-        &wasm_path,
-        &author_key_path,
-        &repo_dir,
-        None,
-        None,
-        &wasm_meta("example-source", "latest"),
-    )
-    .unwrap_err()
-    .to_string();
-
-    assert!(
-        err.contains("semver"),
-        "update detection compares versions, so a non-semver value must fail: {err}"
-    );
+    let broken = shop.dir.path().join("broken.wasm");
+    std::fs::write(&broken, b"\0asm\x01\0\0\0").unwrap();
+    error_of(shop.publish(&broken, None, false), "Kani would refuse");
 }

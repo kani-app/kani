@@ -29,6 +29,37 @@ pub fn run(file: &str) -> Result<(), CliError> {
 /// Everything that would stop the server installing the extension at `path`, or make its
 /// scripts fail once they run. Empty when there is nothing to report.
 pub fn problems(path: &Path) -> Result<Vec<String>, CliError> {
+    inspect(path).map(|found| found.problems)
+}
+
+/// What an extension says about itself.
+#[derive(Debug, Clone)]
+pub struct Identity {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: Option<String>,
+    pub language: Option<String>,
+    pub nsfw: bool,
+    pub min_kani_version: Option<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct Inspection {
+    pub identity: Option<Identity>,
+    pub problems: Vec<String>,
+}
+
+impl Inspection {
+    const fn unreadable(problems: Vec<String>) -> Self {
+        Self {
+            identity: None,
+            problems,
+        }
+    }
+}
+
+pub fn inspect(path: &Path) -> Result<Inspection, CliError> {
     match path.extension().and_then(|e| e.to_str()) {
         Some("yaml" | "yml") => check_yaml(path),
         Some("wasm") => check_wasm(path),
@@ -39,11 +70,15 @@ pub fn problems(path: &Path) -> Result<Vec<String>, CliError> {
     }
 }
 
-fn check_yaml(path: &Path) -> Result<Vec<String>, CliError> {
+fn check_yaml(path: &Path) -> Result<Inspection, CliError> {
     let text = std::fs::read_to_string(path)?;
     let ext = match kani_yaml::parse_and_validate(&text, path) {
         Ok(ext) => ext,
-        Err(errors) => return Ok(errors.iter().map(ToString::to_string).collect()),
+        Err(errors) => {
+            return Ok(Inspection::unreadable(
+                errors.iter().map(ToString::to_string).collect(),
+            ));
+        }
     };
     let hooks = HookScripts {
         shared: ext.pure_scripts.clone(),
@@ -67,21 +102,37 @@ fn check_yaml(path: &Path) -> Result<Vec<String>, CliError> {
         SolverCapability::Capture,
     );
     problems.extend(lint_hooks(&hooks));
-    Ok(problems)
+    let identity = Identity {
+        language: Some(ext.language).filter(|l| !l.is_empty()),
+        id: ext.id,
+        name: ext.name,
+        version: ext.version,
+        description: ext.metadata.description,
+        nsfw: ext.nsfw,
+        min_kani_version: ext.min_kani_version,
+    };
+    Ok(Inspection {
+        identity: Some(identity),
+        problems,
+    })
 }
 
-fn check_wasm(path: &Path) -> Result<Vec<String>, CliError> {
+fn check_wasm(path: &Path) -> Result<Inspection, CliError> {
     let bytes = std::fs::read(path)?;
     let runtime = kani_core::wasm::WasmRuntime::new_on_demand()
         .map_err(|e| CliError::Other(format!("WASM runtime: {e}")))?;
     let component = match runtime.compile_component(&bytes) {
         Ok(component) => component,
-        Err(e) => return Ok(vec![format!("not a loadable WASM component: {e}")]),
+        Err(e) => {
+            return Ok(Inspection::unreadable(vec![format!(
+                "not a loadable WASM component: {e}"
+            )]));
+        }
     };
     if let Err(e) = runtime.instantiate_pre(&component) {
-        return Ok(vec![format!(
+        return Ok(Inspection::unreadable(vec![format!(
             "does not link against Kani {HOST_VERSION}'s host interface: {e}"
-        )]);
+        )]));
     }
 
     let client = kani_core::http::SmartClient::new(None)
@@ -100,14 +151,18 @@ fn check_wasm(path: &Path) -> Result<Vec<String>, CliError> {
     let raw = match raw {
         Ok(raw) => raw,
         Err(e) => {
-            return Ok(vec![format!(
+            return Ok(Inspection::unreadable(vec![format!(
                 "could not read the extension's metadata: {e}"
-            )]);
+            )]));
         }
     };
     let metadata: kani_shared::ExtensionMetadata = match serde_json::from_str(&raw) {
         Ok(metadata) => metadata,
-        Err(e) => return Ok(vec![format!("invalid extension metadata: {e}")]),
+        Err(e) => {
+            return Ok(Inspection::unreadable(vec![format!(
+                "invalid extension metadata: {e}"
+            )]));
+        }
     };
 
     let hooks = HookScripts::from_metadata(&metadata);
@@ -125,7 +180,19 @@ fn check_wasm(path: &Path) -> Result<Vec<String>, CliError> {
         SolverCapability::Capture,
     );
     problems.extend(lint_hooks(&hooks));
-    Ok(problems)
+    let identity = Identity {
+        language: Some(metadata.language).filter(|l| !l.is_empty()),
+        id: metadata.id,
+        name: metadata.name,
+        version: metadata.version,
+        description: metadata.description,
+        nsfw: metadata.nsfw,
+        min_kani_version: metadata.min_kani_version,
+    };
+    Ok(Inspection {
+        identity: Some(identity),
+        problems,
+    })
 }
 
 /// Problems in hooks that compile but would fail once they run: calls nothing defines, and
