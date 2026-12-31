@@ -143,6 +143,7 @@ test('the library menu leads to everything that manages it, for those who may', 
   await kani.admin.call('POST', '/admin/roles', { slug: name, permissions: ['library:view', 'settings:view'] });
   await kani.admin.call('POST', `/admin/users/${person.id}/roles`, { role_slug: name });
   await kani.admin.call('DELETE', `/admin/users/${person.id}/roles/user`);
+  await page.goto('about:blank');
   await context.clearCookies();
   await context.addCookies(reader.cookies());
   await page.goto('/');
