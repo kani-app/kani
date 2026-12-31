@@ -13,6 +13,7 @@ import { mountNotificationsPanel } from './components/notifications-panel.js';
 import { mountAppHeader } from './components/app-header.js';
 import { maybeShowUpdateBanner } from './components/update-banner.js';
 import { maybeShowDegradedBanner } from './components/degraded-banner.js';
+import { mountNotice } from './components/notice-bar.js';
 import { initTooltip } from './components/tooltip.js';
 import { showAlert } from './components/modal.js';
 import { showWhatsNew } from './components/whats-new.js';
@@ -61,9 +62,9 @@ import { openCommandPalette } from './components/command-palette.js';
   if (appEl) {
     const { notificationsMount } = mountAppHeader(appEl);
     // Async: show security banner if admin and TOTP not enabled on public instance.
-    _maybeShowSecurityBanner(appEl);
-    maybeShowUpdateBanner(appEl);
-  maybeShowDegradedBanner(appEl);
+    _maybeShowSecurityBanner();
+    maybeShowUpdateBanner();
+    maybeShowDegradedBanner();
     mountNotificationsPanel(notificationsMount);
 
     const pageContent = document.createElement('div');
@@ -436,13 +437,13 @@ function _handleServerRestart() {
 
   const banner = document.createElement('div');
   banner.id = 'restart-banner';
-  banner.className = 'fixed top-0 right-0 md:left-sidebar z-20 flex items-center gap-3 px-6 py-3 bg-warn/10 border-b border-warn/30 text-sm text-warn';
+  banner.className = 'flex items-center gap-3 px-4 py-2 border-b border-warn/30 bg-warn/10 text-sm text-warn';
   banner.innerHTML = `
     <span aria-hidden="true" class="shrink-0 icon-sm">${iconWarning}</span>
     <span class="flex-1">${t('restart.banner.message')}</span>
     <button id="restart-reload-btn" class="btn-primary btn-sm ml-auto">${t('restart.banner.reload')}</button>
   `;
-  document.body.prepend(banner);
+  mountNotice(banner);
 
   document.getElementById('restart-reload-btn')?.addEventListener('click', async function () {
     this.disabled = true;
@@ -476,9 +477,9 @@ function _mountConnectionBanner() {
       _graceTimer = null;
       _banner = document.createElement('div');
       _banner.id = 'sse-disconnect-banner';
-      _banner.className = 'fixed top-0 right-0 md:left-sidebar z-20 flex items-center gap-3 px-6 py-2.5 bg-surface-3 border-b border-border text-sm text-text-muted';
+      _banner.className = 'flex items-center gap-3 px-4 py-2 border-b border-border bg-surface-3 text-sm text-text-muted';
       _banner.innerHTML = `<span class="flex-1">${t('sse.disconnected')}</span>`;
-      document.body.prepend(_banner);
+      mountNotice(_banner);
     }, GRACE_MS);
   });
 
@@ -561,9 +562,8 @@ function _registerServiceWorker() {
 /**
  * If public_instance mode is active and the current user is admin but hasn't enabled TOTP,
  * show a persistent security notice banner below the app header.
- * @param {HTMLElement} appEl
  */
-async function _maybeShowSecurityBanner(appEl) {
+async function _maybeShowSecurityBanner() {
   try {
     const features = await getFeatures();
     if (!features?.public_instance) return;
@@ -579,13 +579,7 @@ async function _maybeShowSecurityBanner(appEl) {
       <span class="text-text flex-1">${t('security_banner.message')}</span>
       <a href="/settings?section=security" class="text-accent underline shrink-0">${t('security_banner.action')}</a>
     `;
-    // Insert after the app-header element
-    const header = appEl.querySelector('header');
-    if (header?.nextSibling) {
-      appEl.insertBefore(banner, header.nextSibling);
-    } else {
-      appEl.appendChild(banner);
-    }
+    mountNotice(banner);
   } catch { }
 }
 
@@ -649,12 +643,12 @@ function _showSwUpdateBanner(incoming) {
 
   const banner = document.createElement('div');
   banner.id = 'sw-update-banner';
-  banner.className = 'fixed top-0 right-0 md:left-sidebar z-20 flex items-center gap-3 px-6 py-3 bg-surface-3 border-b border-border text-sm text-text';
+  banner.className = 'flex items-center gap-3 px-4 py-2 border-b border-border bg-surface-3 text-sm text-text';
   banner.innerHTML = `
     <span class="flex-1">${t('sw_update.message')}</span>
     <button class="btn-primary btn-sm ml-auto" id="sw-update-reload">${t('sw_update.action')}</button>
   `;
-  document.body.prepend(banner);
+  mountNotice(banner);
 
   document.getElementById('sw-update-reload')?.addEventListener('click', () => {
     incoming.postMessage({ type: 'SKIP_WAITING' });

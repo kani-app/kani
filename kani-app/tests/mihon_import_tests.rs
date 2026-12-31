@@ -3,6 +3,7 @@ use crate::common;
 use kani_app::ids::{MangaId, UserId};
 use kani_app::service::AppService;
 use kani_app::service::import::tachiyomi::{Backup, TachiyomiImportOptions};
+use kani_shared::types::MangaStatus;
 use prost::Message as _;
 use sqlx::SqlitePool;
 use std::io::{Read as _, Write as _};
@@ -95,11 +96,16 @@ async fn a_real_mihon_backup_imports_its_series() {
         assert_eq!(row.1.as_deref().unwrap_or_default(), m.description);
         assert_eq!(row.2.as_deref().unwrap_or_default(), m.thumbnail_url);
         let expected_status = match m.status {
-            1 => 1,
-            2 => 2,
-            _ => 0,
+            1 => MangaStatus::Ongoing,
+            2 => MangaStatus::Completed,
+            _ => MangaStatus::Unknown,
         };
-        assert_eq!(row.3, expected_status, "status drifted for '{}'", m.title);
+        assert_eq!(
+            MangaStatus::from(row.3),
+            expected_status,
+            "status drifted for '{}'",
+            m.title
+        );
     }
 
     let first = &backup.backup_manga[0];
