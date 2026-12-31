@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO source_health (source_id, last_error_at, consecutive_error_count, last_error_operation, last_error_kind, last_error_message, last_error_address) VALUES (?, datetime('now'), 1, ?, ?, ?, ?) ON CONFLICT(source_id) DO UPDATE SET last_error_at = excluded.last_error_at, consecutive_error_count = consecutive_error_count + 1, last_error_operation = excluded.last_error_operation, last_error_kind = excluded.last_error_kind, last_error_message = excluded.last_error_message, last_error_address = excluded.last_error_address",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "3c154f4e6d0e24fbda8ffc3b55ae8473e2469080f508293f37f88b38bb636d48"
+}

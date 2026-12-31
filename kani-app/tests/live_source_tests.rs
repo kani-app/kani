@@ -2495,6 +2495,7 @@ async fn an_add_whose_chapters_could_not_be_fetched_says_so_until_they_are() {
     let manga = svc.save_to_library(source, "m1", false).await.unwrap();
     let check = svc.last_check(manga).await.unwrap().unwrap();
     assert_eq!(check.reason.as_deref(), Some("source_error"));
+    assert_eq!(check.detail.as_deref(), Some("HTTP 500"));
 
     origin.set(
         "/target/m1/chapters",
@@ -2723,6 +2724,130 @@ async fn a_refused_listing_keeps_its_reason_and_recovers_with_the_site() {
     let listed = svc.get_popular_manga(source, 1, 20, None).await.unwrap();
     assert!(listed.contains("Back Again"), "{listed}");
     assert_eq!(errors_in_a_row(&svc, source).await, 0);
+}
+
+type Failure = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+async fn last_failure(svc: &kani_app::service::AppService, source_id: i64) -> Failure {
+    let rows = svc.get_source_health().await.unwrap();
+    let row = rows.into_iter().find(|r| r.source_id == source_id).unwrap();
+    (
+        row.last_error_operation,
+        row.last_error_kind,
+        row.last_error_message,
+        row.last_error_address,
+    )
+}
+
+fn failure(operation: &str, kind: &str, message: Option<&str>, address: Option<String>) -> Failure {
+    (
+        Some(operation.to_string()),
+        Some(kind.to_string()),
+        message.map(str::to_string),
+        address,
+    )
+}
+
+#[tokio::test]
+async fn health_says_what_failed_where_and_why() {
+    let origin = TestOrigin::start().await;
+    let svc = test_service().await;
+    let source = insert_source(&svc.db, "listing").await;
+    wire_listing(&svc, source, &origin.base());
+
+    origin.set("/popular", Response::status(403));
+    svc.get_popular_manga(source, 1, 20, None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        last_failure(&svc, source).await,
+        failure(
+            "popular",
+            "auth",
+            Some("HTTP 403"),
+            Some(origin.url("/popular"))
+        )
+    );
+
+    origin.set("/popular", Response::json(r#"{"items":[{"id":"m1"}]}"#));
+    svc.get_popular_manga(source, 1, 20, None)
+        .await
+        .unwrap_err();
+    let (_, kind, message, _) = last_failure(&svc, source).await;
+    assert_eq!(kind.as_deref(), Some("parse"));
+    assert!(
+        message.as_deref().unwrap().contains("'title'"),
+        "{message:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_first_page_where_nothing_matches_is_a_problem_and_is_asked_again() {
+    let origin = TestOrigin::start().await;
+    let svc = test_service().await;
+    let source = insert_source(&svc.db, "listing").await;
+    wire_listing(&svc, source, &origin.base());
+
+    origin.set("/popular", Response::json(r#"{"items":[]}"#));
+    let empty = svc.get_popular_manga(source, 1, 20, None).await.unwrap();
+    assert!(empty.contains(r#""manga":[]"#), "{empty}");
+    assert_eq!(
+        last_failure(&svc, source).await,
+        failure("popular", "empty", None, None)
+    );
+    svc.get_metadata(source).await.unwrap();
+    assert_eq!(errors_in_a_row(&svc, source).await, 1);
+
+    svc.get_popular_manga(source, 2, 20, None).await.unwrap();
+    assert_eq!(errors_in_a_row(&svc, source).await, 0);
+
+    origin.set(
+        "/popular",
+        Response::json(r#"{"items":[{"id":"m1","title":"Back Again"}]}"#),
+    );
+    let listed = svc.get_popular_manga(source, 1, 20, None).await.unwrap();
+    assert!(listed.contains("Back Again"), "{listed}");
+}
+
+#[tokio::test]
+async fn a_chapter_list_that_vanished_counts_against_its_source() {
+    let origin = TestOrigin::start().await;
+    let svc = test_service().await;
+    let source = insert_source(&svc.db, "target-source").await;
+    wire_migration_target(&svc, source, &origin.base());
+    let manga = insert_manga(&svc.db, source, "m1", "Series").await;
+    let one = Response::json(r#"{"chapters":[{"id":"c1","number":1}]}"#);
+    origin.set("/target/m1/chapters", one.clone());
+    origin.set("/target/new/chapters", Response::json(r#"{"chapters":[]}"#));
+    svc.check_manga(manga).await.unwrap();
+
+    svc.get_chapter_list_paged(source, "new", 1, 100, None)
+        .await
+        .unwrap();
+    assert_eq!(errors_in_a_row(&svc, source).await, 0);
+
+    origin.set("/target/m1/chapters", Response::json(r#"{"chapters":[]}"#));
+    let _ = svc.check_manga(manga).await;
+    svc.get_chapter_list_paged(source, "m1", 1, 100, None)
+        .await
+        .unwrap();
+    assert_eq!(errors_in_a_row(&svc, source).await, 2);
+    assert_eq!(
+        last_failure(&svc, source).await,
+        failure("chapters", "empty", None, None)
+    );
+
+    origin.set("/target/m1/chapters", one);
+    let back = svc
+        .get_chapter_list_paged(source, "m1", 1, 100, None)
+        .await
+        .unwrap();
+    assert!(back.contains("c1"), "{back}");
 }
 
 #[tokio::test]

@@ -6,7 +6,7 @@ pub enum YamlError {
         message: String,
         span: std::ops::Range<usize>,
     },
-    #[error("DSL parse failed in {field_path}")]
+    #[error("{field_path}: {} in {expression:?}", problems(.errors))]
     DslParse {
         field_path: String,
         expression: String,
@@ -14,4 +14,9 @@ pub enum YamlError {
     },
     #[error("{0}")]
     Validation(String),
+}
+
+fn problems(errors: &[crate::dsl::DslParseError]) -> String {
+    let messages: Vec<String> = errors.iter().map(ToString::to_string).collect();
+    messages.join("; ")
 }

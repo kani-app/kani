@@ -582,8 +582,17 @@ impl AppService {
             let started = std::time::Instant::now();
             let attempt = backend
                 .get_chapter_list(&ids.source_manga_id, page, None, None)
-                .await;
-            self.record_source_call(ids.source_id, started, &attempt)
+                .await
+                .map_err(ServiceError::Core)
+                .and_then(|list| {
+                    let vanished = page == 1 && list.chapters.is_empty() && !known_ids.is_empty();
+                    if vanished {
+                        Err(ServiceError::NoChaptersListed)
+                    } else {
+                        Ok(list)
+                    }
+                });
+            self.record_source_call(ids.source_id, "chapters", started, &attempt)
                 .await;
             let res = match attempt {
                 Ok(res) => res,
@@ -594,7 +603,7 @@ impl AppService {
                             error: e.to_string(),
                         });
                     }
-                    return Err(ServiceError::Core(e));
+                    return Err(e);
                 }
             };
             let json = serde_json::to_string(&res)
@@ -636,17 +645,6 @@ impl AppService {
             }
 
             page += 1;
-        }
-
-        if collected.is_empty() && ids.listed && !known_ids.is_empty() {
-            let gone = ServiceError::NoChaptersListed;
-            if emit_progress {
-                let _ = self.refresh_tx.send(AppEvent::ChapterListError {
-                    manga_id: manga_row_id,
-                    error: gone.to_string(),
-                });
-            }
-            return Err(gone);
         }
 
         // One short checkout of the single write connection, with no network in
@@ -771,7 +769,11 @@ impl AppService {
                 ("skipped", Some(state.as_str()), None)
             }
             Err(ServiceError::NoChaptersListed) => ("failed", Some("no_chapters"), None),
-            Err(e) => ("failed", Some("source_error"), Some(e.to_string())),
+            Err(e) => (
+                "failed",
+                Some("source_error"),
+                e.source_failure().message_for_everyone(),
+            ),
         };
         let now = time::OffsetDateTime::now_utc();
         let saved = sqlx::query!(
@@ -1060,8 +1062,12 @@ impl AppService {
             .get_backend(source_id)
             .ok_or_else(|| ServiceError::NotFound(format!("Source {} not found", source_id)))?;
         let started = std::time::Instant::now();
-        let attempt = backend.get_chapter_list(manga_id, page, None, None).await;
-        self.record_source_call(source_id, started, &attempt).await;
+        let attempt = backend
+            .get_chapter_list(manga_id, page, None, None)
+            .await
+            .map_err(ServiceError::Core);
+        self.record_source_call(source_id, "chapters", started, &attempt)
+            .await;
         let res = attempt?;
         let json = serde_json::to_string(&res)
             .map_err(|e| ServiceError::Core(kani_core::Error::Json(e)))?;

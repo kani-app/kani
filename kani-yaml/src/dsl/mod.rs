@@ -24,6 +24,7 @@ pub enum DslParseErrorKind {
     UnterminatedComment,
     InvalidCharacter,
     LimitExceeded,
+    Unsupported,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

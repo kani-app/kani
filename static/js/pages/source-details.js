@@ -26,6 +26,7 @@ import { createGridPlace } from '../grid-place.js';
 import { Icon } from '../components/icon.js';
 import { sourceIconSrc } from '../source-icon.js';
 import { confirmingAuthor, offerApproval, sourceStatusBadge } from '../source-status.js';
+import { sourceFailure } from '../source-failure.js';
 import { setPageHeader, clearPageHeader } from '../components/app-header.js';
 import { createSourcesHeaderActions } from '../components/sources-header.js';
 import { createErrorState } from '../components/error-state.js';
@@ -647,6 +648,15 @@ function SourceSettingsPage({ source, onDeleted, onStatusChange }) {
                     <p class="text-sm text-text">${t('source.health.last_error')}</p>
                     <span class="text-sm text-text-muted">${health.last_error_at ? fmtCompactDate(health.last_error_at) : '—'}</span>
                   </div>
+                  ${sourceFailure(health) && html`
+                    <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3">
+                      <p class="text-sm text-text">${t('source.health.problem')}</p>
+                      <div class="min-w-0 text-sm text-text-muted wrap-anywhere">
+                        <p>${sourceFailure(health)}</p>
+                        ${health.last_error_address && html`<p>${health.last_error_address}</p>`}
+                      </div>
+                    </div>
+                  `}
                   <div class="flex items-center justify-between gap-4 py-3">
                     <p class="text-sm text-text">${t('source.health.consecutive_errors')}</p>
                     ${(health.consecutive_error_count ?? 0) >= 3
@@ -1010,11 +1020,16 @@ export async function init(container, { id }) {
         _showDisabledPanel(/** @type {HTMLElement} */ (container.querySelector('[data-panel="search"]')));
       }
     }
-  }).catch(() => {});
+  }).catch((e) => {
+    if (e?.status !== 404 || location.pathname !== `/source/${id}`) return;
+    destroy(container);
+    container.appendChild(createEmptyState({ icon: iconWarning, title: t('source.not_found') }));
+  });
 
   let _sidebarSources = /** @type {any[]} */ ([]);
 
   function _mountSidebar() {
+    if (!_asideEl) return;
     render(html`<${SourcesSidebar}
       sources=${_sidebarSources}
       activeSourceId=${_sourceId}
@@ -1182,7 +1197,8 @@ async function _fetch(gridEl, paginEl, isSearch) {
       href: `/source/${_sourceId}/manga/${encodeURIComponent(m.source_manga_id ?? m.id)}`,
     }),
     emptyIcon: iconSearch,
-    emptyTitle: isSearch ? t('source.search.empty') : t('source.popular.empty'),
+    emptyTitle: isSearch ? t('source.search.empty') : t('source.failure.empty'),
+    emptyIsFailure: !isSearch,
     errorMessage: t('source.error.load_manga'),
     onRetry: () => _fetch(gridEl, paginEl, isSearch),
     onError: (e, gridEl) => {

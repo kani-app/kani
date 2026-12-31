@@ -214,6 +214,7 @@ impl http::Host for HostState {
             .map_err(|e| format!("Invalid URL: {}", e))?;
 
         self.check_allowed_url(&url)?;
+        self.operation_budget.note_address(url.as_str());
 
         let mut builder = self
             .http_client
@@ -778,6 +779,7 @@ impl scripting::Host for HostState {
         }
         crate::scripting::bindings::check_capture_target(&self.allowed_host, &page_url)?;
         self.charge_io()?;
+        self.operation_budget.note_address(&page_url);
         let (auto_scroll, init_script) = kani_shared::types::take_auto_scroll(&init_script);
         let result = crate::v8_process::capture_page_payload_resilient(
             &self.v8_process,

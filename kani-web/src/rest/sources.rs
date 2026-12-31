@@ -147,8 +147,22 @@ pub(super) struct SourceListQuery {
 pub(super) async fn get_sources_health(
     _: AuthGuard<crate::permissions::guards::SourceBrowse>,
     State(svc): State<Arc<dyn SourceDomain>>,
+    granted: super::Granted,
 ) -> Result<impl IntoResponse, AppError> {
-    Ok(Json(svc.get_source_health().await?))
+    let mut rows = svc.get_source_health().await?;
+    if !granted
+        .allows(crate::permissions::Permission::Source(
+            crate::permissions::Source::Install,
+        ))
+        .await
+    {
+        for row in &mut rows {
+            if matches!(row.last_error_kind.as_deref(), Some("internal" | "unknown")) {
+                row.last_error_message = None;
+            }
+        }
+    }
+    Ok(Json(rows))
 }
 
 #[utoipa::path(

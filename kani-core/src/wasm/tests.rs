@@ -560,12 +560,15 @@ async fn browser_capture_rejects_an_unparseable_url() {
 #[test]
 fn a_refresh_auth_from_a_guest_hook_is_a_clear_auth_error() {
     use super::kani::extension::types::{ExtensionError as WitErr, ExtensionErrorKind as WitKind};
-    let err = super::guest_error(WitErr {
-        kind: WitKind::Unknown,
-        message: "__refresh_auth__:login".to_string(),
-        source_url: None,
-        retry_after_secs: None,
-    });
+    let err = super::guest_error(
+        WitErr {
+            kind: WitKind::Unknown,
+            message: "__refresh_auth__:login".to_string(),
+            source_url: None,
+            retry_after_secs: None,
+        },
+        None,
+    );
     match err {
         crate::error::Error::Extension(e) => {
             assert_eq!(e.kind, kani_shared::extension::ExtensionErrorKind::Auth);
@@ -578,4 +581,29 @@ fn a_refresh_auth_from_a_guest_hook_is_a_clear_auth_error() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn a_guest_error_carries_the_address_it_failed_at() {
+    use super::kani::extension::types::{ExtensionError as WitErr, ExtensionErrorKind as WitKind};
+    let failed_at = |own: Option<&str>| {
+        let error = WitErr {
+            kind: WitKind::Auth,
+            message: "HTTP 403".to_string(),
+            source_url: own.map(str::to_string),
+            retry_after_secs: None,
+        };
+        match super::guest_error(error, Some("https://site.example/last".to_string())) {
+            crate::error::Error::Extension(e) => e.source_url,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(
+        failed_at(None).as_deref(),
+        Some("https://site.example/last")
+    );
+    assert_eq!(
+        failed_at(Some("https://site.example/own")).as_deref(),
+        Some("https://site.example/own")
+    );
 }

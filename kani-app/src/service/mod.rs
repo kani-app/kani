@@ -1287,8 +1287,19 @@ pub(crate) fn unwrap_cache_err(e: Arc<ServiceError>) -> ServiceError {
                     message: message.clone(),
                 })
             }
+            ServiceError::Core(kani_core::Error::BudgetExceeded(m)) => {
+                ServiceError::Core(kani_core::Error::BudgetExceeded(m.clone()))
+            }
+            ServiceError::NothingMatched(answer) => ServiceError::NothingMatched(answer.clone()),
             other => ServiceError::Internal(other.to_string()),
         },
+    }
+}
+
+pub(crate) fn uncached_answer(e: Arc<ServiceError>) -> Result<String> {
+    match unwrap_cache_err(e) {
+        ServiceError::NothingMatched(answer) => Ok(answer),
+        other => Err(other),
     }
 }
 
