@@ -7,6 +7,7 @@ import * as api from '../../api.js';
 import { t } from '../../i18n.js';
 import { getState, setState } from '../../ui-state.js';
 import { formatRelativeTime } from '../../utils.js';
+import { readingStatusOptions } from '../../reading-status.js';
 import { showAlert } from '../modal.js';
 import { showApiError } from '../toast.js';
 import { iconX } from '../../icons.js';
@@ -96,16 +97,6 @@ function InternalTrackingCard({ dbId }) {
     setState('mangaNotifyPrefs', prefs);
   }
 
-  const statusOptions = [
-    { value: '', label: t('manga.tracker.status.untracked') },
-    { value: 'reading', label: t('manga.tracker.status.reading') },
-    { value: 'on_hold', label: t('manga.tracker.status.on_hold') },
-    { value: 'dropped', label: t('manga.tracker.status.dropped') },
-    { value: 'plan_to_read', label: t('manga.tracker.status.plan_to_read') },
-    { value: 'completed', label: t('manga.tracker.status.completed') },
-    { value: 'rereading', label: t('manga.tracker.status.rereading') },
-  ];
-
   return html`
     <div class="bg-surface border border-border rounded-xl p-4 md:p-6">
       <h3 class="text-sm font-semibold text-text">${t('manga.tracker.card.title')}</h3>
@@ -126,7 +117,7 @@ function InternalTrackingCard({ dbId }) {
       <${ManageRow} label=${t('manga.tracker.status')} desc=${t('manga.tracker.status.desc')}>
         <${Select}
           class="shrink-0"
-          options=${statusOptions}
+          options=${readingStatusOptions()}
           value=${status}
           ariaLabel=${t('manga.tracker.status')}
           onChange=${(/** @type {string} */ val) => {

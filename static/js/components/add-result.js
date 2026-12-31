@@ -1,6 +1,6 @@
 // @ts-check
 
-import { h, render } from 'preact';
+import { h } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import htm from 'htm';
 import * as api from '../api.js';
@@ -17,7 +17,7 @@ const html = htm.bind(h);
 /** @typedef {{ reason: string | null, detail: string | null }} Problem */
 
 /** @param {{ dbId: number, source: string, problem: Problem | null }} props */
-function AddResult({ dbId, source, problem }) {
+export function AddResult({ dbId, source, problem }) {
   const [left, setLeft] = useState(problem);
   const [cats, setCats] = useState(/** @type {any[]} */ ([]));
   const { busy, run } = useBusy();
@@ -53,16 +53,6 @@ function AddResult({ dbId, source, problem }) {
       `}
     </div>
   `;
-}
-
-/**
- * @param {HTMLElement} parent
- * @param {{ dbId: number, source: string, problem: Problem | null }} result
- */
-export function mountAddResult(parent, result) {
-  const mount = document.createElement('div');
-  parent.appendChild(mount);
-  render(html`<${AddResult} ...${result} />`, mount);
 }
 
 /**

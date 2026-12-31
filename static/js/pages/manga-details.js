@@ -6,13 +6,15 @@ import htm from 'htm';
 import * as api from '../api.js';
 import { hasPermission } from '../session.js';
 import { navigate } from '../router.js';
-import { getLocal, getLocalInt, setLocal, formatChapterTitle, hasNextPage, isChapterDownloaded, withBusy } from '../utils.js';
+import { formatChapterTitle } from '../chapter.js';
+import { startDownloads } from '../chapter-downloads.js';
+import { debounce, getLocal, getLocalInt, setLocal, hasNextPage } from '../utils.js';
 import { replaceState } from '../url-params.js';
 import { VirtualChapterList, readChapterRowHeight } from '../components/virtual-chapter-list.js';
 import { renderPagination } from '../components/pagination.js';
 import { Select } from '../components/form/select.js';
 import { PageSizeSelect } from '../components/page-size-select.js';
-import { skeletonMangaHero } from '../components/skeletons.js';
+import { skeletonSeries } from '../components/skeletons.js';
 import { startLoading, finishLoading } from '../components/page-loading-bar.js';
 import { createErrorState } from '../components/error-state.js';
 import { createEmptyState } from '../components/empty-state.js';
@@ -24,7 +26,7 @@ import { showToast, showApiError } from '../components/toast.js';
 import { Modal, mountIntoModalRoot, showConfirm } from '../components/modal.js';
 import { iconDocument, iconX} from '../icons.js';
 import { getCachedChapterIds, onChapterCached } from '../offline.js';
-import { mountMangaHeader } from '../components/manga-details/manga-header.js';
+import { SeriesHead, SeriesRail } from '../components/manga-details/series-header.js';
 import { mountLibrarySettingsPanel } from '../components/manga-details/library-settings-panel.js';
 import { mountNotes } from '../components/manga-details/notes-panel.js';
 import { mountMetadataPanel } from '../components/manga-details/metadata-panel.js';
@@ -39,7 +41,8 @@ import { mountTrashedBanner } from '../components/manga-details/trashed-banner.j
 import { mountCheckBanner } from '../components/manga-details/check-banner.js';
 import { trashSeries } from '../components/trash-series.js';
 import { mkSectionHeader, mkCard, mkTitledCard, mkRow, mkItem } from '../components/manga-details/_shared.js';
-import { jobFinished, subscribeJob } from '../sse.js';
+import { getState } from '../cache.js';
+import { clearChapterProgress, jobFinished } from '../sse.js';
 import { t } from '../i18n.js';
 import { prefersInfiniteScroll } from '../pagination-mode.js';
 const html = htm.bind(h);
@@ -73,6 +76,8 @@ function _updateUrl() {
 }
 
 
+const PAGE_SIZES = [20, 50, 100];
+
 let _isLocal = false;
 let _dbId = 0;
 let _sid = 0;
@@ -81,7 +86,6 @@ let _mangaId = '';
 let _page = 1;
 let _chapterPageSize = 0;
 let _sortOrder = 'chapter_desc';
-let _addedDbId = /** @type {number|null} */ (null);
 let _existingDbId = /** @type {number|null} */ (null);
 let _autoScan = false;
 let _mangaData = /** @type {any} */ (null);
@@ -185,7 +189,11 @@ let _manageMounted = false;
 /** @type {HTMLElement|null} */ let _listContainerEl = null;
 /** @type {HTMLElement[]} */ let _toolbarMounts = [];
 /** @type {HTMLElement|null} */ let _paginEl = null;
-/** @type {(() => void)|null} */ let _destroyHeader = null;
+/** @type {HTMLElement[]} */ let _headerMounts = [];
+/** @type {import('../components/manga-details/series-actions.js').Next | null | undefined} */ let _next = undefined;
+let _openAtPlace = false;
+let _startAt = /** @type {number|null} */ (null);
+let _hiddenAbove = 0;
 /** @type {HTMLElement|null} */ let _streamingBannerEl = null;
 
 let _chapters = /** @type {any[]} */ ([]);
@@ -219,6 +227,23 @@ function _takeDetails(res) {
   return { ...rest, ...info };
 }
 
+const _hereId = () => (_next && (_next.started || _next.last_page > 0) ? Number(_next.chapter_id) : null);
+
+async function _loadNext() {
+  const dbId = _dbId;
+  const next = await api.getContinueReading(dbId).catch(() => undefined);
+  if (_dbId !== dbId || next === undefined) return;
+  _next = next;
+  _paintDetails?.();
+  _renderChapterList();
+}
+
+const _refreshCounts = debounce(() => {
+  if (!_isLocal || !_paintDetails) return;
+  _reloadDetails().catch(() => {});
+  _loadNext();
+}, 300);
+
 async function _reloadDetails() {
   const dbId = _dbId;
   const res = await api.getMangaDetails(dbId);
@@ -235,11 +260,14 @@ export async function init(container, params) {
   _page = 1;
   _chapterPageSize = getLocalInt('kani_chapter_page_size', 50);
   _sortOrder = getLocal('kani_chapter_sort_order') || 'chapter_desc';
-  _addedDbId = null;
   _existingDbId = null;
   _listContainerEl = null;
   _paginEl = null;
-  _destroyHeader = null;
+  _headerMounts = [];
+  _next = undefined;
+  _startAt = null;
+  _hiddenAbove = 0;
+  _chapterTotal = null;
   _chapters = [];
   _chaptersHasMore = false;
   _chaptersLoading = false;
@@ -276,6 +304,7 @@ export async function init(container, params) {
     const _urlParams = new URLSearchParams(location.search);
     const _pageParam = _urlParams.get('page');
     if (_pageParam) _page = Math.max(1, parseInt(_pageParam, 10) || 1);
+    _openAtPlace = _isLocal && !_pageParam;
     const _sortParam = _urlParams.get('sort');
     if (_sortParam) { _sortOrder = _sortParam; setLocal('kani_chapter_sort_order', _sortOrder); }
     if (_urlParams.get('dl') === '1') _filterDownloaded = true;
@@ -286,15 +315,17 @@ export async function init(container, params) {
   }
 
   _abort = new AbortController();
-  container.innerHTML = skeletonMangaHero();
+  container.innerHTML = skeletonSeries();
 
   let info, source, autoDownload;
   try {
     if (_isLocal) {
+      const next = api.getContinueReading(_dbId).catch(() => undefined);
       const res = await api.getMangaDetails(_dbId, _abort.signal);
       info = _takeDetails(res);
       source = res.source ?? null;
       autoDownload = res.auto_download ?? false;
+      _next = await next;
       _sid = source?.id ?? 0;
       _mangaId = info?.id ?? '';
       const [prefs, scanlators] = await Promise.all([
@@ -355,38 +386,19 @@ export async function init(container, params) {
       { label },
     ];
   };
-  const _headerActions = (() => {
-    if (!_sourceUrl) return undefined;
-    const a = document.createElement('a');
-    a.href = _sourceUrl;
-    a.target = '_blank';
-    a.rel = 'noopener';
-    a.className = 'btn-secondary btn-sm';
-    a.textContent = t('manga.details.view_on_source');
-    return a;
-  })();
-
-  // The page had no heading at all — the title only appeared in the breadcrumb.
-  // The backdrop sits behind the top of the content so the cover (first child of
-  // leftCol) floats on it.
-  const hero = document.createElement('div');
-  hero.className = 'manga-hero';
-  const backdrop = document.createElement('div');
-  backdrop.className = 'manga-hero__backdrop';
-  hero.appendChild(backdrop);
-  const heroInner = document.createElement('div');
-  heroInner.className = 'manga-hero__inner';
-  const heroTitle = document.createElement('h1');
-  heroTitle.className = 'manga-hero__title';
-  heroInner.appendChild(heroTitle);
-  hero.appendChild(heroInner);
-  // The hero sits OUTSIDE the max-w-page wrapper: the band must bleed across the whole pane (on
-  // wide monitors a wrapper-bound band floats as an island with hard vertical seams). The inner
-  // div re-centres the title onto the same content grid as the columns below.
-  container.insertBefore(hero, wrap);
+  const _menu = () => {
+    const items = /** @type {import('../components/menu.js').MenuItem[]} */ ([]);
+    if (_sourceUrl) items.push({ label: t('manga.details.view_on_source'), href: _sourceUrl });
+    if (!_isLocal) return items;
+    items.push({ label: t('series.menu.select'), action: () => { _selectMode = true; _showChapters(); } });
+    const count = Number(_mangaData?.new_chapter_count ?? 0);
+    if (count > 0) items.push({ label: t('manga.details.dismiss_new', { count }), action: _dismissNew });
+    if (hasPermission('library:delete') && !_trashed) items.push({ divider: true }, { label: t('trash.action.move'), danger: true, action: _trash });
+    return items;
+  };
 
   const layout = document.createElement('div');
-  layout.className = 'flex flex-col lg:flex-row gap-6 lg:gap-8 lg:items-stretch page-fill manga-hero__body';
+  layout.className = 'flex flex-col lg:flex-row gap-4 lg:gap-8 lg:items-stretch page-fill';
   wrap.appendChild(layout);
 
   const leftCol = document.createElement('div');
@@ -397,6 +409,11 @@ export async function init(container, params) {
   rightCol.className = 'w-full min-w-0 flex flex-col gap-4 lg:flex-1 page-col';
   layout.appendChild(rightCol);
 
+  const headEl = document.createElement('div');
+  headEl.className = 'flex flex-col gap-3 empty:hidden';
+  rightCol.appendChild(headEl);
+  _headerMounts = [leftCol, headEl];
+
   if (_isLocal && _dbId && _trashed) {
     const id = _dbId;
     mountTrashedBanner(rightCol, {
@@ -405,9 +422,6 @@ export async function init(container, params) {
     });
   }
 
-  // The notice is about chapters, so it heads the chapter column rather than
-  // spanning the page under the title: it keeps the hero band's overlap intact
-  // and sits next to the list it is talking about.
   if (_isLocal && _dbId && _suppressedCount > 0) {
     mountSuppressedBanner(rightCol, _dbId, _suppressedCount);
   }
@@ -427,40 +441,30 @@ export async function init(container, params) {
     });
   }
 
-  const headerCtx = {
-    isLocal: _isLocal,
+  const actions = {
     dbId: _dbId,
     sid: _sid,
     mangaId: _mangaId,
-    existingDbId: () => _existingDbId,
-    addedDbId: () => _addedDbId,
-    getChapters: () => _chapters,
-    onNextChapterChange: (/** @type {() => void} */ listener) => {
-      window.addEventListener('kani:next-chapter', listener, { signal: _abort?.signal });
-    },
+    existingDbId: _existingDbId,
+    hasUnread: () => _chapters.some(ch => !ch.read),
     onDownloadAll: async () => {
       const { job_id } = await api.downloadAll(_dbId);
       showToast(t('manga.download_all.queued'));
-      if (job_id) {
-        subscribeJob(job_id, {
-          onComplete: () => { showToast(t('manga.download_all.done')); _refreshChapters(); },
-          onFailed: (/** @type {any} */ e) => { showApiError(e); _refreshChapters(); },
-          onCancelled: () => _refreshChapters(),
-        });
-      } else {
-        _refreshChapters();
+      try {
+        if (job_id) {
+          await jobFinished(job_id);
+          showToast(t('manga.download_all.done'));
+        }
+      } finally {
+        _refreshRows();
+        _refreshCounts();
       }
-      return { jobId: job_id ?? null };
     },
     onCancelAll: async () => {
       await api.cancelAllDownloads(_dbId);
       showToast(t('manga.download_all.cancelled'));
-      _page = 1;
-      if (_activeTab !== 'chapters') {
-        _switchTab?.('chapters');
-      } else if (_contentSection) {
-        _fetchChapters(_contentSection);
-      }
+      _forgetWaiting();
+      _refreshRows();
     },
     onScan: async () => {
       const dbId = _dbId;
@@ -478,52 +482,18 @@ export async function init(container, params) {
       if (found > 0 && _dbId === dbId) _refreshChapters();
       return { new_chapters: found };
     },
-    onAddedToLibrary: (newDbId) => { _addedDbId = newDbId; },
-    onSwitchToChapters: () => {
-      if (_activeTab !== 'chapters' && _contentSection) {
-        _activeTab = 'chapters';
-        _fetchChapters(_contentSection);
-      }
-    },
   };
-  const tags = document.createElement('div');
-  tags.className = 'flex flex-wrap gap-2 empty:hidden';
-  rightCol.appendChild(tags);
 
   _paintDetails = () => {
     const title = _mangaData?.title ?? 'Manga';
-    const coverUrl = _mangaData?.cover_url
-      ?? _mangaData?.cover_image_url
-      ?? (_isLocal ? api.getMangaCoverUrl(_dbId, 'lg') : null);
     document.title = title + ' - Kani';
-    setPageHeader({ crumbs: _crumbs(title), actions: _headerActions });
-    heroTitle.textContent = title;
-    backdrop.style.backgroundImage = coverUrl ? `url("${coverUrl.replace(/"/g, '%22')}")` : '';
-
-    _destroyHeader?.();
-    leftCol.replaceChildren();
-    _destroyHeader = mountMangaHeader(leftCol, _mangaData, source, headerCtx).destroy;
-
-    tags.replaceChildren();
-    for (const tag of _mangaData?.tags ?? []) {
-      const a = document.createElement('a');
-      if (_isLocal) {
-        a.href = `/?tag_id=${tag.id}`;
-        a.addEventListener('click', e => { e.preventDefault(); navigate(`/?tag_id=${tag.id}`); });
-      } else {
-        a.href = `/source/${_sid}?q=${encodeURIComponent(tag.name)}`;
-        a.addEventListener('click', e => {
-          e.preventDefault();
-          import('../components/manga-details/manga-header.js').then(({ buildSourceMetaUrl }) =>
-            buildSourceMetaUrl(_sid, tag.name, 'Tag').then(url => navigate(url))
-          );
-        });
-      }
-      a.className = 'chip text-xs';
-      a.textContent = tag.name;
-      tags.appendChild(a);
-    }
+    setPageHeader({ crumbs: _crumbs(title), menu: _menu() });
+    render(html`<${SeriesRail} info=${_mangaData} source=${source} isLocal=${_isLocal} next=${_next} actions=${actions} />`, leftCol);
+    render(html`<${SeriesHead} info=${_mangaData} isLocal=${_isLocal} dbId=${_dbId} />`, headEl);
   };
+  if (_isLocal) {
+    window.addEventListener('kani:next-chapter', _refreshCounts, { signal: _abort.signal });
+  }
   _paintDetails();
 
   if (!_isLocal && _sid) {
@@ -566,14 +536,14 @@ export async function init(container, params) {
       _reloadDetails().catch(() => {});
       if (_activeTab === 'chapters' && _contentSection) _fetchChapters(_contentSection);
     }
+    if (data.type === 'chapter_failed' && _isLocal && _chapters.some(ch => ch.id === Number(data.chapter_id))) _refreshRowsSoon();
     if (data.type === 'chapter_completed' && _isLocal) {
-      const chId = Number(data.chapter_id);
-      let updated = false;
-      _chapters = _chapters.map(ch => {
-        if (ch.id === chId && !ch.downloaded) { updated = true; return { ...ch, downloaded: true }; }
-        return ch;
-      });
-      if (updated) _renderChapterList();
+      const done = _chapters.find(ch => ch.id === Number(data.chapter_id));
+      if (done) {
+        _chapters = _chapters.map(ch => ch === done ? { ...ch, downloaded: true, download_status: 2, download_error: null } : ch);
+        _renderChapterList();
+      }
+      if (done || Number(data.manga_id) === _dbId) _refreshCounts();
     }
     if (data.manga_id === _dbId) {
       if (data.type === 'chapter_list_partial') {
@@ -629,6 +599,7 @@ function _renderTabs(wrap) {
     _activeTab = tab;
     _chapterFetch++;
     tabsHandle.update(tab);
+    for (const away of ['max-lg:hidden', 'lg:invisible']) _chapterControlsSlot?.classList.toggle(away, tab !== 'chapters');
     if (_listContainerEl) { render(null, _listContainerEl); _listContainerEl = null; }
     _destroyPagination?.();
     _destroyPagination = null;
@@ -651,6 +622,32 @@ function _renderTabs(wrap) {
   return switchTab(_activeTab);
 }
 
+
+function _trash() {
+  const series = { id: _dbId, title: _mangaData.title };
+  return trashSeries([series], {
+    onTrashed: () => navigate('/'),
+    onRestored: () => navigate(`/manga/${series.id}`),
+  });
+}
+
+async function _dismissNew() {
+  const dbId = _dbId;
+  try {
+    await api.markMangaSeen(dbId);
+    if (_dbId !== dbId) return;
+    await _reloadDetails();
+    _chapters = _chapters.map(ch => ({ ...ch, is_new: false }));
+    _renderChapterList();
+  } catch (e) {
+    showApiError(e);
+  }
+}
+
+function _showChapters() {
+  if (_activeTab !== 'chapters') _switchTab?.('chapters');
+  else _renderChapterList();
+}
 
 async function _renderManageTab(contentEl) {
   if (_manageMounted) return;
@@ -772,14 +769,14 @@ async function _renderManageTab(contentEl) {
       const chapNotesDiv = document.createElement('div');
       chapNotesDiv.className = 'flex flex-col gap-1 border-t border-border-subtle pt-3';
       const chapNotesTitle = document.createElement('p');
-      chapNotesTitle.className = 'text-xs font-medium text-muted px-0';
+      chapNotesTitle.className = 'text-xs font-medium text-text-muted px-0';
       chapNotesTitle.textContent = t('manga.details.chapter_notes');
       chapNotesDiv.appendChild(chapNotesTitle);
       for (const n of _chapterNotes) {
         const item = document.createElement('div');
         item.className = 'flex flex-col gap-0.5 py-1.5 border-t border-border-subtle';
         const lbl = document.createElement('p');
-        lbl.className = 'text-xs text-muted font-medium';
+        lbl.className = 'text-xs text-text-muted font-medium';
         lbl.textContent = t('manga.details.chapter_notes.label', { num: n.chapter_number });
         const txt = document.createElement('p');
         txt.className = 'text-sm text-text whitespace-pre-wrap';
@@ -862,11 +859,7 @@ async function _renderManageTab(contentEl) {
       removeBtn.type = 'button';
       removeBtn.className = 'btn-danger btn-sm';
       removeBtn.textContent = t('trash.action.move');
-      const series = { id: _dbId, title: _mangaData.title };
-      removeBtn.addEventListener('click', () => trashSeries([series], {
-        onTrashed: () => navigate('/'),
-        onRestored: () => navigate(`/manga/${series.id}`),
-      }));
+      removeBtn.addEventListener('click', _trash);
       card.appendChild(mkItem(mkRow(t('manga.details.remove.row'), '', removeBtn)));
     }
 
@@ -916,7 +909,10 @@ function _mapChapter(ch) {
     source_chapter_id: ch.source_chapter_id ?? null,
     scanlator: ch.scanlator ?? null,
     date_uploaded: ch.date_uploaded ?? null,
-    downloaded: isChapterDownloaded(ch, null),
+    volume: ch.volume ?? null,
+    downloaded: Number(ch.download_status) >= 2,
+    download_status: Number(ch.download_status ?? 0),
+    page_count: ch.page_count ?? null,
     read: ch.is_read ?? false,
     last_page_read: ch.last_page_read ?? 0,
     is_orphaned: ch.is_orphaned ?? false,
@@ -1019,9 +1015,9 @@ function _openEnrichMetadataModal() {
       <${Modal} open=${true} title=${t('manga.details.enrich.section')} onClose=${onClose} footer=${footer}>
         <form id="enrich-form" class="flex flex-col gap-4 px-1" onSubmit=${handleSubmit}>
           ${loading
-            ? html`<p class="text-sm text-muted">${t('manga.details.enrich.loading')}</p>`
+            ? html`<p class="text-sm text-text-muted">${t('manga.details.enrich.loading')}</p>`
             : providers.length === 0
-              ? html`<p class="text-sm text-muted">${t('manga.details.enrich.empty')}</p>`
+              ? html`<p class="text-sm text-text-muted">${t('manga.details.enrich.empty')}</p>`
               : html`
                   <div class="flex flex-col gap-1">
                     <label class="text-sm font-medium text-text" for="enrich-provider">${t('manga.details.enrich.provider')}</label>
@@ -1033,7 +1029,7 @@ function _openEnrichMetadataModal() {
                       ${providers.map(p => html`<option key=${p.id} value=${p.id}>${p.name}</option>`)}
                     </select>
                   </div>
-                  <p class="text-xs text-muted">${t('manga.details.enrich.hint')}</p>
+                  <p class="text-xs text-text-muted">${t('manga.details.enrich.hint')}</p>
                 `
           }
         </form>
@@ -1070,7 +1066,7 @@ function _openChapterNotesModal() {
     const item = document.createElement('div');
     item.className = 'px-5 py-3';
     const lbl = document.createElement('p');
-    lbl.className = 'text-xs text-muted font-medium mb-1';
+    lbl.className = 'text-xs text-text-muted font-medium mb-1';
     lbl.textContent = t('manga.details.chapter_notes.chapter', { num: n.chapter_number });
     const text = document.createElement('p');
     text.className = 'text-sm text-text whitespace-pre-wrap';
@@ -1096,8 +1092,40 @@ function _openChapterNotesModal() {
 }
 
 
+/** @param {number} n */
+const _chapterPage = (n) => api.getLocalChapters(_dbId, n, _chapterPageSize, _sortOrder, _abort?.signal, {
+  ..._listFilters(),
+  filterOrphaned: _filterOrphaned ? true : null,
+});
+
+/** @param {number} first @param {number} last */
+async function _chapterPages(first, last) {
+  const parts = await Promise.all(Array.from({ length: last - first + 1 }, (_, i) => _chapterPage(first + i)));
+  return { ...parts[parts.length - 1], chapters: parts.flatMap(part => part.chapters) };
+}
+
+async function _refreshRows() {
+  if (!_isLocal || !_listContainerEl) return;
+  const fetchId = _chapterFetch;
+  const first = prefersInfiniteScroll('kani_chapter_pagination') ? 1 : _page;
+  try {
+    const { chapters } = await _chapterPages(first, _page);
+    if (fetchId !== _chapterFetch || !_listContainerEl) return;
+    _chapters = chapters.map(_mapChapter);
+    _renderChapterList();
+  } catch (e) {
+    if (/** @type {any} */ (e)?.name !== 'AbortError') showApiError(e);
+  }
+}
+const _refreshRowsSoon = debounce(_refreshRows, 300);
+
+function _forgetWaiting() {
+  const progress = getState('chaptersProgress');
+  for (const { id } of _chapters) if (progress.get(id)?.status === 'waiting') clearChapterProgress(id);
+}
+
 function _refreshChapters() {
-  window.dispatchEvent(new Event('kani:next-chapter'));
+  _refreshCounts();
   _page = 1;
   if (_activeTab !== 'chapters') {
     _switchTab?.('chapters');
@@ -1146,6 +1174,7 @@ async function _fetchChapters(sectionEl) {
 
   if (!_isLocal && _remoteChapterSorts && _remoteChapterSorts.length > 0) {
     mountControl(html`<${Select}
+      class="input-sm"
       options=${_remoteChapterSorts.map((/** @type {{id:string,name:string}} */ s) => ({ value: s.id, label: s.name }))}
       value=${_remoteSort}
       ariaLabel=${t('manga.details.sort.aria')}
@@ -1157,18 +1186,11 @@ async function _fetchChapters(sectionEl) {
     />`);
   } else {
     const sortOptions = [
-      ['chapter_desc', t('manga.details.sort.chapter_desc')],
-      ['chapter_asc', t('manga.details.sort.chapter_asc')],
-      ['uploaded_desc', t('manga.details.sort.uploaded_desc')],
-      ['uploaded_asc', t('manga.details.sort.uploaded_asc')],
-      ['volume_desc', t('manga.details.sort.volume_desc')],
-      ['volume_asc', t('manga.details.sort.volume_asc')],
-      ['language_asc', t('manga.details.sort.language_asc')],
-      ['language_desc', t('manga.details.sort.language_desc')],
-      ['scanlator_asc', t('manga.details.sort.scanlator_asc')],
-      ['scanlator_desc', t('manga.details.sort.scanlator_desc')],
-    ].map(([value, label]) => ({ value, label }));
+      'chapter_desc', 'chapter_asc', 'uploaded_desc', 'uploaded_asc', 'volume_desc', 'volume_asc',
+      'language_asc', 'language_desc', 'scanlator_asc', 'scanlator_desc',
+    ].map((value) => ({ value, label: t(`manga.details.sort.${value}`) }));
     mountControl(html`<${Select}
+      class="input-sm"
       options=${sortOptions}
       value=${_sortOrder}
       ariaLabel=${t('manga.details.sort.aria')}
@@ -1180,38 +1202,6 @@ async function _fetchChapters(sectionEl) {
         _updateUrl(); _fetchChapters(sectionEl);
       }}
     />`);
-  }
-
-  if (!infinite) {
-    mountControl(html`<${PageSizeSelect}
-      options=${[20, 50, 100]}
-      value=${_chapterPageSize}
-      ariaLabel=${t('manga.details.page_size.aria')}
-      onChange=${(/** @type {number} */ n) => {
-        _chapterPageSize = n;
-        setLocal('kani_chapter_page_size', String(_chapterPageSize));
-        _page = 1; _updateUrl(); _fetchChapters(sectionEl);
-      }}
-    />`);
-  }
-
-  const newCount = _isLocal ? Number(_mangaData?.new_chapter_count ?? 0) : 0;
-  if (newCount > 0 && _dbId) {
-    const dbId = _dbId;
-    const dismiss = document.createElement('button');
-    dismiss.type = 'button';
-    dismiss.className = 'chip';
-    dismiss.textContent = t('manga.details.dismiss_new', { count: newCount });
-    dismiss.addEventListener('click', () => withBusy(dismiss, async () => {
-      try {
-        await api.markMangaSeen(dbId);
-        await _reloadDetails();
-        if (_dbId === dbId) _fetchChapters(sectionEl);
-      } catch (e) {
-        showApiError(e);
-      }
-    }));
-    controls.appendChild(dismiss);
   }
 
   if (_isLocal) {
@@ -1242,14 +1232,25 @@ async function _fetchChapters(sectionEl) {
         key: 'cached',
         label: t('manga.details.filter.cached'),
         get active() { return _filterCached; },
-        toggle: () => { _filterCached = !_filterCached; _renderChapterList(); },
+        toggle: () => { _filterCached = !_filterCached; _fetchChapters(sectionEl); },
       },
     ];
+    const groupDefs = _availableScanlators.length > 1
+      ? _availableScanlators.map(name => ({
+          key: `group:${name}`,
+          label: name,
+          active: _filterScanlator === name,
+          toggle: () => {
+            _filterScanlator = _filterScanlator === name ? null : name;
+            _page = 1; _updateUrl(); _fetchChapters(sectionEl);
+          },
+        }))
+      : [];
 
-    const activeFilters = filterDefs.filter(f => f.active);
+    const activeFilters = [...filterDefs, ...groupDefs].filter(f => f.active);
     const filterBtn = document.createElement('button');
     filterBtn.type = 'button';
-    filterBtn.className = (activeFilters.length ? 'chip chip-active' : 'chip') + ' chapter-filter-btn';
+    filterBtn.className = `input input-sm w-auto chapter-filter-btn${activeFilters.length ? ' chip-active' : ''}`;
     filterBtn.setAttribute('aria-haspopup', 'menu');
     filterBtn.setAttribute('aria-expanded', 'false');
     filterBtn.setAttribute('aria-controls', 'chapter-filter-menu');
@@ -1261,6 +1262,10 @@ async function _fetchChapters(sectionEl) {
       : t('manga.details.filter.label.title');
     controls.appendChild(filterBtn);
 
+    const filterItem = (/** @type {{ label: string, active: boolean, toggle: () => void }} */ f) => ({
+      label: f.active ? t('manga.details.filter.on', { name: f.label }) : f.label,
+      action: () => f.toggle(),
+    });
     let filterMenu = /** @type {HTMLElement|null} */ (null);
     filterBtn.addEventListener('click', () => {
       if (filterMenu) { render(null, filterMenu); filterMenu.remove(); filterMenu = null; filterBtn.setAttribute('aria-expanded', 'false'); return; }
@@ -1274,10 +1279,10 @@ async function _fetchChapters(sectionEl) {
       };
       render(
         html`<${ContextMenu}
-          items=${filterDefs.map(f => ({
-            label: f.active ? t('manga.details.filter.on', { name: f.label }) : f.label,
-            action: () => f.toggle(),
-          }))}
+          items=${[
+            ...filterDefs.map(filterItem),
+            ...(groupDefs.length > 0 ? [{ divider: true }, ...groupDefs.map(filterItem)] : []),
+          ]}
           id="chapter-filter-menu"
           trigger=${{ current: filterBtn }}
           onClose=${close}
@@ -1286,20 +1291,6 @@ async function _fetchChapters(sectionEl) {
       );
     });
 
-    if (_availableScanlators.length > 1) {
-      mountControl(html`<${Select}
-        options=${[
-          { value: '', label: t('manga.details.all_scanlators') },
-          ..._availableScanlators.map((/** @type {string} */ s) => ({ value: s, label: s })),
-        ]}
-        value=${_filterScanlator ?? ''}
-        ariaLabel=${t('manga.details.scanlator.aria')}
-        onChange=${(/** @type {string} */ v) => {
-          _filterScanlator = v || null;
-          _page = 1; _updateUrl(); _fetchChapters(sectionEl);
-        }}
-      />`);
-    }
   }
 
   // Only mount the local header when the controls are not already in the tab row.
@@ -1313,10 +1304,29 @@ async function _fetchChapters(sectionEl) {
   sectionEl.appendChild(listEl);
 
   const paginEl = document.createElement('div');
-  paginEl.className = 'md:shrink-0 md:pt-3 md:border-t md:border-border-subtle';
+  paginEl.className = 'chapter-pages';
   if (!infinite) sectionEl.appendChild(paginEl);
 
   listEl.innerHTML = [1,2,3,4,5].map(() => '<div class="h-14 mx-0 my-1 skeleton rounded-lg"></div>').join('');
+
+  _startAt = null;
+  _hiddenAbove = 0;
+  const here = _openAtPlace ? _hereId() : null;
+  _openAtPlace = false;
+  let through = 1;
+  if (here != null) {
+    const { ids } = await api.getChapterIds(_dbId, { ..._listFilters(), filterOrphaned: _filterOrphaned ? true : null, sortOrder: _sortOrder })
+      .catch(() => ({ ids: [] }));
+    if (fetchId !== _chapterFetch) return;
+    const index = ids.map(Number).indexOf(here);
+    if (index >= 0) {
+      const pageOfIndex = Math.floor(index / _chapterPageSize) + 1;
+      if (infinite) through = pageOfIndex;
+      else _page = pageOfIndex;
+      _startAt = infinite ? index : index % _chapterPageSize;
+      if (window.innerWidth < 1024 && _startAt > 3) _hiddenAbove = _startAt - 1;
+    }
+  }
 
   let result;
   if (!_isLocal && _allRemoteChapters !== null) {
@@ -1324,22 +1334,18 @@ async function _fetchChapters(sectionEl) {
   } else {
     try {
       result = _isLocal
-        ? await api.getLocalChapters(_dbId, _page, _chapterPageSize, _sortOrder, _abort?.signal, {
-            filterDownloaded: _filterDownloaded ? true : null,
-            filterUnread: _filterUnread ? true : null,
-            filterScanlator: _filterScanlator,
-            filterOrphaned: _filterOrphaned ? true : null,
-          })
+        ? await _chapterPages(_page, _page + through - 1)
         : await api.getRemoteChapters(_sid, _mangaId, _page, _chapterPageSize, _abort?.signal,
             _remoteChapterSorts?.length ? _remoteSort : null);
       if (fetchId !== _chapterFetch) return;
+      _page += through - 1;
     } catch (e) {
       if (/** @type {any} */(e)?.name === 'AbortError' || fetchId !== _chapterFetch) return;
       finishLoading();
       listEl.innerHTML = '';
       const msg = /** @type {any} */ (e)?.code === 'source_disabled'
-        ? 'Extension is disabled — enable it in Settings > Sources.'
-        : 'Failed to load chapters.';
+        ? t('manga.details.source_disabled')
+        : t('manga.details.chapters_failed');
       listEl.appendChild(createErrorState({ message: msg }));
       return;
     }
@@ -1365,13 +1371,13 @@ async function _fetchChapters(sectionEl) {
     mapped = _allRemoteChapters.slice(start, start + _chapterPageSize);
     hasNext = start + _chapterPageSize < _allRemoteChapters.length;
     if (mapped.length === 0 && _allRemoteChapters.length === 0) {
-      listEl.appendChild(createEmptyState({ icon: iconDocument, title: 'No chapters found.' }));
+      listEl.appendChild(createEmptyState({ icon: iconDocument, title: t('manga.details.no_chapters') }));
       return;
     }
   } else {
     const rawChapters = Array.isArray(result?.chapters) ? result.chapters : Array.isArray(result) ? result : [];
     if (rawChapters.length === 0 && _chapters.length === 0) {
-      listEl.appendChild(createEmptyState({ icon: iconDocument, title: 'No chapters found.' }));
+      listEl.appendChild(createEmptyState({ icon: iconDocument, title: t('manga.details.no_chapters') }));
       return;
     }
     mapped = rawChapters.map(_mapChapter);
@@ -1402,17 +1408,32 @@ async function _fetchChapters(sectionEl) {
   } else {
     _chapters = mapped;
     _chaptersHasMore = false;
-    if (_page > 1 || hasNext) {
-      const { destroy } = renderPagination(paginEl, {
+    const several = _page > 1 || hasNext;
+    if (several || (totalCount ?? 0) > PAGE_SIZES[0]) {
+      const pages = document.createElement('div');
+      const size = document.createElement('div');
+      paginEl.append(pages, size);
+      render(html`<${PageSizeSelect}
+        options=${PAGE_SIZES}
+        value=${_chapterPageSize}
+        ariaLabel=${t('manga.details.page_size.aria')}
+        class="input-sm"
+        onChange=${(/** @type {number} */ n) => {
+          _chapterPageSize = n;
+          setLocal('kani_chapter_page_size', String(_chapterPageSize));
+          _page = 1; _updateUrl(); _fetchChapters(sectionEl);
+        }}
+      />`, size);
+      _toolbarMounts.push(size);
+      _paginEl = paginEl;
+      if (several) _destroyPagination = renderPagination(pages, {
         page: _page,
         hasNext,
         total: !_isLocal && _allRemoteChapters !== null
           ? Math.ceil(_allRemoteChapters.length / _chapterPageSize)
           : result?.total_pages ?? undefined,
         onPageChange: (p) => { _page = p; _updateUrl(); _fetchChapters(sectionEl); },
-      });
-      _destroyPagination = destroy;
-      _paginEl = paginEl;
+      }).destroy;
     } else {
       _paginEl = null;
     }
@@ -1444,7 +1465,13 @@ function _renderChapterList() {
         return Math.min(available, Math.max(needed, 120));
       })()
     : undefined;
+  const direction = /^(?:chapter|uploaded|volume)_(asc|desc)$/.exec(_sortOrder)?.[1] ?? 'other';
   render(html`<${VirtualChapterList}
+    hereId=${_hereId()}
+    startAt=${_startAt}
+    hiddenAbove=${Math.min(_hiddenAbove, displayChapters.length)}
+    aboveLabel=${t(`series.above.${direction}`, { count: _hiddenAbove })}
+    onShowAbove=${() => { _hiddenAbove = 0; _renderChapterList(); }}
     chapters=${displayChapters}
     readerHrefFn=${readerHrefFn}
     inLibrary=${_isLocal}
@@ -1454,7 +1481,7 @@ function _renderChapterList() {
     loading=${_chaptersLoading}
     canDownload=${hasPermission('chapter:download')}
     canDelete=${hasPermission('chapter:delete')}
-    onUpgradeApplied=${_refreshChapters}
+    onUpgradeApplied=${() => { _refreshRows(); _refreshCounts(); }}
     allSelectedProp=${_allSelected}
     onLoadMore=${_loadMoreChapters}
     onToggleRead=${(id, isRead) => {
@@ -1526,7 +1553,7 @@ function _renderChapterList() {
       const ids = [..._selected].filter(id => !_isDownloaded(id));
       if (!ids.length) return;
       try {
-        const { done, failed } = await api.downloadChapters(ids);
+        const { done, failed } = await startDownloads(ids);
         _selected.clear(); _selectMode = false; _allSelected = false; _renderChapterList();
         showToast(t('manga.details.bulk.download', { count: done, s: done !== 1 ? 's' : '' }));
         if (failed > 0) showToast(t('manga.details.bulk.download.failed', { count: failed, s: failed !== 1 ? 's' : '' }), { type: 'error' });
@@ -1546,6 +1573,8 @@ function _renderChapterList() {
       const idSet = new Set(ids);
       for (const id of ids) _downloadedIds.delete(id);
       _chapters = _chapters.filter(ch => !(idSet.has(ch.id) && ch.is_orphaned)).map(ch => idSet.has(ch.id) ? { ...ch, download_status: 0, page_count: null, downloaded: false } : ch);
+      for (const id of ids) clearChapterProgress(id);
+      _refreshCounts();
       _selected.clear(); _selectMode = false; _allSelected = false; _renderChapterList();
       _refreshOrphanCount().then(_renderChapterList);
       showToast(t('manga.details.bulk.deleted', { count: outcome.done, s: outcome.done !== 1 ? 's' : '' }));
@@ -1560,8 +1589,9 @@ function _renderChapterList() {
       const ch = _chapters.find(c => c.id === id);
       if (!ch) return;
       if (ch.is_orphaned) { _chapters = _chapters.filter(c => c.id !== id); }
-      else { _chapters = _chapters.map(c => c.id === id ? { ...c, download_status: 0, page_count: null, downloaded: false } : c); }
+      else { _chapters = _chapters.map(c => c.id === id ? { ...c, download_status: 0, download_error: null, page_count: null, downloaded: false } : c); }
       _renderChapterList();
+      _refreshCounts();
     }}
     cachedChapterIds=${_cachedChapterIds}
     kccAvailable=${_kccAvailable}
@@ -1594,12 +1624,7 @@ async function _loadMoreChapters() {
 
   try {
     const result = _isLocal
-      ? await api.getLocalChapters(_dbId, _page, _chapterPageSize, _sortOrder, _abort?.signal, {
-          filterDownloaded: _filterDownloaded ? true : null,
-          filterUnread: _filterUnread ? true : null,
-          filterScanlator: _filterScanlator,
-          filterOrphaned: _filterOrphaned ? true : null,
-        })
+      ? await _chapterPage(_page)
       : await api.getRemoteChapters(_sid, _mangaId, _page, _chapterPageSize, _abort?.signal,
           _remoteChapterSorts?.length ? _remoteSort : null);
     if (fetchId !== _chapterFetch) return;
@@ -1630,8 +1655,8 @@ export function destroy(container) {
   _unsubscribeCacheMsgs = null;
   _destroyPagination?.();
   _destroyPagination = null;
-  _destroyHeader?.();
-  _destroyHeader = null;
+  for (const el of _headerMounts) render(null, el);
+  _headerMounts = [];
   _paintDetails = null;
   _switchTab = null;
   _unmountNotes?.();

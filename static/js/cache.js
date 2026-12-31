@@ -11,7 +11,7 @@ import { createSignalStore } from './signal-store.js';
  *             totalPages: number, completedPages: number,
  *             number?: number | null, downloadedAt?: string | null,
  *             jobId?: string | null,
- *             status: 'in_progress'|'completed'|'failed'|'cancelled'|'deleted' }} ChapterProgress
+ *             status: 'waiting'|'in_progress'|'completed'|'failed'|'cancelled'|'deleted' }} ChapterProgress
  * @typedef {{ type: 'idle' }
  *          | { type: 'running', completed: number, total: number }
  *          | { type: 'done',    total: number,     failed: number }} RefreshState

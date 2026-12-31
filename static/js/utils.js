@@ -173,35 +173,6 @@ export function hasNextPage(result, itemsLength = 0, pageSize = 0) {
 }
 
 /**
- * Returns true if a chapter is downloaded, considering both the stored status and
- * any in-flight progress event (status === 'completed').
- * @param {{ download_status?: number | null, downloaded?: boolean } | null} chapter
- * @param {{ status?: string } | null} [progress]
- * @returns {boolean}
- */
-export function isChapterDownloaded(chapter, progress) {
-  if (progress?.status === 'completed') return true;
-  return !!(chapter?.download_status >= 2 || chapter?.downloaded);
-}
-
-/**
- * Formats a chapter title as "Vol. X. Ch. Y. - Title" (volume omitted if absent).
- * Accepts fields from either local chapters (number/title/volume) or recent updates
- * (chapter_number/chapter_name).
- * @param {{ volume?: number | null, number?: number | null, chapter_number?: number | null, title?: string | null, chapter_name?: string | null }} ch
- * @returns {string}
- */
-export function formatChapterTitle(ch) {
-  const num = ch.number ?? ch.chapter_number ?? '?';
-  let s = '';
-  if (ch.volume != null) s += `Vol. ${ch.volume} - `;
-  s += `Ch. ${num}`;
-  const name = ch.title ?? ch.chapter_name ?? null;
-  if (name) s += `: ${name}`;
-  return s || `Ch. ${num}`;
-}
-
-/**
  * Formats a date string or Date as a human-readable relative time (e.g. "2 hours ago").
  * Returns null if the input is null/undefined/unparseable.
  * @param {string | Date | null | undefined} dateInput

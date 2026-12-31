@@ -125,8 +125,8 @@ test('Select all downloads every chapter of a long series, not only those on the
   await expect.poll(async () => (await kani.admin.chapters(id)).length).toBe(total);
 
   await page.goto(`/manga/${id}`);
-  await page.getByRole('option').getByRole('button', { name: 'More actions' }).first().click();
-  await page.getByRole('menuitem', { name: 'Select', exact: true }).click();
+  await page.getByRole('button', { name: 'More for this page' }).click();
+  await page.getByRole('menuitem', { name: 'Select chapters' }).click();
   await page.getByRole('button', { name: 'Select', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Select all' }).click();
   await expect(page.getByText(`${total} selected`)).toBeVisible();
@@ -180,7 +180,10 @@ test('a chapter stays new until it is read or dismissed', async ({ page, kani })
   expect(spare).toBeLessThan(13);
   const before = Number(await menu.getByLabel(/ new$/).textContent());
   await cover(page, title.title).click();
-  await expect(page.getByRole('button', { name: 'Dismiss 2 new' })).toBeVisible();
+  const more = page.getByRole('button', { name: 'More for this page' });
+  await more.click();
+  await expect(page.getByRole('menuitem', { name: 'Dismiss 2 new' })).toBeVisible();
+  await page.keyboard.press('Escape');
   await page.goBack();
   await expect(card.getByLabel('2 new chapters')).toBeVisible();
 
@@ -188,9 +191,14 @@ test('a chapter stays new until it is read or dismissed', async ({ page, kani })
   await page.goto(`/manga/${id}`);
   await kani.admin.call('PUT', '/chapters/read_status', { chapter_ids: [newest], is_read: true });
   await page.reload();
-  await page.getByRole('button', { name: 'Dismiss 1 new' }).click();
-  await expect(page.getByRole('button', { name: /^Dismiss/ })).toHaveCount(0);
-  await expect(page.getByRole('listbox', { name: 'Chapters' }).getByText('New', { exact: true })).toHaveCount(0);
+  const marked = page.getByRole('listbox', { name: 'Chapters' }).getByText('New', { exact: true });
+  await expect(marked).toHaveCount(1);
+  await more.click();
+  await page.getByRole('menuitem', { name: 'Dismiss 1 new' }).click();
+  await expect(marked).toHaveCount(0);
+  await more.click();
+  await expect(page.getByRole('menuitem', { name: 'Select chapters' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /^Dismiss/ })).toHaveCount(0);
   if (before > 2) await expect(menu.getByLabel(`${before - 2} new`)).toBeVisible();
   else await expect(menu.getByLabel(/ new$/)).toHaveCount(0);
 });
@@ -237,7 +245,7 @@ test('Updates opens the first new chapter, and lists every one of them on reques
   const chapters = row.getByRole('list').getByRole('listitem');
   await expect(chapters).toHaveCount(3);
   await chapters.nth(1).getByRole('button', { name: /^Download/ }).click();
-  await expect(chapters.nth(1).getByRole('img', { name: /downloaded$/ })).toBeVisible();
+  await expect(chapters.nth(1).getByRole('img', { name: 'Downloaded' })).toBeVisible();
   await expect(chapters.nth(0).getByRole('button', { name: /^Download/ })).toBeEnabled();
   await row.getByRole('button', { name: /^3 new/ }).click();
   await expect(chapters).toHaveCount(0);

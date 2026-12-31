@@ -143,6 +143,35 @@ test('a series has no reading status until one is chosen, and it can be taken aw
   await expect(page.getByRole('button', { name: 'Clear score' })).toHaveCount(0);
 });
 
+test('status, score and categories are set at the top of a series', async ({ page, kani }) => {
+  const { id } = await kani.series();
+  const { id: shelf } = await kani.admin.call('POST', '/categories', { name: `Cosy ${id}`, sort_order: 7 });
+  const tracking = () => kani.admin.call('GET', `/manga/${id}/tracking`);
+  await page.goto(`/manga/${id}`);
+
+  await page.getByRole('button', { name: 'Reading status' }).click();
+  await page.getByRole('option', { name: 'Plan to Read' }).click();
+  await expect.poll(async () => (await tracking()).status).toBe('plan_to_read');
+  await page.getByRole('button', { name: 'Score' }).click();
+  await page.getByRole('option', { name: '★ 8' }).click();
+  await expect.poll(async () => (await tracking()).score).toBe(8);
+
+  const categories = page.getByRole('button', { name: 'Shared categories' });
+  await categories.click();
+  await page.getByRole('dialog').getByRole('checkbox', { name: `Cosy ${id}` }).check({ force: true });
+  await page.getByRole('dialog').getByRole('button', { name: 'Apply' }).click();
+  await expect(categories).toHaveText(`Cosy ${id}`);
+  expect((await kani.admin.call('GET', `/manga/${id}/categories`)).map((c) => c.id)).toEqual([shelf]);
+
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Reading status' })).toHaveText('Plan to Read');
+  await expect(page.getByRole('button', { name: 'Score' })).toHaveText('★ 8');
+  await page.getByRole('button', { name: 'Score' }).click();
+  await page.getByRole('option', { name: 'No score' }).click();
+  await expect.poll(async () => (await tracking()).score).toBe(null);
+  expect((await tracking()).status).toBe('plan_to_read');
+});
+
 test('a selection always matches the cards that look selected', async ({ page, kani }) => {
   const [one, two] = [await kani.series(), await kani.series()];
   const card = (series) => page.locator(`.manga-grid [data-manga-id="${series.id}"]`);

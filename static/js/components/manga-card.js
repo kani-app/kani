@@ -5,7 +5,7 @@ import { getMangaCoverUrl } from '../api.js';
 import { applyCoverQuality } from '../cover-quality.js';
 import { iconEllipsisVertical, iconPlay, iconWarning } from '../icons.js';
 import { t } from '../i18n.js';
-import { formatChapterTitle } from '../utils.js';
+import { formatChapterTitle } from '../chapter.js';
 
 /**
  * @typedef {{ chapter_id: number, chapter_number: number, last_page: number, page_count: number }} MangaCardResume

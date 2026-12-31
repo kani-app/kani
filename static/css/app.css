@@ -880,92 +880,152 @@
   /* Chapter rows — fixed height from the token because the list is windowed:
      virtual-chapter-list.js positions rows at the same --chapter-row-h offsets. */
   .chapter-row {
-    height: var(--chapter-row-h);
-  }
-
-  .chapter-row[data-indicator] {
-    position: relative;
-  }
-  .chapter-row[data-indicator]::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    top: 0.5rem;
-    bottom: 0.5rem;
-    width: 2px;
-    border-radius: 1px;
-  }
-  .chapter-row[data-indicator="downloaded"]::before {
-    background-color: color-mix(in srgb, var(--color-success) 60%, transparent);
-  }
-  .chapter-row[data-indicator="read"]::before {
-    background-color: color-mix(in srgb, var(--color-text-faint) 35%, transparent);
-  }
-
-  .manga-hero {
-    /* A direct child of the page container, above the max-w-page wrapper —
-       the band spans the whole pane edge to edge and meets the title bar
-       with no seam at any viewport width. */
     position: relative;
     display: flex;
-    align-items: flex-end;
+    align-items: center;
+    gap: 0.75rem;
+    height: var(--chapter-row-h);
+    padding-inline: 0.75rem;
+    border-bottom: 1px solid var(--color-border-subtle);
+    transition: background-color var(--motion-fast) ease;
+    @media (hover: hover) {
+      &:hover { background-color: var(--color-surface-2); }
+    }
+  }
+  .chapter-row--here {
+    background-color: var(--color-surface-2);
+    &::before {
+      content: "";
+      position: absolute;
+      inset-block: 0;
+      left: 0;
+      width: 3px;
+      background-color: var(--color-accent);
+    }
+  }
+  .chapter-row__text { flex: 1 1 0; min-width: 0; }
+  .chapter-row__name {
+    display: block;
     overflow: hidden;
-    isolation: isolate;
-  }
-  .manga-hero__inner {
-    width: 100%;
-    max-width: var(--container-page);
-    margin-inline: auto;
-    padding: 3rem 1rem 3.5rem;
-    min-width: 0;
-    @media (min-width: 768px) {
-      padding: 4.5rem 1.5rem 6.25rem;
-    }
-  }
-  .manga-hero__backdrop {
-    position: absolute;
-    inset: -2rem;
-    z-index: -1;
-    background-size: cover;
-    background-position: center 25%;
-    filter: blur(28px) saturate(115%);
-    opacity: 0.42;
-    transform: scale(1.08);
-  }
-  .manga-hero::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    background: linear-gradient(
-      to bottom,
-      color-mix(in srgb, var(--color-bg) 55%, transparent),
-      color-mix(in srgb, var(--color-bg) 88%, transparent) 60%,
-      var(--color-bg)
-    );
-  }
-  .manga-hero__title {
-    font-family: var(--font-display);
-    font-size: clamp(1.75rem, 1.4rem + 1.4vw, 3.4rem);
-    font-weight: 700;
-    letter-spacing: -0.015em;
-    line-height: 1.15;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
     color: var(--color-text);
-    text-wrap: balance;
-    min-width: 0;
-    @media (min-width: 768px) {
-      padding-left: calc(25% + 2rem);
-    }
   }
-  .manga-hero__body {
-    margin-top: -3.5rem;
+  .chapter-row__name--read { font-weight: 400; color: var(--color-text-muted); }
+  .chapter-row__open {
+    &::after { content: ""; position: absolute; inset: 0; }
+    &:focus-visible { outline: none; }
+  }
+  .chapter-row__meta {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--text-sm);
+    color: var(--color-text-muted);
+  }
+  .chapter-row__page { color: var(--color-text); }
+  .chapter-row__new { color: var(--color-accent); font-weight: 600; }
+  .chapter-row__side {
     position: relative;
     z-index: 1;
-    @media (min-width: 768px) {
-      margin-top: -6rem;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex: none;
+  }
+  .chapter-row__progress {
+    position: absolute;
+    inset-inline: 0;
+    bottom: -1px;
+    height: 2px;
+    background-color: var(--color-border);
+    & > span { display: block; height: 100%; background-color: var(--color-accent); }
+  }
+  .chapter-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    min-width: var(--btn-h-sm);
+    height: var(--btn-h-sm);
+    font-size: var(--text-sm);
+    color: var(--color-text-muted);
+    white-space: nowrap;
+    @media (hover: none) { min-width: var(--touch-target); }
+  }
+  .chapter-mark--bad {
+    padding-inline: 0.375rem;
+    border-radius: var(--radius-md);
+    color: var(--color-danger);
+    @media (hover: hover) {
+      &:hover { background-color: var(--color-danger-dim); }
     }
+    @media (hover: none) { min-height: var(--touch-target); }
+  }
+  .progress-ring__done { transition: stroke-dashoffset var(--motion-base) ease; }
+
+  .chapter-pages {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 0.75rem 1.5rem;
+    flex: none;
+    padding-top: 0.75rem;
+    &:empty { display: none; }
   }
 
+  .series-rail { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
+  .series-top {
+    display: grid;
+    grid-template-columns: 7rem minmax(0, 1fr);
+    align-items: start;
+    gap: 0.875rem;
+  }
+  .series-title {
+    font-family: var(--font-display);
+    font-size: 1.375rem;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+    @media (min-width: 1024px) { font-size: 2rem; }
+  }
+  .series-facts {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: var(--text-sm);
+    line-height: 1.4;
+    color: var(--color-text-muted);
+    & > p { overflow-wrap: anywhere; }
+  }
+  .series-facts__role { color: var(--color-text-faint); }
+  .series-link {
+    color: var(--color-text);
+    text-underline-offset: 4px;
+    @media (hover: hover) {
+      &:hover { color: var(--color-accent); text-decoration: underline; }
+    }
+    &:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); border-radius: var(--radius-sm); }
+  }
+  .series-chips { display: flex; gap: 0.5rem; min-width: 0; }
+  .series-chips > * { flex: none; }
+  .series-chips__categories {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex: 0 1 auto;
+    width: auto;
+    min-width: 0;
+    max-width: 22rem;
+  }
+  .series-actions { display: flex; gap: 0.5rem; }
+  .series-actions--wide { flex-direction: column; }
+  .series-actions__icon { width: var(--btn-h-md); padding: 0; @media (hover: none) { min-width: var(--touch-target); } }
 
   .prose-kani {
     font-size: var(--text-sm);
@@ -1842,56 +1902,6 @@
   .modal-narrow { max-width: 37.5rem; }
   .modal-wide   { max-width: 50rem; }
   .max-h-modal  { max-height: 90vh; max-height: 90dvh; }
-  .rail-credit-name {
-    font-family: var(--font-display);
-    font-weight: 700;
-    font-size: 1.0625rem;
-    line-height: 1.25;
-    letter-spacing: -0.005em;
-  }
-  /* Credits after the byline use body typography rather than additional headings. */
-  .rail-credit-name--secondary {
-    font-family: var(--font-body);
-    font-weight: 500;
-    font-size: 0.9375rem;
-    color: var(--color-text-muted);
-  }
-  .rail-credit-role {
-    font-size: 0.6875rem;
-    font-weight: 400;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    color: var(--color-text-faint);
-  }
-  .rail-facts {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0.85rem 1rem;
-  }
-  /* An odd final fact spans both columns. */
-  .rail-facts > *:last-child:nth-child(odd) { grid-column: 1 / -1; }
-  .rail-fact-k {
-    font-size: 0.6875rem;
-    font-weight: 400;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    color: var(--color-text-faint);
-  }
-  .rail-fact-v {
-    font-size: 0.9375rem;
-    font-weight: 500;
-    line-height: 1.3;
-  }
-  .rail-seal {
-    width: 0.55rem;
-    height: 0.55rem;
-    border-radius: 2px;
-    flex: none;
-    display: inline-block;
-  }
-
-
-
   .rail-desc {
     flex: none;
     height: 4.4rem;
@@ -1899,6 +1909,12 @@
     cursor: pointer;
     mask-image: linear-gradient(to bottom, #000 62%, transparent 100%);
     -webkit-mask-image: linear-gradient(to bottom, #000 62%, transparent 100%);
+  }
+  .rail-desc--short {
+    height: auto;
+    cursor: auto;
+    mask-image: none;
+    -webkit-mask-image: none;
   }
   @media (hover: hover) {
     .rail-desc:hover { color: var(--color-text); }
@@ -1917,6 +1933,7 @@
 
   /* The frame only exists on the two-column layout. On mobile the cover is
      itself the flex item beside the title, so the wrapper gets out of the way. */
+  .rail-meta-panel { display: flex; flex-direction: column; gap: 0.875rem; }
   .rail-cover-box { display: contents; }
   .rail-cover-slot { aspect-ratio: 2 / 3; }
 
@@ -1941,7 +1958,6 @@
     height: 8.5rem;
   }
   .rail--reading .rail-cover-slot img { object-fit: cover; object-position: top center; }
-  .rail--reading .rail-metapanel { overflow: hidden; }
   .rail--reading .rail-desc {
     height: auto;
     flex: 1 1 auto;
@@ -1963,12 +1979,6 @@
   }
 
 
-  @media (min-width: 1024px) {
-
-
-
-  }
-
   @media (min-width: 1024px) and (min-height: 700px) and (max-height: 1009px) {
     .rail-cover-box { height: 17.5rem; }
   }
@@ -1977,14 +1987,13 @@
   }
 
   @media (min-width: 1024px) and (min-height: 700px) {
-    .rail-content { flex: 0 0 auto; min-height: 0; }
-
     /* Sized to what it holds, so it is never the thing that gets squeezed;
        it only scrolls if even the cover's minimum cannot buy enough room. */
     .rail-meta-panel {
       flex: 0 1 auto;
       min-height: 0;
       overflow-y: auto;
+      scrollbar-width: thin;
     }
 
     .manga-rail {

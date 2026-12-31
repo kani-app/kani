@@ -1,29 +1,18 @@
 // @ts-check
 
 import { h } from 'preact';
-import { memo } from 'preact/compat';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'preact/hooks';
 import htm from 'htm';
-import { hasPermission } from '../session.js';
 import { UpgradeCompare } from './upgrade-compare.js';
-import { getState, subscribe } from '../cache.js';
-import { formatDate, isChapterDownloaded } from '../utils.js';
 import { useBusy } from '../hooks/use-busy.js';
 import { navigate } from '../router.js';
-import { downloadChapter, deleteChapter, cancelDownload, setChapterReadStatus, markChaptersFrom, markChaptersUpTo, retryChapterDownload } from '../api.js';
 import * as api from '../api.js';
 import { Modal } from './modal.js';
-import { iconCheck, iconDownload, iconCloud, iconCloudCheck, iconPencil, iconEllipsisVertical } from '../icons.js';
-import { Icon } from './icon.js';
-import { ContextMenu } from './menu.js';
 import { BulkBar } from './bulk-bar.js';
-import { cacheChapter, evictChapter } from '../offline.js';
+import { ChapterRow } from './chapter-row.js';
 import { showApiError, showToast } from './toast.js';
 import { t } from '../i18n.js';
-import { upgradeReasonText } from '../upgrade-reason.js';
 const html = htm.bind(h);
-
-/** @typedef {import('../cache.js').ChapterProgress} ChapterProgress */
 
 /**
  * Row height for the windowed layout, from the --chapter-row-h token (56px
@@ -48,353 +37,16 @@ const OVERSCAN = 5;
  *   source_chapter_id?: string | null,
  *   scanlator?: string | null,
  *   date_uploaded?: string | null,
+ *   volume?: number | null,
  *   downloaded: boolean,
+ *   download_status?: number,
+ *   download_error?: { kind?: string } | null,
+ *   last_page_read?: number,
+ *   page_count?: number | null,
  *   read?: boolean,
  *   is_orphaned?: boolean,
  * }} VirtualChapter
  */
-
-/**
- * @param {{
- *   chapter: VirtualChapter,
- *   readerHref: string,
- *   inLibrary: boolean,
- *   mangaId?: number | null,
- *   selectMode?: boolean,
- *   selected?: boolean,
- *   isCached?: boolean,
- *   kccAvailable?: boolean,
- *   isKeyboardActive?: boolean,
- *   menuTick?: number,
- *   hasNote?: boolean,
- *   onToggleRead?: (id: number, isRead: boolean) => void,
- *   onMarkUpTo?: (chapterNumber: number, isRead: boolean) => void,
- *   onToggleSelect?: (id: number) => void,
- *   onEnterSelectWithChapter?: (id: number) => void,
- *   onDelete?: (id: number) => void,
- *   onCacheChange?: (id: number, cached: boolean) => void,
- *   onUpgradeApplied?: () => void,
- * }} props
- */
-function ChapterRowInner({ chapter, readerHref, inLibrary, mangaId, onAssignVolume, selectMode, selected, isCached, kccAvailable, hasNote, showScanlator, isKeyboardActive, menuTick, onToggleRead, onMarkUpTo, onToggleSelect, onEnterSelectWithChapter, onDelete, onCacheChange, onUpgradeClick, onUpgradeApplied }) {
-  const upgradeCandidate = chapter.upgrade_available?.candidates?.[0] ?? null;
-  const upgradeIsReassurance = upgradeCandidate?.kind === 'source_downgraded';
-
-  const [progress, setProgress] = useState(/** @type {ChapterProgress|null} */(null));
-  const [isRead, setIsRead] = useState(!!chapter.read);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const btnRef = useRef(/** @type {HTMLButtonElement|null} */(null));
-  const longPressTimer = useRef(/** @type {ReturnType<typeof setTimeout>|null} */ (null));
-  // One-shot flag: absorbs the click from pointer-up that fires immediately after the
-  // long-press timer calls onEnterSelectWithChapter and the row re-renders in select mode.
-  const longPressFiredRef = useRef(false);
-
-  useEffect(() => { setIsRead(!!chapter.read); }, [chapter.read]);
-
-  function _startLongPress(/** @type {PointerEvent} */ e) {
-    if (selectMode || !inLibrary || !onEnterSelectWithChapter) return;
-    // Only primary pointer (touch or left mouse)
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    longPressTimer.current = setTimeout(() => {
-      longPressTimer.current = null;
-      longPressFiredRef.current = true;
-      // Safety reset: if click never fires (mobile OS cancels after contextmenu), clear flag
-      setTimeout(() => { longPressFiredRef.current = false; }, 300);
-      onEnterSelectWithChapter(chapter.id);
-    }, 400);
-  }
-
-  function _cancelLongPress() {
-    if (longPressTimer.current != null) {
-      clearTimeout(longPressTimer.current);
-      longPressTimer.current = null;
-    }
-  }
-
-  useEffect(() => {
-    function sync() {
-      /** @type {Map<number, ChapterProgress>} */
-      const map = getState('chaptersProgress');
-      setProgress(map.get(chapter.id) ?? null);
-    }
-    sync();
-    return subscribe('chaptersProgress', sync);
-  }, [chapter.id]);
-
-  // Open context menu when the listbox keyboard handler signals it
-  useEffect(() => { if (menuTick) setMenuOpen(true); }, [menuTick]);
-
-
-  const isActive = progress?.status === 'in_progress';
-  const isFailed = progress?.status === 'failed';
-  const isCancelled = progress?.status === 'cancelled';
-  const downloaded = isChapterDownloaded(chapter, progress);
-
-  const canDownload = hasPermission('chapter:download');
-  const canDelete = hasPermission('chapter:delete');
-  const canManage = hasPermission('library:manage');
-  // Left-edge status stripe (a short centred segment via .chapter-row::before,
-  // not a full-height border).
-  const rowIndicator = downloaded ? 'downloaded' : (isRead ? 'read' : '');
-
-  let statusIndicator = null;
-  if (inLibrary) {
-    if (isActive) {
-      const pct = progress && progress.totalPages > 0
-        ? Math.round((progress.completedPages / progress.totalPages) * 100)
-        : 0;
-      const spinning = pct === 0;
-      const circ = 75.4;
-      const ring = html`
-        <svg class=${'w-4 h-4 ' + (spinning ? 'dl-ring-spin' : '-rotate-90')} viewBox="0 0 32 32" aria-hidden="true">
-          <circle cx="16" cy="16" r="12" fill="none" stroke="currentColor" stroke-width="2.5" opacity="0.25" />
-          <circle cx="16" cy="16" r="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"
-            stroke-dasharray=${spinning ? '56.5 18.9' : String(circ)}
-            stroke-dashoffset=${spinning ? undefined : String(circ - circ * pct / 100)}
-            style=${{ transition: 'stroke-dashoffset 0.3s ease' }}
-          />
-        </svg>
-      `;
-      statusIndicator = html`<span class="text-accent shrink-0" aria-label=${pct > 0 ? t('chapter.status.downloading_pct', { pct }) : t('chapter.status.downloading')}>${ring}</span>`;
-    } else if (isFailed || (chapter.download_error && !downloaded)) {
-      statusIndicator = html`<span class="text-danger text-xs shrink-0 font-medium" aria-label=${t('chapter.status.failed')}>!</span>`;
-    } else if (downloaded && !isCancelled) {
-      statusIndicator = null;
-    } else if (isRead) {
-      statusIndicator = html`<span class="text-text-faint shrink-0 icon-xs" aria-label=${t('chapter.status.read_not_downloaded')}><${Icon} svg=${iconCheck} /></span>`;
-    } else {
-      statusIndicator = html`<span class="text-text-faint shrink-0 icon-xs" aria-label=${t('chapter.status.not_downloaded')}><${Icon} svg=${iconDownload} /></span>`;
-    }
-  }
-
-  async function handleToggleRead() {
-    const newRead = !isRead;
-    setIsRead(newRead);
-    try {
-      await setChapterReadStatus([chapter.id], newRead);
-      if (onToggleRead) onToggleRead(chapter.id, newRead);
-    } catch (err) {
-      setIsRead(!newRead);
-      showApiError(err);
-    }
-  }
-
-  async function handleMarkUpTo(markRead) {
-    if (!mangaId || chapter.chapter_number == null) return;
-    try {
-      await (markRead ? markChaptersUpTo : markChaptersFrom)(mangaId, chapter.chapter_number, markRead);
-      if (onMarkUpTo) onMarkUpTo(chapter.chapter_number, markRead);
-    } catch (err) {
-      showApiError(err);
-    }
-  }
-
-  async function handleDownload() {
-    try { await downloadChapter(chapter.id); } catch (err) { showApiError(err); }
-  }
-
-  async function handleDelete() {
-    try {
-      await deleteChapter(chapter.id);
-      onDelete?.(chapter.id);
-    } catch (err) { showApiError(err); }
-  }
-
-  async function handleCacheToggle() {
-    if (isCached) {
-      evictChapter(chapter.id);
-      onCacheChange?.(chapter.id, false);
-    } else {
-      cacheChapter(chapter.id);
-      onCacheChange?.(chapter.id, true);
-    }
-  }
-
-  function handleExportDownload(url) {
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = '';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setMenuOpen(false);
-  }
-
-  async function handlePutBack() {
-    try {
-      await api.putBackChapter(chapter.id);
-      showToast(t('chapter.put_back.done'), { type: 'success' });
-      onUpgradeApplied?.();
-    } catch (err) { showApiError(err); }
-  }
-
-  async function handleCancel() {
-    try { await cancelDownload(chapter.id); } catch (err) { showApiError(err); }
-  }
-
-  async function handleRetry() {
-    try { await retryChapterDownload(chapter.id); } catch (err) { showApiError(err); }
-  }
-
-  /** @type {import('./menu.js').MenuItem[]} */
-  const menuItems = inLibrary ? [
-    { label: t('chapter.menu.select'), action: () => { if (onEnterSelectWithChapter) onEnterSelectWithChapter(chapter.id); } },
-    { divider: true },
-    { label: isRead ? t('chapter.menu.mark_unread') : t('chapter.menu.mark_read'), action: handleToggleRead },
-    ...(chapter.chapter_number != null ? [
-      { label: t('chapter.menu.mark_read_up_to'), action: () => handleMarkUpTo(true) },
-      { label: t('chapter.menu.mark_unread_from'), action: () => handleMarkUpTo(false) },
-    ] : []),
-    ...((canDownload || canDelete) ? [{ divider: /** @type {true} */ (true) }] : []),
-    ...(isActive && canDownload ? [{ label: t('chapter.menu.cancel_download'), action: handleCancel }] : []),
-    ...((isFailed || chapter.download_error) && canDownload ? [{ label: t('chapter.action.retry'), action: handleRetry }] : []),
-    ...(!isActive && !isFailed && !downloaded && canDownload ? [{ label: t('chapter.menu.download'), action: handleDownload }] : []),
-    ...(!isActive && downloaded && !isCancelled && canDelete ? [{ label: t('chapter.menu.delete_download'), action: handleDelete, danger: true }] : []),
-    ...(!isActive && canManage && chapter.has_earlier_copy ? [{ label: t('chapter.menu.put_back'), action: handlePutBack }] : []),
-    ...(!isActive && downloaded && !isCancelled && ('caches' in window) ? [
-      { divider: /** @type {true} */ (true) },
-      ...(isCached
-        ? [{ label: t('chapter.menu.remove_offline'), action: handleCacheToggle }]
-        : [{ label: t('chapter.menu.save_offline'), action: handleCacheToggle }]),
-    ] : []),
-    ...(mangaId ? [
-      { divider: /** @type {true} */ (true) },
-      { label: t('chapter.menu.assign_volume'), action: () => onAssignVolume?.(chapter) },
-    ] : []),
-    ...(!isActive && downloaded && !isCancelled ? [
-      { divider: /** @type {true} */ (true) },
-      { label: t('chapter.menu.download_cbz'), action: () => handleExportDownload(`/rest/chapters/${chapter.id}/cbz`) },
-      { label: t('chapter.menu.export_epub'), action: () => handleExportDownload(`/rest/chapters/${chapter.id}/export/epub`) },
-      { label: t('chapter.menu.export_epub_kindle'), action: () => handleExportDownload(`/rest/chapters/${chapter.id}/export/epub?profile=kindle-pw`) },
-      { label: t('chapter.menu.export_kepub_kobo'), action: () => handleExportDownload(`/rest/chapters/${chapter.id}/export/kepub?profile=kobo-libra`) },
-      ...(kccAvailable ? [{ label: t('chapter.menu.export_mobi_kindle'), action: () => handleExportDownload(`/rest/chapters/${chapter.id}/export/kcc?format=MOBI&profile=KPW5&manga=true`) }] : []),
-    ] : []),
-  ] : [];
-
-  const menuBtn = inLibrary ? html`
-    <div class="relative">
-      <button
-        ref=${btnRef}
-        class="touch-min inline-flex items-center justify-center w-9 h-9 text-text-muted hover:text-text rounded-md cursor-pointer select-none transition-colors"
-        aria-label=${t('chapter.list.more_actions')}
-        aria-haspopup="menu"
-        aria-expanded=${menuOpen}
-        aria-controls=${menuOpen ? `chapter-menu-${chapter.id}` : undefined}
-        tabindex="-1"
-        onClick=${(e) => { e.preventDefault(); e.stopPropagation(); setMenuOpen(o => !o); }}
-      ><${Icon} svg=${iconEllipsisVertical} class="icon-sm" /></button>
-      ${menuOpen && html`<${ContextMenu} id=${`chapter-menu-${chapter.id}`} items=${menuItems} trigger=${btnRef} onClose=${() => setMenuOpen(false)} />`}
-    </div>
-  ` : null;
-
-  if (selectMode) {
-    return html`
-      <div
-        id=${'chapter-opt-' + chapter.id}
-        role="option"
-        tabindex="-1"
-        aria-selected=${!!selected}
-        data-indicator=${rowIndicator || undefined}
-        class=${'chapter-row flex items-center gap-3 px-3 border-b border-border-subtle cursor-pointer select-none' + (chapter.is_orphaned ? ' opacity-60' : '') + (selected ? ' bg-accent/10' : '') + (isKeyboardActive ? ' ring-2 ring-inset ring-accent/60' : '')}
-        onClick=${() => {
-          if (longPressFiredRef.current) { longPressFiredRef.current = false; return; }
-          onToggleSelect && onToggleSelect(chapter.id);
-        }}
-      >
-        <span class="kani-checkbox pointer-events-none shrink-0" aria-hidden="true">
-          <input type="checkbox" checked=${!!selected} tabindex="-1" readOnly />
-          <span class="kani-checkbox__box">
-            <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2"
-              stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 6.5 2.5 2.5 4.5-5.5"/></svg>
-          </span>
-        </span>
-        <div class="flex-1 min-w-0 flex flex-col gap-0.5">
-          <span class=${'text-sm truncate ' + (isRead ? 'text-text-faint' : 'text-text')}>${chapter.title}</span>
-          <div class="flex items-center gap-3 text-xs text-text-muted">
-            ${showScanlator && chapter.scanlator && html`<span>${chapter.scanlator}</span>`}
-            ${chapter.date_uploaded && html`<span>${formatDate(chapter.date_uploaded)}</span>`}
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
-  const isClickable = inLibrary && !isActive && (downloaded || canDownload);
-  let nonClickableClass = '', nonClickableTitle = '';
-  if (!isClickable) {
-    nonClickableClass = ' cursor-default';
-    nonClickableTitle = !inLibrary ? t('chapter.list.add_to_library') : isActive ? t('chapter.list.downloading') : t('chapter.list.download_to_read');
-  }
-
-  return html`
-    <div
-      id=${'chapter-opt-' + chapter.id}
-      role="option"
-      tabindex="-1"
-      aria-selected=${undefined}
-      data-indicator=${rowIndicator || undefined}
-      class=${'chapter-row flex items-center gap-3 px-3 border-b border-border-subtle' + (chapter.is_orphaned ? ' opacity-60' : '') + (menuOpen ? ' relative' : '') + (isKeyboardActive ? ' ring-2 ring-inset ring-accent/60' : '')}
-      style=${menuOpen ? 'z-index: 50' : undefined}
-      onPointerDown=${_startLongPress}
-      onPointerUp=${_cancelLongPress}
-      onPointerCancel=${_cancelLongPress}
-      onContextMenu=${_cancelLongPress}
-    >
-      <div class="flex-1 min-w-0 flex flex-col gap-0.5">
-        <div class="flex items-center gap-2">
-          ${chapter.is_orphaned && html`
-            <span class="inline-flex items-center px-1.5 py-0.5 text-xs font-medium rounded-sm bg-warn/20 text-warn">${t('chapter.badge.orphaned')}</span>
-          `}
-          ${chapter.is_new && html`
-            <span class="inline-flex items-center px-1.5 py-0.5 text-xs font-medium rounded-sm bg-surface-3 text-text">${t('chapter.badge.new')}</span>
-          `}
-          ${upgradeCandidate && html`
-            <button
-              type="button"
-              class=${'inline-flex items-center px-1.5 py-0.5 text-xs font-medium rounded-sm ' +
-                (upgradeIsReassurance ? 'bg-success/20 text-success' : 'bg-accent/15 text-accent')}
-              title=${upgradeReasonText(upgradeCandidate)}
-              onClick=${(/** @type {any} */ e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                onUpgradeClick?.(upgradeCandidate, chapter);
-              }}
-            >${upgradeIsReassurance ? t('upgrade.badge.downgrade') : t('upgrade.badge')}</button>
-          `}
-          ${statusIndicator}
-          ${isClickable
-      ? html`<a class=${'text-sm truncate hover:text-accent transition-colors ' + (!downloaded ? 'text-text-muted' : isRead ? 'text-text-faint' : 'text-text')} href=${readerHref} tabindex="-1" title=${!downloaded ? t('chapter.list.download_to_read') : undefined}>${chapter.title}</a>`
-      : html`<span class=${'text-sm truncate' + nonClickableClass + (isRead ? ' text-text-faint' : ' text-text-muted')} title=${nonClickableTitle || undefined}>${chapter.title}</span>`
-    }
-        </div>
-        <div class="flex items-center gap-3 text-xs text-text-muted">
-          ${showScanlator && chapter.scanlator && html`<span>${chapter.scanlator}</span>`}
-          ${chapter.date_uploaded && html`<span>${formatDate(chapter.date_uploaded)}</span>`}
-          ${hasNote && html`<span class="text-accent icon-2xs" title=${t('chapter.badge.has_note')}>
-            <${Icon} svg=${iconPencil} label=${t('chapter.badge.has_note')} />
-          </span>`}
-        </div>
-      </div>
-      <div class="flex items-center gap-1 shrink-0">
-        ${(isFailed || chapter.download_error) && canDownload && html`
-          <button class="btn-ghost btn-xs text-accent" onClick=${(e) => { e.preventDefault(); e.stopPropagation(); handleRetry(); }} aria-label=${t('chapter.action.retry')}>${t('common.retry')}</button>
-        `}
-        ${downloaded && !isActive && !isCancelled && html`
-          <span
-            class=${'icon-xs ' + (isCached ? 'text-accent' : 'text-text-faint')}
-            title=${isCached ? t('chapter.badge.cached') : t('chapter.badge.not_cached')}
-            aria-label=${isCached ? t('chapter.badge.cached') : t('chapter.badge.not_cached')}
-          >
-            <${Icon} svg=${isCached ? iconCloudCheck : iconCloud} />
-          </span>
-        `}
-        ${menuBtn}
-      </div>
-    </div>
-  `;
-}
-
-const ChapterRow = memo(ChapterRowInner);
 
 /**
  * Chapter list with optional windowed rendering and infinite-scroll load-more.
@@ -412,6 +64,11 @@ const ChapterRow = memo(ChapterRowInner);
  *   inLibrary: boolean,
  *   mangaId?: number | null,
  *   height?: number,
+ *   hereId?: number | null,
+ *   startAt?: number | null,
+ *   hiddenAbove?: number,
+ *   aboveLabel?: string,
+ *   onShowAbove?: () => void,
  *   hasMore?: boolean,
  *   loading?: boolean,
  *   selectMode?: boolean,
@@ -508,7 +165,7 @@ function VolumePicker({ chapter, mangaId, onClose, onAssigned }) {
   `;
 }
 
-export function VirtualChapterList({ chapters, readerHrefFn, inLibrary, mangaId, height, hasMore, loading, selectMode, selected, canDownload, canDelete, allSelectedProp, onLoadMore, onToggleRead, onMarkUpTo, onToggleSelect, isDownloaded, onSelectAll, onFlipSelection, onSelectUndownloaded, onSelectUnread, onSelectOrphaned, orphanCount = 0, onBulkRead, onBulkDownload, onBulkDelete, onExitSelect, onEnterSelectWithChapter, onDelete, cachedChapterIds, kccAvailable, onCacheChange, notedChapterIds, onUpgradeApplied }) {
+export function VirtualChapterList({ chapters, readerHrefFn, inLibrary, mangaId, height, hereId = null, startAt = null, hiddenAbove = 0, aboveLabel, onShowAbove, hasMore, loading, selectMode, selected, canDownload, canDelete, allSelectedProp, onLoadMore, onToggleRead, onMarkUpTo, onToggleSelect, isDownloaded, onSelectAll, onFlipSelection, onSelectUndownloaded, onSelectUnread, onSelectOrphaned, orphanCount = 0, onBulkRead, onBulkDownload, onBulkDelete, onExitSelect, onEnterSelectWithChapter, onDelete, cachedChapterIds, kccAvailable, onCacheChange, notedChapterIds, onUpgradeApplied }) {
   const [upgrade, setUpgrade] = useState(/** @type {any} */ (null));
   const [volumeFor, setVolumeFor] = useState(/** @type {any} */ (null));
   const openAssignVolume = useCallback((/** @type {any} */ ch) => setVolumeFor(ch), []);
@@ -548,6 +205,15 @@ export function VirtualChapterList({ chapters, readerHrefFn, inLibrary, mangaId,
     observer.observe(sentinelRef.current);
     return () => observer.disconnect();
   }, [height, hasMore, onLoadMore, chapters.length]);
+
+  useEffect(() => {
+    if (startAt == null) return;
+    setActiveIndex(startAt);
+    const box = scrollRef.current;
+    if (!box) return;
+    box.scrollTop = Math.max(0, startAt - 1) * ROW_H;
+    setScrollTop(box.scrollTop);
+  }, [startAt]);
 
   // Clamp activeIndex when the list shrinks (e.g. after a delete or reload)
   useEffect(() => {
@@ -708,6 +374,7 @@ export function VirtualChapterList({ chapters, readerHrefFn, inLibrary, mangaId,
       mangaId=${mangaId}
       selectMode=${!!selectMode}
       selected=${selected ? selected.has(ch.id) : false}
+      isHere=${hereId === ch.id}
       isKeyboardActive=${keyboardCursor && index === activeIndex}
       menuTick=${menuSignal.id === ch.id ? menuSignal.tick : 0}
       showScanlator=${showScanlator}
@@ -744,6 +411,9 @@ export function VirtualChapterList({ chapters, readerHrefFn, inLibrary, mangaId,
 
   if (!height) {
     return html`
+      ${hiddenAbove > 0 && html`
+        <button type="button" class="btn-ghost btn-sm w-full mb-2" onClick=${onShowAbove}>${aboveLabel}</button>
+      `}
       <div
         class="flex flex-col"
         role="listbox"
@@ -759,8 +429,8 @@ export function VirtualChapterList({ chapters, readerHrefFn, inLibrary, mangaId,
         }}
         onBlur=${() => { setFocused(false); setKeyboardCursor(false); }}
       >
-        <div class="flex flex-col divide-y divide-border-subtle">
-          ${chapters.map((ch, i) => row(ch, i))}
+        <div class="flex flex-col">
+          ${chapters.slice(hiddenAbove).map((ch, i) => row(ch, hiddenAbove + i))}
           ${loading ? skeletonRow : (hasMore && html`<div ref=${sentinelRef} class="h-px" />`)}
         </div>
         ${bulkBar}

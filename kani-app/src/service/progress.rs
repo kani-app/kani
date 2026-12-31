@@ -1,7 +1,38 @@
 use super::*;
 use crate::ids::{ChapterId, MangaId, UserId};
 
+#[derive(Debug, serde::Serialize)]
+pub struct SeriesProgress {
+    pub chapters: i64,
+    pub read: i64,
+    pub downloaded: i64,
+}
+
 impl AppService {
+    pub async fn series_progress(
+        &self,
+        user_id: UserId,
+        manga_id: MangaId,
+    ) -> Result<SeriesProgress> {
+        Ok(sqlx::query_as!(
+            SeriesProgress,
+            r#"WITH read_numbers AS (
+                   SELECT c.chapter_number FROM chapters c
+                   JOIN user_chapter_tracking t ON t.chapter_id = c.id
+                   WHERE c.manga_id = ?2 AND t.user_id = ?1 AND t.is_read)
+               SELECT COUNT(DISTINCT chapter_number) AS "chapters!: i64",
+                      COUNT(DISTINCT CASE WHEN chapter_number IN (SELECT chapter_number FROM read_numbers)
+                                          THEN chapter_number END) AS "read!: i64",
+                      COUNT(DISTINCT CASE WHEN download_status = 2 THEN chapter_number END)
+                          AS "downloaded!: i64"
+               FROM chapters WHERE manga_id = ?2 AND NOT is_orphaned"#,
+            user_id,
+            manga_id
+        )
+        .fetch_one(&self.db_read)
+        .await?)
+    }
+
     /// Manga this user has muted new-chapter notifications for.
     ///
     /// Returns only exceptions because notification is enabled by default.

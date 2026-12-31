@@ -83,11 +83,12 @@ test('an open source page shows the new listing when the source is replaced', as
 
 test('a series links to its page on the site, in the same place in the library as on its source', async ({ page, kani }) => {
   const { id, title } = await kani.series();
-  const link = page.getByRole('link', { name: 'View on source' });
+  const link = page.getByRole('menuitem', { name: 'View on source' });
   const seen = [];
   for (const path of [`/source/${kani.sources.one}/manga/${title.id}`, `/manga/${id}`]) {
     await page.goto(path);
     await expect(page.getByRole('heading', { name: title.title, level: 1 })).toBeVisible();
+    await page.getByRole('button', { name: 'More for this page' }).click();
     await expect(link).toHaveAttribute('href', `${kani.site.base}/title/${title.id}`);
     seen.push(await link.boundingBox());
   }

@@ -4,7 +4,7 @@
 // Extracted from pages/library.js.
 
 import { navigate } from '../../router.js';
-import { formatChapterTitle } from '../../utils.js';
+import { formatChapterTitle } from '../../chapter.js';
 import { t } from '../../i18n.js';
 import { applyCoverQuality } from '../../cover-quality.js';
 

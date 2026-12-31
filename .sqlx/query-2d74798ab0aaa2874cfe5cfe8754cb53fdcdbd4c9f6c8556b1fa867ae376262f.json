@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH mine AS MATERIALIZED (SELECT id FROM new_chapters WHERE user_id = ?1),\n                    listed AS MATERIALIZED (\n                        SELECT * FROM released_chapters\n                        WHERE manga_id IN (SELECT value FROM json_each(?2))),\n                    newest AS (\n                        SELECT manga_id, MAX(discovered_at) AS at FROM listed GROUP BY manga_id)\n               SELECT c.manga_id, c.id AS \"id!: i64\", c.chapter_number AS number, c.name AS title,\n                      c.volume, c.download_status AS \"download_status!: i64\",\n                      c.download_error AS \"download_error: sqlx::types::Json<serde_json::Value>\",\n                      EXISTS (SELECT 1 FROM chapters version\n                              JOIN user_chapter_tracking read ON read.chapter_id = version.id\n                              WHERE version.manga_id = c.manga_id\n                                AND version.chapter_number = c.chapter_number\n                                AND read.user_id = ?1 AND read.is_read) AS \"is_read!: bool\",\n                      mine.id IS NOT NULL AS \"is_new!: bool\",\n                      COALESCE(t.last_seen_at >= listed.discovered_at, FALSE)\n                          AS \"is_dismissed!: bool\"\n               FROM listed\n               JOIN newest ON newest.manga_id = listed.manga_id\n               JOIN chapters c ON c.id = listed.id\n               LEFT JOIN mine ON mine.id = listed.id\n               LEFT JOIN user_manga_tracking t\n                   ON t.user_id = ?1 AND t.manga_id = listed.manga_id\n               WHERE mine.id IS NOT NULL\n                  OR listed.discovered_at >= datetime(newest.at, '-1 hour')\n               ORDER BY c.chapter_number",
+  "describe": {
+    "columns": [
+      {
+        "name": "manga_id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "id!: i64",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "number",
+        "ordinal": 2,
+        "type_info": "Float"
+      },
+      {
+        "name": "title",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "volume",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "download_status!: i64",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "download_error: sqlx::types::Json<serde_json::Value>",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "is_read!: bool",
+        "ordinal": 7,
+        "type_info": "Null"
+      },
+      {
+        "name": "is_new!: bool",
+        "ordinal": 8,
+        "type_info": "Null"
+      },
+      {
+        "name": "is_dismissed!: bool",
+        "ordinal": 9,
+        "type_info": "Null"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "2d74798ab0aaa2874cfe5cfe8754cb53fdcdbd4c9f6c8556b1fa867ae376262f"
+}

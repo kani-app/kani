@@ -5,7 +5,7 @@ use quick_xml::{
 use std::io::Cursor;
 use time::OffsetDateTime;
 
-use super::AppService;
+use super::{AppService, chapter_label};
 use crate::error::{Result, ServiceError};
 use crate::ids::{ChapterId, MangaId, UserId};
 use kani_shared::types::ChapterSortOrder;
@@ -233,12 +233,13 @@ impl AppService {
             );
         }
         for c in &chapters {
-            let name = chapter_name(c.volume, c.chapter_number, c.name.as_deref());
+            let name = chapter_label(c.chapter_number, c.name.as_deref());
             chapter_entry(
                 &mut w,
                 base_url,
                 &c.id.to_string(),
                 &format!("{} {name}", c.series),
+                c.volume,
                 &rfc3339(c.found_at),
                 c.page_count,
             );
@@ -310,8 +311,16 @@ impl AppService {
         );
 
         for ch in &chapters {
-            let title = chapter_display_title(ch);
-            chapter_entry(&mut w, base_url, &ch.id, &title, &updated, ch.page_count);
+            let title = chapter_label(ch.number, ch.title.as_deref());
+            chapter_entry(
+                &mut w,
+                base_url,
+                &ch.id,
+                &title,
+                ch.volume,
+                &updated,
+                ch.page_count,
+            );
         }
 
         w.close("feed");
@@ -545,33 +554,12 @@ fn catalogue_href(base_url: &str, page: i32, page_size: i32, search: Option<&str
     href
 }
 
-fn chapter_display_title(ch: &kani_shared::types::Chapter) -> String {
-    chapter_name(ch.volume, ch.number, ch.title.as_deref())
-}
-
-fn chapter_name(volume: Option<i64>, number: f64, title: Option<&str>) -> String {
-    let mut s = String::new();
-    if let Some(vol) = volume {
-        s.push_str(&format!("Vol. {vol} "));
-    }
-    if number.fract().abs() < f64::EPSILON {
-        s.push_str(&format!("Ch. {}", number as i64));
-    } else {
-        s.push_str(&format!("Ch. {number:.1}"));
-    }
-    if let Some(title) = title
-        && !title.is_empty()
-    {
-        s.push_str(&format!(" - {title}"));
-    }
-    s
-}
-
 fn chapter_entry(
     w: &mut Utf8Writer,
     base_url: &str,
     id: &str,
     title: &str,
+    volume: Option<i64>,
     updated: &str,
     page_count: Option<i64>,
 ) {
@@ -579,6 +567,9 @@ fn chapter_entry(
     w.leaf("id", &[], &format!("urn:kani:chapter:{id}"));
     w.leaf("title", &[], title);
     w.leaf("updated", &[], updated);
+    if let Some(volume) = volume {
+        w.leaf("content", &[("type", "text")], &format!("Vol. {volume}"));
+    }
     w.self_close(
         "link",
         &[

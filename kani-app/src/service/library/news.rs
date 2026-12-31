@@ -29,7 +29,9 @@ pub struct UpdatedChapter {
     pub number: f64,
     pub title: Option<String>,
     pub volume: Option<i64>,
-    pub is_downloaded: bool,
+    pub download_status: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub download_error: Option<sqlx::types::Json<serde_json::Value>>,
     pub is_read: bool,
     #[serde(skip)]
     pub is_new: bool,
@@ -156,7 +158,8 @@ impl AppService {
                     newest AS (
                         SELECT manga_id, MAX(discovered_at) AS at FROM listed GROUP BY manga_id)
                SELECT c.manga_id, c.id AS "id!: i64", c.chapter_number AS number, c.name AS title,
-                      c.volume, c.download_status = 2 AS "is_downloaded!: bool",
+                      c.volume, c.download_status AS "download_status!: i64",
+                      c.download_error AS "download_error: sqlx::types::Json<serde_json::Value>",
                       EXISTS (SELECT 1 FROM chapters version
                               JOIN user_chapter_tracking read ON read.chapter_id = version.id
                               WHERE version.manga_id = c.manga_id

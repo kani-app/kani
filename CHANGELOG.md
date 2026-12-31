@@ -28,6 +28,13 @@ Kani uses [Semantic Versioning](https://semver.org/).
   not it is downloaded, and its arrow lists every new chapter with its own download. What you read or dismissed moves
   to **Earlier**. The page can start a scan, and its menu shows all series. A chapter is listed once, however many
   groups released it, and groups you blocked are left out. `GET /rest/updates` returns this.
+- The page of a series opens at the chapter you are reading, and marks it. On a phone, the newer chapters are one tap away.
+- A chapter looks the same on the page of its series, in Updates and in Downloads: downloaded, downloading, waiting,
+  failed, damaged or not downloaded. Failed and damaged ones say why and offer another try.
+- Reading status, score and categories are at the top of a series, which also says how many of its chapters you have
+  read and downloaded. Its menu holds the link to the site, selecting chapters, dismissing new ones and the trash.
+- Chapters are named the same everywhere, such as "Ch. 40 · Salt and paper", without repeating the number. OPDS puts the
+  volume in the entry's text. File names stay as they are.
 - The library's default order puts the series with the newest chapter first. It used to move a series to the top when
   you edited its settings, and ignored new chapters.
 - The bell shows only what needs you: downloads that failed and series that could not be checked.
@@ -50,6 +57,10 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 - Link… in Settings finds series again for an import that could not be placed. Every search was refused, and Kani said
   that there were no matches.
+- A chapter whose file is found damaged says so, instead of only looking as if it was never downloaded.
+- A chapter whose download failed while no page was open says that it failed.
+- The chapter filters no longer show above the Manage tab of a series.
+- Starting or cancelling a series' downloads keeps your place in its chapter list.
 - Counts on tabs and buttons stay in place when the sidebar is collapsed.
 - `kani-cli repl` works on a `popular` endpoint that uses another one, as the scaffold's does.
 - `kani-cli new --rust` creates a crate that `kani-cli build` finds and builds.

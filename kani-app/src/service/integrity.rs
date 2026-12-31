@@ -1,4 +1,5 @@
 use crate::error::{Result, ServiceError};
+use crate::jobs::error::DownloadErrorKind;
 use crate::service::{AppService, chapter_name};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -423,10 +424,15 @@ impl AppService {
             .execute(&mut *tx)
             .await?;
         }
-        for (id, _) in &report.corrupt {
+        for (id, message) in &report.corrupt {
+            let reason = serde_json::to_string(&DownloadErrorKind::Damaged {
+                message: message.clone(),
+            })
+            .ok();
             sqlx::query!(
                 "UPDATE chapters SET download_status = 0, content_hash = NULL, \
-                 manifest_json = NULL, file_verified_at = NULL WHERE id = ?",
+                 manifest_json = NULL, file_verified_at = NULL, download_error = ? WHERE id = ?",
+                reason,
                 id
             )
             .execute(&mut *tx)

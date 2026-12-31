@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT c.id, c.name, c.chapter_number, c.volume, c.manga_id, m.name as \"manga_title!: String\", c.downloaded_at, c.download_status, c.download_error\n             FROM chapters c\n             JOIN series m ON m.id = c.manga_id\n             WHERE m.deleted_at IS NULL\n               AND (c.download_status = ?1\n                    OR (c.download_status = ?2 AND c.download_error IS NOT NULL\n                        AND c.is_orphaned = 0))\n             ORDER BY c.download_status = ?1, c.downloaded_at DESC\n             LIMIT ?3",
+  "query": "SELECT c.id, c.name, c.chapter_number, c.manga_id, m.name as \"manga_title!: String\", c.downloaded_at, c.download_status, c.download_error\n             FROM chapters c\n             JOIN series m ON m.id = c.manga_id\n             WHERE m.deleted_at IS NULL\n               AND (c.download_status = ?1\n                    OR (c.download_status = ?2 AND c.download_error IS NOT NULL\n                        AND c.is_orphaned = 0))\n             ORDER BY c.download_status = ?1, c.downloaded_at DESC\n             LIMIT ?3",
   "describe": {
     "columns": [
       {
@@ -19,33 +19,28 @@
         "type_info": "Float"
       },
       {
-        "name": "volume",
+        "name": "manga_id",
         "ordinal": 3,
         "type_info": "Integer"
       },
       {
-        "name": "manga_id",
-        "ordinal": 4,
-        "type_info": "Integer"
-      },
-      {
         "name": "manga_title!: String",
-        "ordinal": 5,
+        "ordinal": 4,
         "type_info": "Null"
       },
       {
         "name": "downloaded_at",
-        "ordinal": 6,
+        "ordinal": 5,
         "type_info": "Datetime"
       },
       {
         "name": "download_status",
-        "ordinal": 7,
+        "ordinal": 6,
         "type_info": "Integer"
       },
       {
         "name": "download_error",
-        "ordinal": 8,
+        "ordinal": 7,
         "type_info": "Text"
       }
     ],
@@ -56,7 +51,6 @@
       false,
       true,
       false,
-      true,
       false,
       null,
       true,
@@ -64,5 +58,5 @@
       true
     ]
   },
-  "hash": "ed661236b597f590d3efbbffe349afa7c437080431a4df69bf9b0942dfed1281"
+  "hash": "dc071f1870dc3d24a5b5d69d2dd9b4ea29f07d6620e82a5a224542dea353941d"
 }

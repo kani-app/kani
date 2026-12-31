@@ -3,7 +3,8 @@
 
 import * as api from '../api.js';
 import { navigate } from '../router.js';
-import { getLocal, getLocalJson, setLocalJson, formatChapterTitle } from '../utils.js';
+import { formatChapterTitle } from '../chapter.js';
+import { getLocal, getLocalJson, setLocalJson } from '../utils.js';
 import { t } from '../i18n.js';
 import { getState, subscribe } from '../cache.js';
 import { clearChapterProgress } from '../sse.js';

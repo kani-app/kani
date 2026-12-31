@@ -10,7 +10,7 @@ use crate::ids::{ChapterId, MangaId};
 use crate::jobs::claim::DownloadClaim;
 use crate::jobs::error::{DownloadErrorKind, JobError};
 use crate::jobs::framework::{BackgroundJob, JobContext, JobId, JobPriority};
-use crate::service::chapter_name;
+use crate::service::chapter_label;
 use crate::service::replacement::Replacement;
 use crate::service::webhooks::WebhookPayload;
 
@@ -136,13 +136,13 @@ pub(crate) async fn run_chapter_download(
                 record_failure(&svc.db, chapter_id, &kind, resume_offset).await?;
             }
             if let Some(row) = sqlx::query!(
-                "SELECT volume, chapter_number, name FROM chapters WHERE id = ?",
+                "SELECT chapter_number, name FROM chapters WHERE id = ?",
                 chapter_id
             )
             .fetch_optional(&svc.db)
             .await?
             {
-                let name = chapter_name(row.volume, row.chapter_number, row.name);
+                let name = chapter_label(row.chapter_number, row.name.as_deref());
                 svc.downloader
                     .emit_chapter_failed(chapter_id.0, name, message.clone());
             }

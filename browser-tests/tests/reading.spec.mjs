@@ -19,13 +19,14 @@ for (const mode of ['scroll', 'webtoon', 'paged', 'continuous-paged']) {
     await useMode(page, mode);
 
     await page.goto(`/manga/${id}`);
-    await page.getByRole('button', { name: /^Continue Ch\. \d+, page 3$/ }).click();
+    await expect(page.getByRole('option').filter({ hasText: 'Page 3 of 5' })).toHaveCount(1);
+    await page.getByRole('button', { name: /^Continue Ch\. \d+$/ }).click();
     await expect(page).toHaveURL(new RegExp(`/reader/${chapters[0]}$`));
     await expect.poll(() => inView(page, 2)).toBe(true);
     await page.waitForTimeout(2500);
     expect(await inView(page, 2)).toBe(true);
     await page.goBack();
-    await expect(page.getByRole('button', { name: /^Continue Ch\. \d+, page 3$/ })).toBeVisible();
+    await expect(page.getByRole('option').filter({ hasText: 'Page 3 of 5' })).toBeVisible();
     expect(await saved(kani, chapters[0])).toBe(2);
   });
 }
@@ -103,4 +104,42 @@ test('a chapter that cannot be downloaded says so and can be retried', async ({ 
   kani.site.state.failPages.clear();
   await page.getByRole('button', { name: 'Retry' }).click();
   await expect(shownPage(page)).toBeVisible();
+});
+
+test('a series opens at the chapter being read, with the newer ones one step away', async ({ page, kani }) => {
+  const { id, title } = await kani.series();
+  const total = kani.site.release(title.id, 55);
+  await kani.admin.call('POST', `/manga/${id}/scan`);
+  await expect.poll(async () => (await kani.admin.chapters(id)).length).toBe(total);
+  const { chapters } = await kani.admin.call('GET', `/manga/${id}/chapters?page=1&page_size=100&sort_order=chapter_asc`);
+  await kani.admin.call('PUT', '/chapters/read_status', { chapter_ids: chapters.slice(0, 20).map((c) => Number(c.id)), is_read: true });
+
+  await page.goto(`/manga/${id}`);
+  await expect(page.getByText(`20 of ${total} read`)).toBeVisible();
+  const list = page.getByRole('listbox', { name: 'Chapters' });
+  const row = list.getByRole('option').filter({ hasText: /^Ch\. 21(?!\d)/ });
+  await expect(row).toHaveCount(1);
+  const above = page.getByRole('button', { name: /^Show \d+ newer$/ });
+  if (page.viewportSize().width < 1024) {
+    await expect(list.getByRole('option').nth(1)).toContainText('Ch. 21');
+    const hidden = Number((await above.textContent()).match(/\d+/)[0]);
+    await above.click();
+    await expect(list.getByRole('option').nth(hidden + 1)).toContainText('Ch. 21');
+    await expect(above).toHaveCount(0);
+  } else {
+    await expect(row).toBeInViewport();
+    await expect(above).toHaveCount(0);
+  }
+
+  await page.goto(`/manga/${id}?page=1`);
+  await expect(list.getByRole('option').first()).toContainText(`Ch. ${total}`);
+
+  const go = await page.getByRole('button', { name: 'Continue Ch. 21' }).boundingBox();
+  expect(go.height).toBeGreaterThan(30);
+  const sort = page.getByRole('button', { name: 'Sort order' });
+  await expect(sort).toBeVisible();
+  await page.getByRole('tab', { name: 'Manage' }).click();
+  await expect(sort).toBeHidden();
+  await page.getByRole('tab', { name: /^Chapters/ }).click();
+  await expect(sort).toBeVisible();
 });

@@ -13,8 +13,8 @@ export const COMPONENTS = [
   {
     "module": "components/add-result.js",
     "exports": [
-      "ImportResult",
-      "mountAddResult"
+      "AddResult",
+      "ImportResult"
     ]
   },
   {
@@ -50,6 +50,19 @@ export const COMPONENTS = [
     "module": "components/bulk-migration-dialogue.js",
     "exports": [
       "openBulkMigrationDialogue"
+    ]
+  },
+  {
+    "module": "components/chapter-mark.js",
+    "exports": [
+      "ChapterMark",
+      "MarkSign"
+    ]
+  },
+  {
+    "module": "components/chapter-row.js",
+    "exports": [
+      "ChapterRow"
     ]
   },
   {
@@ -241,9 +254,21 @@ export const COMPONENTS = [
     ]
   },
   {
+    "module": "components/manga-details/cover-lightbox.js",
+    "exports": [
+      "openCover"
+    ]
+  },
+  {
     "module": "components/manga-details/download-rules-panel.js",
     "exports": [
       "mountDownloadRulesPanel"
+    ]
+  },
+  {
+    "module": "components/manga-details/external-link.js",
+    "exports": [
+      "showExternalLinkDialog"
     ]
   },
   {
@@ -265,13 +290,6 @@ export const COMPONENTS = [
     ]
   },
   {
-    "module": "components/manga-details/manga-header.js",
-    "exports": [
-      "buildSourceMetaUrl",
-      "mountMangaHeader"
-    ]
-  },
-  {
     "module": "components/manga-details/metadata-panel.js",
     "exports": [
       "mountMetadataPanel"
@@ -287,6 +305,32 @@ export const COMPONENTS = [
     "module": "components/manga-details/scanlator-prefs-panel.js",
     "exports": [
       "mountScanlatorPrefsPanel"
+    ]
+  },
+  {
+    "module": "components/manga-details/series-actions.js",
+    "exports": [
+      "AddActions",
+      "LibraryActions"
+    ]
+  },
+  {
+    "module": "components/manga-details/series-chips.js",
+    "exports": [
+      "SeriesChips"
+    ]
+  },
+  {
+    "module": "components/manga-details/series-header.js",
+    "exports": [
+      "SeriesHead",
+      "SeriesRail"
+    ]
+  },
+  {
+    "module": "components/manga-details/source-search.js",
+    "exports": [
+      "buildSourceMetaUrl"
     ]
   },
   {
@@ -424,6 +468,12 @@ export const COMPONENTS = [
     ]
   },
   {
+    "module": "components/progress-ring.js",
+    "exports": [
+      "ProgressRing"
+    ]
+  },
+  {
     "module": "components/reader/chrome.js",
     "exports": [
       "createChapterNav",
@@ -515,7 +565,7 @@ export const COMPONENTS = [
       "skeletonGrid",
       "skeletonGridItems",
       "skeletonKeyValueRows",
-      "skeletonMangaHero",
+      "skeletonSeries",
       "skeletonSettingsCards",
       "skeletonSourceList",
       "skeletonUpdateList"
