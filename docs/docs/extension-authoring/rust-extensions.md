@@ -11,6 +11,10 @@ cargo run -p kani-cli -- new my-source --rust
 cargo run -p kani-cli -- build kani-my-source
 ```
 
+`new` creates the crate where `build` looks for it: in `--ext-dir`, `KANI_EXT_DIR`, `kani-extensions/`, or
+`../kani-extensions/`, and adds it to that directory's workspace. Without any of these it creates a crate that
+stands alone in the current directory. `--kani-shared <path>` uses a local copy of `kani-shared`.
+
 Extension crate names conventionally start with `kani-`. Production builds are written to
 `wasm_sources/<name>.wasm`. Use `--debug` for readable WASM backtraces. Build extensions through
 `kani-cli`; a direct native `cargo build -p` targets the wrong platform and component pipeline.

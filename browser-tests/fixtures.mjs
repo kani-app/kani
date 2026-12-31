@@ -10,9 +10,20 @@ export { expect } from '@playwright/test';
 export const test = base.extend({
   kani: [async ({}, use, { project }) => {
     const kani = await startInstance({ log: join(tmpdir(), `kani-browser-tests-${project.name}.log`) });
-    let next = 0;
+    const taken = new Set();
+    const add = kani.admin.add.bind(kani.admin);
+    kani.admin.add = (source, id) => {
+      taken.add(id);
+      return add(source, id);
+    };
+    kani.unusedTitle = () => {
+      const title = kani.site.titles.find(({ id }) => !taken.has(id));
+      if (!title) throw new Error('Every series of the test site is taken: add more in site.mjs');
+      taken.add(title.id);
+      return title;
+    };
     kani.series = async (source = kani.sources.one) => {
-      const title = kani.site.titles[next++];
+      const title = kani.unusedTitle();
       const id = await kani.admin.add(source, title.id);
       const chapters = await until(`the chapters of ${title.title}`, async () => {
         const ids = await kani.admin.chapters(id);
@@ -48,6 +59,8 @@ export const test = base.extend({
     kani.site.state.slow = 0;
     kani.site.state.failPages.clear();
     kani.site.state.refuse.clear();
+    kani.site.state.noList.clear();
+    kani.site.state.blank.clear();
     await kani.admin.call('DELETE', '/downloads/active');
     if (errors.length > 0) throw new Error(`the page threw:\n${errors.join('\n')}`);
   },

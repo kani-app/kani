@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM user_chapter_tracking WHERE chapter_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "3e8665904666713e12cacfbeb9da2119740d01d275af5ae49d57988559d1fee8"
+}

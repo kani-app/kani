@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT m.id AS \"id!: MangaId\", m.name AS \"name!: String\", m.source_id AS \"source_id!: i64\", s.name AS source_name FROM series m JOIN sources s ON s.id = m.source_id WHERE m.id NOT IN (SELECT id FROM orphaned_manga) AND m.deleted_at IS NULL AND m.name LIKE '%' || ? || '%'",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: MangaId",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "name!: String",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "source_id!: i64",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "source_name",
+        "ordinal": 3,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d65d6e6f41b65a119cf07519398bd040cca4ce5b1f785e2615ede0d953806812"
+}

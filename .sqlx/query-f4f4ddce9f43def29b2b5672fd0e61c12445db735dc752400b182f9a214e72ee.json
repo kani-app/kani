@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT a.chapter_id AS \"id!: i64\" FROM chapters_to_announce a JOIN chapters c ON c.id = a.chapter_id WHERE c.manga_id = ? ORDER BY a.chapter_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "f4f4ddce9f43def29b2b5672fd0e61c12445db735dc752400b182f9a214e72ee"
+}

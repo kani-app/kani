@@ -11,6 +11,13 @@ export const COMPONENTS = [
     ]
   },
   {
+    "module": "components/add-result.js",
+    "exports": [
+      "AddResult",
+      "ImportResult"
+    ]
+  },
+  {
     "module": "components/app-header.js",
     "exports": [
       "clearPageHeader",
@@ -46,6 +53,19 @@ export const COMPONENTS = [
     ]
   },
   {
+    "module": "components/chapter-mark.js",
+    "exports": [
+      "ChapterMark",
+      "MarkSign"
+    ]
+  },
+  {
+    "module": "components/chapter-row.js",
+    "exports": [
+      "ChapterRow"
+    ]
+  },
+  {
     "module": "components/chip-group.js",
     "exports": [
       "renderChipGroup"
@@ -73,6 +93,12 @@ export const COMPONENTS = [
     "module": "components/degraded-banner.js",
     "exports": [
       "maybeShowDegradedBanner"
+    ]
+  },
+  {
+    "module": "components/download-chapters.js",
+    "exports": [
+      "DownloadChapters"
     ]
   },
   {
@@ -158,6 +184,13 @@ export const COMPONENTS = [
     ]
   },
   {
+    "module": "components/library-checks.js",
+    "exports": [
+      "LibraryChecks",
+      "checkProblem"
+    ]
+  },
+  {
     "module": "components/library/category-assign-modal.js",
     "exports": [
       "showCategoryAssignModal"
@@ -172,13 +205,20 @@ export const COMPONENTS = [
   {
     "module": "components/library/display-menu.js",
     "exports": [
-      "mountDisplayMenu"
+      "DisplayMenu",
+      "DisplayOptions"
+    ]
+  },
+  {
+    "module": "components/library/library-toolbar.js",
+    "exports": [
+      "LibraryToolbar"
     ]
   },
   {
     "module": "components/library/saved-searches.js",
     "exports": [
-      "mountSavedSearches"
+      "SavedSearches"
     ]
   },
   {
@@ -194,8 +234,7 @@ export const COMPONENTS = [
       "mangaGridCell",
       "renderMangaGrid",
       "setMangaCardDownloadProgress",
-      "setMangaCardScanning",
-      "setNewChapterCount"
+      "setMangaCardScanning"
     ]
   },
   {
@@ -211,13 +250,32 @@ export const COMPONENTS = [
   {
     "module": "components/manga-details/category-picker.js",
     "exports": [
+      "CategoryPicker",
       "mountCategoryPicker"
+    ]
+  },
+  {
+    "module": "components/manga-details/check-banner.js",
+    "exports": [
+      "mountCheckBanner"
+    ]
+  },
+  {
+    "module": "components/manga-details/cover-lightbox.js",
+    "exports": [
+      "openCover"
     ]
   },
   {
     "module": "components/manga-details/download-rules-panel.js",
     "exports": [
       "mountDownloadRulesPanel"
+    ]
+  },
+  {
+    "module": "components/manga-details/external-link.js",
+    "exports": [
+      "showExternalLinkDialog"
     ]
   },
   {
@@ -239,22 +297,47 @@ export const COMPONENTS = [
     ]
   },
   {
-    "module": "components/manga-details/manga-header.js",
-    "exports": [
-      "buildSourceMetaUrl",
-      "mountMangaHeader"
-    ]
-  },
-  {
     "module": "components/manga-details/metadata-panel.js",
     "exports": [
       "mountMetadataPanel"
     ]
   },
   {
+    "module": "components/manga-details/notes-panel.js",
+    "exports": [
+      "mountNotes"
+    ]
+  },
+  {
     "module": "components/manga-details/scanlator-prefs-panel.js",
     "exports": [
       "mountScanlatorPrefsPanel"
+    ]
+  },
+  {
+    "module": "components/manga-details/series-actions.js",
+    "exports": [
+      "AddActions",
+      "LibraryActions"
+    ]
+  },
+  {
+    "module": "components/manga-details/series-chips.js",
+    "exports": [
+      "SeriesChips"
+    ]
+  },
+  {
+    "module": "components/manga-details/series-header.js",
+    "exports": [
+      "SeriesHead",
+      "SeriesRail"
+    ]
+  },
+  {
+    "module": "components/manga-details/source-search.js",
+    "exports": [
+      "buildSourceMetaUrl"
     ]
   },
   {
@@ -273,6 +356,12 @@ export const COMPONENTS = [
     "module": "components/manga-details/tracker-search-modal.js",
     "exports": [
       "showTrackerSearchModal"
+    ]
+  },
+  {
+    "module": "components/manga-details/trashed-banner.js",
+    "exports": [
+      "mountTrashedBanner"
     ]
   },
   {
@@ -313,6 +402,12 @@ export const COMPONENTS = [
     "module": "components/more-sheet.js",
     "exports": [
       "showMoreSheet"
+    ]
+  },
+  {
+    "module": "components/notice-bar.js",
+    "exports": [
+      "mountNotice"
     ]
   },
   {
@@ -380,8 +475,15 @@ export const COMPONENTS = [
     ]
   },
   {
+    "module": "components/progress-ring.js",
+    "exports": [
+      "ProgressRing"
+    ]
+  },
+  {
     "module": "components/reader/chrome.js",
     "exports": [
+      "createBottomBar",
       "createChapterNav",
       "createSidePanelHeader",
       "createTopBar"
@@ -394,9 +496,9 @@ export const COMPONENTS = [
     ]
   },
   {
-    "module": "components/reader/indicator-bar.js",
+    "module": "components/reader/mini-strip.js",
     "exports": [
-      "createIndicatorBar"
+      "createMiniStrip"
     ]
   },
   {
@@ -406,6 +508,15 @@ export const COMPONENTS = [
       "NoteBody",
       "PanelAccordion",
       "ScanlatorBody"
+    ]
+  },
+  {
+    "module": "components/reader/reader-screen.js",
+    "exports": [
+      "EndScreen",
+      "PageFailed",
+      "ReaderScreen",
+      "chapterNumber"
     ]
   },
   {
@@ -471,7 +582,7 @@ export const COMPONENTS = [
       "skeletonGrid",
       "skeletonGridItems",
       "skeletonKeyValueRows",
-      "skeletonMangaHero",
+      "skeletonSeries",
       "skeletonSettingsCards",
       "skeletonSourceList",
       "skeletonUpdateList"
@@ -562,9 +673,22 @@ export const COMPONENTS = [
     ]
   },
   {
+    "module": "components/trash-series.js",
+    "exports": [
+      "restoreSeries",
+      "trashSeries"
+    ]
+  },
+  {
     "module": "components/update-banner.js",
     "exports": [
       "maybeShowUpdateBanner"
+    ]
+  },
+  {
+    "module": "components/updated-series.js",
+    "exports": [
+      "UpdatedSeriesRow"
     ]
   },
   {

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE chapters SET source_chapter_id = ?, name = ?, language = ?,\n                scanlator = ?, uploaded_at = ?, volume = ?, is_orphaned = 0,\n                download_error = NULL, resume_offset = 0 WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "536155a9db03da049f6f95279e5f9e66a250741c5a68d0bec50bb3155e90d263"
+}

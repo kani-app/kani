@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO user_manga_tracking (user_id, manga_id, followed) VALUES (?, ?, ?) ON CONFLICT (user_id, manga_id) DO UPDATE SET followed = excluded.followed",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "9f987289b5baaf66d5dfc589a16f3f28aff1ea2bbaed49b26dcbdd7897bae232"
+}

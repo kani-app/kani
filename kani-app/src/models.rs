@@ -1,6 +1,7 @@
 //! Database models and application-layer data types.
 
 use crate::ids::{ChapterId, MangaId, SourceId};
+use crate::patch::Patch;
 use kani_shared::types::{DownloadRule, DownloadRuleKind, NamedItem, Source};
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +13,10 @@ pub struct SourceHealthRow {
     pub last_error_at: Option<String>,
     pub consecutive_error_count: i64,
     pub avg_response_ms: Option<f64>,
+    pub last_error_operation: Option<String>,
+    pub last_error_kind: Option<String>,
+    pub last_error_message: Option<String>,
+    pub last_error_address: Option<String>,
 }
 
 #[derive(Clone, Debug, sqlx::FromRow)]
@@ -109,6 +114,26 @@ pub struct ScanlatorAlt {
     pub volume: Option<i64>,
 }
 
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct NearbyChapter {
+    pub id: ChapterId,
+    pub number: f64,
+    pub title: Option<String>,
+    pub volume: Option<i64>,
+    pub page_count: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ChapterPlace {
+    pub manga_id: MangaId,
+    pub manga_title: String,
+    pub number: f64,
+    pub title: Option<String>,
+    pub download_error: Option<serde_json::Value>,
+    pub previous: Option<NearbyChapter>,
+    pub next: Option<NearbyChapter>,
+}
+
 /// Manifest returned when opening a downloaded chapter for reading.
 #[derive(Debug, Serialize)]
 pub struct ChapterPageManifest {
@@ -157,7 +182,6 @@ pub struct Manga {
     pub updated_at: time::OffsetDateTime,
     pub scanlator_mode: String,
     pub download_all_preferred_only: bool,
-    pub notes: Option<String>,
     pub is_orphaned: bool,
     pub cover_hash: Option<String>,
     #[serde(with = "time::serde::rfc3339::option")]
@@ -165,6 +189,15 @@ pub struct Manga {
     pub upgrade_auto_replace: bool,
     pub suppressed_chapter_count: i64,
     pub chapters_listed: bool,
+    pub authors_overridden: bool,
+    pub artists_overridden: bool,
+    pub tags_overridden: bool,
+}
+
+impl Manga {
+    pub fn title(&self) -> &str {
+        self.local_name.as_deref().unwrap_or(&self.name)
+    }
 }
 
 /// DB row fetched when listing chapters for a manga.
@@ -186,6 +219,7 @@ pub struct ChapterRow {
     pub download_error: Option<String>,
     pub upgrade_available: Option<String>,
     pub has_earlier_copy: bool,
+    pub is_new: bool,
 }
 
 /// Slim row returned by filtered library queries (joins manga + source).
@@ -212,14 +246,8 @@ pub struct LibraryManga {
     /// In-progress chapter (partially read) to power a hover "resume" affordance
     /// on the library grid card. `None` when the user has no in-progress chapter
     /// for this manga.
-    #[sqlx(default)]
-    pub resume_chapter_id: Option<i64>,
-    #[sqlx(default)]
-    pub resume_chapter_number: Option<f64>,
-    #[sqlx(default)]
-    pub resume_last_page: Option<i64>,
-    #[sqlx(default)]
-    pub resume_page_count: Option<i64>,
+    #[sqlx(skip)]
+    pub resume: Option<kani_shared::types::ContinueReadingChapter>,
     #[sqlx(default)]
     pub match_field: Option<String>,
     #[sqlx(default)]
@@ -227,6 +255,34 @@ pub struct LibraryManga {
 }
 
 /// One item in the "continue reading" shelf.
+#[derive(Debug, Serialize)]
+pub struct SeriesCheck {
+    #[serde(with = "time::serde::rfc3339")]
+    pub checked_at: time::OffsetDateTime,
+    pub outcome: String,
+    pub reason: Option<String>,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LibraryChecks {
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub last_checked_at: Option<time::OffsetDateTime>,
+    pub automatic: bool,
+    pub problems: Vec<CheckProblem>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CheckProblem {
+    pub source_id: i64,
+    pub source_name: String,
+    pub reason: String,
+    pub detail: Option<String>,
+    pub series: i64,
+    pub manga_id: MangaId,
+    pub manga_name: String,
+}
+
 #[derive(Debug, Serialize)]
 pub struct ContinueReadingItem {
     pub manga_id: MangaId,
@@ -240,19 +296,17 @@ pub struct ContinueReadingItem {
     pub chapter_number: f64,
     pub last_page: i64,
     pub page_count: i64,
+    pub downloaded: bool,
 }
 
-/// Payload for updating local metadata overrides on a manga.
-/// `None` for scalar fields means "no change"; pass an explicit `None`-wrapped `Option<String>`
-/// as `Some(None)` if you need to clear — but the REST layer serialises nulls as `None` directly.
-/// For people/tags lists: `None` = no change, `Some(vec![])` = clear override.
+#[derive(Debug, Clone, Default)]
 pub struct LocalMetadataUpdate {
-    pub local_name: Option<String>,
-    pub local_description: Option<String>,
-    pub local_status: Option<i64>,
-    pub authors: Option<Vec<String>>,
-    pub artists: Option<Vec<String>>,
-    pub tags: Option<Vec<String>>,
+    pub local_name: Patch<String>,
+    pub local_description: Patch<String>,
+    pub local_status: Patch<i64>,
+    pub authors: Patch<Vec<String>>,
+    pub artists: Patch<Vec<String>>,
+    pub tags: Patch<Vec<String>>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -317,6 +371,7 @@ pub struct LocalMangaDetails {
     pub manga: Manga,
     pub source: Source,
     pub auto_scan: bool,
+    pub last_check: Option<SeriesCheck>,
     /// Effective display values — local override applied when present, otherwise source.
     pub authors: Vec<NamedItem>,
     pub artists: Vec<NamedItem>,
@@ -523,13 +578,15 @@ mod tests {
             updated_at: time::macros::datetime!(2026-07-13 04:33:34 UTC),
             scanlator_mode: "priority".into(),
             download_all_preferred_only: false,
-            notes: None,
             is_orphaned: false,
             cover_hash: None,
             deleted_at: Some(time::macros::datetime!(2026-07-13 05:00:00 UTC)),
             upgrade_auto_replace: false,
             suppressed_chapter_count: 0,
             chapters_listed: false,
+            authors_overridden: false,
+            artists_overridden: false,
+            tags_overridden: false,
         }
     }
 

@@ -5,6 +5,7 @@ import { getMangaCoverUrl } from '../api.js';
 import { applyCoverQuality } from '../cover-quality.js';
 import { iconEllipsisVertical, iconPlay, iconWarning } from '../icons.js';
 import { t } from '../i18n.js';
+import { formatChapterTitle } from '../chapter.js';
 
 /**
  * @typedef {{ chapter_id: number, chapter_number: number, last_page: number, page_count: number }} MangaCardResume
@@ -94,7 +95,7 @@ export function createMangaCard({ manga, href, badge = null, extraClass = '', ea
     const resumeBtn = document.createElement('button');
     resumeBtn.type = 'button';
     resumeBtn.className = 'manga-card__resume-btn';
-    resumeBtn.setAttribute('aria-label', t('manga.resume.aria'));
+    resumeBtn.setAttribute('aria-label', t('manga.resume.aria', { title: manga.title, chapter: formatChapterTitle({ chapter_number: manga.resume.chapter_number }) }));
     resumeBtn.innerHTML = iconPlay;
     resumeBtn.addEventListener('click', (e) => {
       e.preventDefault();
@@ -170,31 +171,6 @@ export function setMangaCardScanning(mangaId, isScanning, root = document) {
   } else if (!isScanning && existing) {
     existing.remove();
   }
-}
-
-/**
- * Sets or removes a "new chapters" badge count on a card.
- * Pass `count = 0` to remove the badge.
- * @param {number} mangaId
- * @param {number} count
- * @param {ParentNode} [root]
- */
-export function setNewChapterCount(mangaId, count, root = document) {
-  const card = root.querySelector(`[data-manga-id="${mangaId}"]`);
-  if (!card) return;
-  const coverWrap = card.querySelector('.relative');
-  if (!coverWrap) return;
-  let badge = /** @type {HTMLElement | null} */ (coverWrap.querySelector('.js-new-ch-badge'));
-  if (count <= 0) {
-    badge?.remove();
-    return;
-  }
-  if (!badge) {
-    badge = document.createElement('div');
-    badge.className = 'js-new-ch-badge absolute top-1 left-1 z-10 min-w-[1.25rem] h-5 px-1 flex items-center justify-center rounded-full text-[10px] font-bold bg-accent text-on-accent leading-none';
-    coverWrap.appendChild(badge);
-  }
-  badge.textContent = count > 99 ? '99+' : String(count);
 }
 
 /**

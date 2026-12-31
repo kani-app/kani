@@ -49,6 +49,10 @@ fn resolve_dir(
     (local, DirSource::Local)
 }
 
+pub(super) fn extension_dir(flag: Option<&str>) -> PathBuf {
+    resolve_dir(flag, "KANI_EXT_DIR", "kani-extensions", &|p| p.exists()).0
+}
+
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 enum DirSource {
     Flag,
@@ -107,6 +111,13 @@ pub fn run(
 
     let (extensions_dir, from) =
         resolve_dir(ext_dir, "KANI_EXT_DIR", "kani-extensions", &|p| p.exists());
+    if let Some(name) = extension
+        && !extensions_dir.join(name).is_dir()
+        && Path::new(name).join("Cargo.toml").is_file()
+    {
+        let (out_dir, _) = resolve_dir(out_dir, "KANI_OUT_DIR", "wasm_sources", &|_| true);
+        return build_one(name, Path::new(name), set_version, &out_dir, debug);
+    }
     if !extensions_dir.exists() {
         return Err(CliError::Other(format!(
             "{} not found (looked via {}). Extensions live in their own \
@@ -135,6 +146,18 @@ pub fn run(
         .collect();
 
     let to_build = select(dirs, extension, dev)?;
+    if to_build.is_empty() {
+        return Err(CliError::Other(format!(
+            "{} holds no {} extensions. {}",
+            extensions_dir.display(),
+            if dev { "development" } else { "published" },
+            if dev {
+                "Those are in the server's own repository."
+            } else {
+                "Name another directory with --ext-dir, or build the development ones with --dev."
+            }
+        )));
+    }
 
     for name in &to_build {
         build_one(

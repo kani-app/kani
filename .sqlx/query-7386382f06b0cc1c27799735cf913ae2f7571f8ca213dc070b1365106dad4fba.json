@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*) FROM released_chapters r WHERE NOT ?2 OR r.manga_id IN (SELECT manga_id FROM followed_series WHERE user_id = ?1)",
+  "describe": {
+    "columns": [
+      {
+        "name": "COUNT(*)",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7386382f06b0cc1c27799735cf913ae2f7571f8ca213dc070b1365106dad4fba"
+}

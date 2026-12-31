@@ -74,58 +74,68 @@
         "type_info": "Bool"
       },
       {
-        "name": "notes",
+        "name": "local_name",
         "ordinal": 14,
         "type_info": "Text"
       },
       {
-        "name": "local_name",
+        "name": "local_description",
         "ordinal": 15,
         "type_info": "Text"
       },
       {
-        "name": "local_description",
-        "ordinal": 16,
-        "type_info": "Text"
-      },
-      {
         "name": "local_status",
-        "ordinal": 17,
+        "ordinal": 16,
         "type_info": "Integer"
       },
       {
         "name": "cover_overridden",
-        "ordinal": 18,
+        "ordinal": 17,
         "type_info": "Bool"
       },
       {
         "name": "cover_hash",
-        "ordinal": 19,
+        "ordinal": 18,
         "type_info": "Text"
       },
       {
         "name": "deleted_at",
-        "ordinal": 20,
+        "ordinal": 19,
         "type_info": "Datetime"
       },
       {
         "name": "upgrade_auto_replace",
-        "ordinal": 21,
+        "ordinal": 20,
         "type_info": "Bool"
       },
       {
         "name": "suppressed_chapter_count",
-        "ordinal": 22,
+        "ordinal": 21,
         "type_info": "Integer"
       },
       {
         "name": "chapters_listed",
+        "ordinal": 22,
+        "type_info": "Bool"
+      },
+      {
+        "name": "authors_overridden",
         "ordinal": 23,
         "type_info": "Bool"
       },
       {
-        "name": "is_orphaned!: bool",
+        "name": "artists_overridden",
         "ordinal": 24,
+        "type_info": "Bool"
+      },
+      {
+        "name": "tags_overridden",
+        "ordinal": 25,
+        "type_info": "Bool"
+      },
+      {
+        "name": "is_orphaned!: bool",
+        "ordinal": 26,
         "type_info": "Integer"
       }
     ],
@@ -150,10 +160,12 @@
       true,
       true,
       true,
-      true,
       false,
       true,
       true,
+      false,
+      false,
+      false,
       false,
       false,
       false,

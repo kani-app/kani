@@ -370,11 +370,11 @@ impl AppService {
     pub async fn all_upgrades(&self) -> Result<Vec<LibraryUpgrade>> {
         let rows = sqlx::query!(
             "SELECT c.upgrade_available, c.chapter_number, c.name AS chapter_name, \
-             m.id AS manga_id, COALESCE(m.local_name, m.name) AS manga_title \
+             m.id AS manga_id, m.name AS \"manga_title!: String\" \
              FROM chapters c \
-             JOIN manga m ON m.id = c.manga_id \
+             JOIN series m ON m.id = c.manga_id \
              WHERE c.upgrade_available IS NOT NULL AND m.deleted_at IS NULL \
-             ORDER BY manga_title, c.chapter_number"
+             ORDER BY m.name, c.chapter_number"
         )
         .fetch_all(&self.db_read)
         .await?;

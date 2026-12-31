@@ -17,8 +17,8 @@ pub fn run_with(
     output: &str,
     http: kani_core::http::SmartClient,
 ) -> Result<(), CliError> {
-    let (ext, ep) = test_cmd::load_endpoint(file, endpoint)?;
-    let resolved = resolve::resolve(&ext, &ep, endpoint, inputs)?;
+    let (ext, ep, endpoint) = test_cmd::load_endpoint(file, endpoint)?;
+    let resolved = resolve::resolve(&ext, &ep, &endpoint, inputs)?;
     let url = resolved.url();
 
     println!("Fetching: {url}");

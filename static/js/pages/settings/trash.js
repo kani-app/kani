@@ -12,9 +12,12 @@ import { showConfirm } from '../../components/modal.js';
 import { EmptyState } from '../../components/empty-state.js';
 import { ErrorState } from '../../components/error-state.js';
 import { SettingsGroup } from './_shared.js';
+import { restoreSeries } from '../../components/trash-series.js';
 import { useBusy } from '../../hooks/use-busy.js';
 
 const html = htm.bind(h);
+
+const titleOf = (/** @type {any} */ m) => m.local_name ?? m.name ?? '';
 
 export function TrashSection() {
   const [state, setState] = useState(
@@ -53,32 +56,26 @@ export function TrashSection() {
       try {
         const res = await api.purgeTrashAll();
         showToast(t('trash.toast.emptied', { count: res?.purged ?? 0 }), { type: 'success' });
-        await load();
       } catch (e) {
         showApiError(e);
       }
+      await load();
     });
 
   const onRestore = async (/** @type {any} */ m) => {
-    try {
-      await api.untrashManga(m.id);
-      showToast(t('trash.toast.restored', { title: m.name ?? '' }), { type: 'success' });
-      await load();
-    } catch (e) {
-      showApiError(e);
-    }
+    await restoreSeries([{ id: m.id, title: titleOf(m) }], { onRestored: load });
   };
 
   const onPurge = async (/** @type {any} */ m) => {
     if (
-      !(await showConfirm(t('trash.confirm.purge', { title: m.name ?? '' }), {
+      !(await showConfirm(t('trash.confirm.purge', { title: titleOf(m) }), {
         confirmLabel: t('trash.action.purge'),
       }))
     )
       return;
     try {
       await api.purgeTrashOne(m.id);
-      showToast(t('trash.toast.purged', { title: m.name ?? '' }), { type: 'success' });
+      showToast(t('trash.toast.purged', { title: titleOf(m) }), { type: 'success' });
       await load();
     } catch (e) {
       showApiError(e);
@@ -113,7 +110,7 @@ export function TrashSection() {
         ${state.items.map(
           (m) => html`
             <div class="flex items-center gap-3 px-4 py-3" key=${m.id}>
-              <span class="flex-1 text-sm text-text truncate">${m.name ?? 'Unknown'}</span>
+              <span class="flex-1 text-sm text-text truncate">${titleOf(m)}</span>
               <span class="text-xs text-text-muted shrink-0"
                 >${m.deleted_at ? new Date(m.deleted_at).toLocaleDateString() : ''}</span
               >

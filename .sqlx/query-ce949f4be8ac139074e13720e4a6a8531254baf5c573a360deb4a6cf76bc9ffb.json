@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO user_manga_tracking (user_id, manga_id, last_seen_at) SELECT DISTINCT ?1, manga_id, CURRENT_TIMESTAMP FROM new_chapters WHERE user_id = ?1 AND (NOT ?2 OR manga_id IN ( SELECT manga_id FROM followed_series WHERE user_id = ?1)) ON CONFLICT (user_id, manga_id) DO UPDATE SET last_seen_at = excluded.last_seen_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "ce949f4be8ac139074e13720e4a6a8531254baf5c573a360deb4a6cf76bc9ffb"
+}

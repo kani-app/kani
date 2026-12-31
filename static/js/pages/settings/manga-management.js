@@ -6,6 +6,7 @@ import htm from 'htm';
 import * as api from '../../api.js';
 import { showToast, showApiError } from '../../components/toast.js';
 import { showConfirm, Modal } from '../../components/modal.js';
+import { trashSeries } from '../../components/trash-series.js';
 import { useBusy } from '../../hooks/use-busy.js';
 import { navigate } from '../../router.js';
 import { skeletonSettingsCards } from '../../components/skeletons.js';
@@ -70,7 +71,7 @@ function ResolveDialog({ item, onClose, onResolved }) {
     run(async () => {
       setResults(null);
       try {
-        const res = await api.globalSearch(query, 'all', 1, 10);
+        const res = await api.globalSearch(query, 'AllEnabled', 1, 10);
         const flat = [];
         for (const group of res ?? []) {
           for (const m of group.manga ?? []) {
@@ -80,7 +81,6 @@ function ResolveDialog({ item, onClose, onResolved }) {
         setResults(flat);
       } catch (e) {
         showApiError(e);
-        setResults([]);
       }
     });
 
@@ -317,37 +317,8 @@ function DuplicatesPanel() {
 function OrphanedPanel() {
   const [state, load] = useLoader(() => api.getOrphanedManga());
 
-  const del = async (/** @type {any} */ item) => {
-    if (
-      !(await showConfirm(t('settings.manga_mgmt.orphaned.delete.confirm', { name: item.name }), {
-        title: t('manga.details.remove.confirm.title'),
-        confirmLabel: t('manga.details.remove'),
-        danger: true,
-      }))
-    )
-      return;
-    try {
-      const { undo_token: token } = await api.deleteManga(item.id);
-      showToast(t('manga.removed'), {
-        duration: 10000,
-        action: {
-          label: t('common.undo'),
-          onClick: async () => {
-            try {
-              await api.untrashMangaByToken(token);
-              await load();
-              showToast(t('manga.restored'), { type: 'success' });
-            } catch (e) {
-              showApiError(e);
-            }
-          },
-        },
-      });
-      await load();
-    } catch (e) {
-      showApiError(e);
-    }
-  };
+  const del = (/** @type {any} */ item) =>
+    trashSeries([{ id: item.id, title: item.name }], { onTrashed: load, onRestored: load });
 
   if (state.status === 'loading') return html`<${Skeleton} />`;
   if (state.status === 'error') {
@@ -384,7 +355,7 @@ function OrphanedPanel() {
                 label=${t('settings.manga_mgmt.orphaned.migrate')}
               />
               <button type="button" class="btn-danger btn-sm" onClick=${() => del(item)}>
-                ${t('manga.details.remove')}
+                ${t('trash.action.move')}
               </button>
             </div>
           </div>

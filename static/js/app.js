@@ -5,13 +5,15 @@ import { initPermissions, getState, setState, subscribe, hasPermission } from '.
 import { initTheme, syncServerThemes } from './theme.js';
 import { initTileSize } from './tile-size.js';
 import { connectSSE } from './sse.js';
+import { startAttention } from './attention.js';
 import { initRouter, navigate, onNavigate, rememberIntendedDestination } from './router.js';
 import { getBootId, logout, getFeatures, getSystemInfo, getChangelog, getCurrentUser } from './api.js';
-import { iconSettings, iconLogout, iconWarning, iconBell, iconLibrary, iconSources, iconSearch, iconUpdates, iconDownloads, iconAccounts, iconBookOpen, iconCube, iconStats, iconLogs, iconRefresh, iconEllipsisHorizontal, iconArrowUp, iconChevronLeft } from './icons.js';
+import { iconSettings, iconLogout, iconWarning, iconLibrary, iconSources, iconSearch, iconUpdates, iconDownloads, iconAccounts, iconBookOpen, iconCube, iconStats, iconLogs, iconRefresh, iconEllipsisHorizontal, iconArrowUp, iconChevronLeft } from './icons.js';
 import { mountNotificationsPanel } from './components/notifications-panel.js';
 import { mountAppHeader } from './components/app-header.js';
 import { maybeShowUpdateBanner } from './components/update-banner.js';
 import { maybeShowDegradedBanner } from './components/degraded-banner.js';
+import { mountNotice } from './components/notice-bar.js';
 import { initTooltip } from './components/tooltip.js';
 import { showAlert } from './components/modal.js';
 import { showWhatsNew } from './components/whats-new.js';
@@ -40,6 +42,7 @@ import { openCommandPalette } from './components/command-palette.js';
   getCurrentUser().then(user => setState('user', user)).catch(() => { });
   initTooltip();
   connectSSE();
+  startAttention();
   _mountConnectionBanner();
   listenForStateChanges((key, value) => setState(key, value, { broadcast: false }));
   _registerGlobalShortcuts();
@@ -59,9 +62,9 @@ import { openCommandPalette } from './components/command-palette.js';
   if (appEl) {
     const { notificationsMount } = mountAppHeader(appEl);
     // Async: show security banner if admin and TOTP not enabled on public instance.
-    _maybeShowSecurityBanner(appEl);
-    maybeShowUpdateBanner(appEl);
-  maybeShowDegradedBanner(appEl);
+    _maybeShowSecurityBanner();
+    maybeShowUpdateBanner();
+    maybeShowDegradedBanner();
     mountNotificationsPanel(notificationsMount);
 
     const pageContent = document.createElement('div');
@@ -69,6 +72,7 @@ import { openCommandPalette } from './components/command-palette.js';
     pageContent.className = 'flex flex-col flex-1';
     appEl.appendChild(pageContent);
 
+    _publishScrollbarWidth();
     initRouter(pageContent);
     _traceLayout();
     _maybeRedirectFirstRun();
@@ -86,6 +90,14 @@ import { openCommandPalette } from './components/command-palette.js';
   _registerServiceWorker();
 })();
 
+
+function _publishScrollbarWidth() {
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:absolute;visibility:hidden;width:100px;overflow-y:scroll';
+  document.body.appendChild(probe);
+  document.documentElement.style.setProperty('--scrollbar-w', `${probe.offsetWidth - probe.clientWidth}px`);
+  probe.remove();
+}
 
 async function _maybeRedirectFirstRun() {
   if (!hasPermission('admin:manage')) return;
@@ -212,7 +224,7 @@ function _renderDesktopNav(el) {
 
   el.querySelector('#nav-logout')?.addEventListener('click', async () => {
     try { await logout(); } catch { }
-    navigate('/login');
+    window.location.assign('/login');
   });
 
   _rebuildSidebarLinks(el);
@@ -320,7 +332,7 @@ function _renderBottomNav(el) {
     { href: '/',         icon: iconBookOpen, label: t('nav.library'), perm: 'library:view' },
     { href: '/sources',  icon: iconCube,     label: t('nav.sources'), perm: 'source:browse', matchPrefix: '/source' },
     { href: '/search',   icon: iconSearch,   label: t('nav.search'),  perm: 'source:browse' },
-    { href: '/updates',  icon: iconBell,     label: t('nav.updates'), perm: 'library:view' },
+    { href: '/updates',  icon: iconUpdates,  label: t('nav.updates'), perm: 'library:view' },
   ].filter(tab => !tab.perm || hasPermission(tab.perm));
 
   const moreItems = [
@@ -343,7 +355,6 @@ function _renderBottomNav(el) {
     const a = document.createElement('a');
     a.href = tab.href;
     a.className = _tabClass;
-    a.setAttribute('aria-label', tab.label);
     if (tab.matchPrefix) a.dataset.matchPrefix = tab.matchPrefix;
     a.innerHTML = `<span class="icon-md">${tab.icon}</span><span>${tab.label}</span>`;
     inner.appendChild(a);
@@ -426,13 +437,13 @@ function _handleServerRestart() {
 
   const banner = document.createElement('div');
   banner.id = 'restart-banner';
-  banner.className = 'fixed top-0 right-0 md:left-sidebar z-20 flex items-center gap-3 px-6 py-3 bg-warn/10 border-b border-warn/30 text-sm text-warn';
+  banner.className = 'flex items-center gap-3 px-4 py-2 border-b border-warn/30 bg-warn/10 text-sm text-warn';
   banner.innerHTML = `
     <span aria-hidden="true" class="shrink-0 icon-sm">${iconWarning}</span>
     <span class="flex-1">${t('restart.banner.message')}</span>
     <button id="restart-reload-btn" class="btn-primary btn-sm ml-auto">${t('restart.banner.reload')}</button>
   `;
-  document.body.prepend(banner);
+  mountNotice(banner);
 
   document.getElementById('restart-reload-btn')?.addEventListener('click', async function () {
     this.disabled = true;
@@ -466,9 +477,9 @@ function _mountConnectionBanner() {
       _graceTimer = null;
       _banner = document.createElement('div');
       _banner.id = 'sse-disconnect-banner';
-      _banner.className = 'fixed top-0 right-0 md:left-sidebar z-20 flex items-center gap-3 px-6 py-2.5 bg-surface-3 border-b border-border text-sm text-text-muted';
+      _banner.className = 'flex items-center gap-3 px-4 py-2 border-b border-border bg-surface-3 text-sm text-text-muted';
       _banner.innerHTML = `<span class="flex-1">${t('sse.disconnected')}</span>`;
-      document.body.prepend(_banner);
+      mountNotice(_banner);
     }, GRACE_MS);
   });
 
@@ -524,7 +535,7 @@ function _traceLayout() {
     queued = true;
     requestAnimationFrame(() => { queued = false; render(); });
   };
-  document.getElementById('page-content')?.addEventListener('scroll', onScroll, { passive: true });
+  document.addEventListener('scroll', onScroll, { passive: true, capture: true });
   window.visualViewport?.addEventListener('resize', onScroll);
   window.addEventListener('resize', onScroll);
 }
@@ -551,9 +562,8 @@ function _registerServiceWorker() {
 /**
  * If public_instance mode is active and the current user is admin but hasn't enabled TOTP,
  * show a persistent security notice banner below the app header.
- * @param {HTMLElement} appEl
  */
-async function _maybeShowSecurityBanner(appEl) {
+async function _maybeShowSecurityBanner() {
   try {
     const features = await getFeatures();
     if (!features?.public_instance) return;
@@ -569,13 +579,7 @@ async function _maybeShowSecurityBanner(appEl) {
       <span class="text-text flex-1">${t('security_banner.message')}</span>
       <a href="/settings?section=security" class="text-accent underline shrink-0">${t('security_banner.action')}</a>
     `;
-    // Insert after the app-header element
-    const header = appEl.querySelector('header');
-    if (header?.nextSibling) {
-      appEl.insertBefore(banner, header.nextSibling);
-    } else {
-      appEl.appendChild(banner);
-    }
+    mountNotice(banner);
   } catch { }
 }
 
@@ -639,12 +643,12 @@ function _showSwUpdateBanner(incoming) {
 
   const banner = document.createElement('div');
   banner.id = 'sw-update-banner';
-  banner.className = 'fixed top-0 right-0 md:left-sidebar z-20 flex items-center gap-3 px-6 py-3 bg-surface-3 border-b border-border text-sm text-text';
+  banner.className = 'flex items-center gap-3 px-4 py-2 border-b border-border bg-surface-3 text-sm text-text';
   banner.innerHTML = `
     <span class="flex-1">${t('sw_update.message')}</span>
     <button class="btn-primary btn-sm ml-auto" id="sw-update-reload">${t('sw_update.action')}</button>
   `;
-  document.body.prepend(banner);
+  mountNotice(banner);
 
   document.getElementById('sw-update-reload')?.addEventListener('click', () => {
     incoming.postMessage({ type: 'SKIP_WAITING' });

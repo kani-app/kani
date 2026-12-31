@@ -107,7 +107,7 @@ Prerequisites: Rust stable, `wasm32-unknown-unknown` target,
 ```bash
 cargo run -p kani-cli -- setup        # fetch JS vendors, Tailwind CLI, and configure git hooks
 cargo build --release                 # build the server binary
-cargo run -p kani-cli -- build --all  # compile WASM extensions
+cargo run -p kani-cli -- build --dev  # compile the development extensions
 ./target/release/kani-web
 ```
 

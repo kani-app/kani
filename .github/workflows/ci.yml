@@ -134,7 +134,9 @@ jobs:
         run: cargo fmt --check
 
       - name: Clippy
-        run: cargo clippy --locked --no-deps -- -D warnings
+        run: |
+          cargo clippy --locked --no-deps -- -D warnings
+          cargo clippy --locked --no-deps -p kani-shared-test -- -D warnings
 
       # Reads test sources only, so it belongs with the Rust checks but needs no build.
       - name: Endpoint tests assert more than a status code

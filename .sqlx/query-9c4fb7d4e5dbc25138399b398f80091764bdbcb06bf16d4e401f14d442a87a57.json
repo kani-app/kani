@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n                 (SELECT COUNT(*) FROM new_chapters WHERE user_id = ?1 AND manga_id IN (\n                     SELECT manga_id FROM followed_series WHERE user_id = ?1))\n                   AS \"new_chapters!: i64\",\n                 (SELECT COUNT(*) FROM chapters c JOIN manga m ON m.id = c.manga_id\n                  WHERE c.upgrade_available IS NOT NULL AND m.deleted_at IS NULL)\n                   AS \"upgrades!: i64\",\n                 (SELECT COUNT(*) FROM chapters c JOIN manga m ON m.id = c.manga_id\n                  WHERE c.download_error IS NOT NULL AND c.download_status = 0\n                    AND m.deleted_at IS NULL)\n                   AS \"failed_downloads!: i64\",\n                 (SELECT COUNT(*) FROM series_checks k JOIN manga m ON m.id = k.manga_id\n                  WHERE k.outcome IN ('failed', 'skipped') AND m.deleted_at IS NULL)\n                   AS \"unchecked_series!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "new_chapters!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "upgrades!: i64",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "failed_downloads!: i64",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "unchecked_series!: i64",
+        "ordinal": 3,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9c4fb7d4e5dbc25138399b398f80091764bdbcb06bf16d4e401f14d442a87a57"
+}

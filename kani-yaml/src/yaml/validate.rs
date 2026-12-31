@@ -1491,13 +1491,38 @@ fn parse_dsl(dsl: &str, field_path: &str) -> Result<Expr, Vec<YamlError>> {
             errors,
         }]
     })?;
-    crate::dsl::check_receivers(&parse_ast.to_arena()?).map_err(|e| {
+    let arena = parse_ast
+        .to_arena()
+        .map_err(|errors| in_field(errors, dsl, field_path))?;
+    crate::dsl::check_receivers(&arena).map_err(|e| {
         vec![YamlError::Validation(format!(
             "{field_path}: {e} in {dsl:?}"
         ))]
     })?;
-    parse_ast.try_into()
+    parse_ast
+        .try_into()
+        .map_err(|errors| in_field(errors, dsl, field_path))
 }
+
+fn in_field(errors: Vec<YamlError>, dsl: &str, field_path: &str) -> Vec<YamlError> {
+    errors
+        .into_iter()
+        .map(|error| match error {
+            YamlError::DslConversion { message, span } => YamlError::DslParse {
+                field_path: field_path.to_string(),
+                expression: dsl.to_string(),
+                errors: vec![crate::dsl::DslParseError {
+                    kind: crate::dsl::DslParseErrorKind::Unsupported,
+                    message,
+                    span,
+                    help: None,
+                }],
+            },
+            other => other,
+        })
+        .collect()
+}
+
 /// Detects `"$varname$"` — a DSL string literal wrapping a dollar-fenced identifier.
 /// These are emitted as direct function-arg passthroughs rather than blueprint fields.
 fn extract_fn_arg_literal(dsl: &str) -> Option<String> {

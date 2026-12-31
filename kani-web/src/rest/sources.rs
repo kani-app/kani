@@ -147,8 +147,22 @@ pub(super) struct SourceListQuery {
 pub(super) async fn get_sources_health(
     _: AuthGuard<crate::permissions::guards::SourceBrowse>,
     State(svc): State<Arc<dyn SourceDomain>>,
+    granted: super::Granted,
 ) -> Result<impl IntoResponse, AppError> {
-    Ok(Json(svc.get_source_health().await?))
+    let mut rows = svc.get_source_health().await?;
+    if !granted
+        .allows(crate::permissions::Permission::Source(
+            crate::permissions::Source::Install,
+        ))
+        .await
+    {
+        for row in &mut rows {
+            if matches!(row.last_error_kind.as_deref(), Some("internal" | "unknown")) {
+                row.last_error_message = None;
+            }
+        }
+    }
+    Ok(Json(rows))
 }
 
 #[utoipa::path(
@@ -819,15 +833,16 @@ pub(super) async fn get_source_manga_url(
         ("force" = Option<bool>, Query, description = "Force add even if already in library"),
     ),
     responses(
-        (status = 200, description = "Manga saved to library; returns db_id"),
+        (status = 200, description = "Manga saved to library; returns db_id, and last_check when its chapters could not be fetched"),
         (status = 401, description = "Not authenticated"),
         (status = 403, description = "Insufficient permissions"),
+        (status = 409, description = "A similar series is in the library, or this one is in the trash"),
     ),
     security(("session" = [])),
     tag = "sources"
 )]
 pub(super) async fn save_to_library(
-    _: AuthGuard<crate::permissions::guards::LibraryAdd>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::LibraryAdd>,
     State(state): State<AppState>,
     Path((id, manga_id)): Path<(i64, String)>,
     Query(q): Query<SaveToLibraryQuery>,
@@ -835,7 +850,11 @@ pub(super) async fn save_to_library(
     let manga_row_id = state
         .save_to_library(id, &manga_id, q.force.unwrap_or(false))
         .await?;
-    Ok(Json(json!({ "db_id": manga_row_id })))
+    state
+        .set_manga_followed(user.id, manga_row_id, true)
+        .await?;
+    let check = state.last_check(manga_row_id).await?;
+    Ok(Json(json!({ "db_id": manga_row_id, "last_check": check })))
 }
 
 #[utoipa::path(
@@ -1003,6 +1022,13 @@ pub(super) async fn get_source_filters(
     Ok(Json(filter_list))
 }
 
+#[derive(serde::Serialize)]
+struct DescribedPreference {
+    #[serde(flatten)]
+    spec: kani_core::PreferenceSpec,
+    editable: bool,
+}
+
 #[utoipa::path(
     get, path = "/rest/sources/{id}/preference_schema",
     params(("id" = i64, Path, description = "Source ID")),
@@ -1016,11 +1042,21 @@ pub(super) async fn get_source_filters(
 )]
 pub(super) async fn get_pref_schema(
     _: AuthGuard<crate::permissions::guards::SourceConfigure>,
+    granted: super::Granted,
     State(svc): State<Arc<dyn SourceDomain>>,
     Path(source_id): Path<i64>,
 ) -> Result<impl IntoResponse, AppError> {
     let schema = svc.get_source_pref_schema(source_id).await?;
-    Ok(Json(schema))
+    let may_set_login = granted.allows(may_install()).await;
+    let described: Vec<DescribedPreference> = schema
+        .iter()
+        .map(|spec| DescribedPreference {
+            editable: may_set_login
+                || !kani_app::service::preferences::belongs_to_login(&schema, &spec.key),
+            spec: spec.clone(),
+        })
+        .collect();
+    Ok(Json(described))
 }
 
 #[utoipa::path(
@@ -1039,13 +1075,26 @@ pub(super) async fn get_source_preferences(
     State(svc): State<Arc<dyn SourceDomain>>,
     Path(source_id): Path<i64>,
 ) -> Result<impl IntoResponse, AppError> {
-    let rows = svc
-        .get_all_preferences(source_id)
-        .await?
-        .into_iter()
-        .map(|(k, v)| json!({ "key": k, "value": v }))
-        .collect::<Vec<_>>();
-    Ok(Json(rows))
+    Ok(Json(svc.preference_values(source_id).await?))
+}
+
+fn may_install() -> crate::permissions::Permission {
+    crate::permissions::Permission::Source(crate::permissions::Source::Install)
+}
+
+async fn require_preference_access(
+    granted: &super::Granted,
+    svc: &dyn SourceDomain,
+    source_id: i64,
+    key: &str,
+) -> Result<(), AppError> {
+    if svc.preference_belongs_to_login(source_id, key).await && !granted.allows(may_install()).await
+    {
+        return Err(AppError::Forbidden(
+            "Only people who may install sources can change a source's login".into(),
+        ));
+    }
+    Ok(())
 }
 
 #[utoipa::path(
@@ -1065,10 +1114,12 @@ pub(super) async fn get_source_preferences(
 )]
 pub(super) async fn set_source_preference(
     _: AuthGuard<crate::permissions::guards::SourceConfigure>,
+    granted: super::Granted,
     State(svc): State<Arc<dyn SourceDomain>>,
     Path((source_id, key)): Path<(i64, String)>,
     Json(body): Json<SetPreferenceRequest>,
 ) -> Result<impl IntoResponse, AppError> {
+    require_preference_access(&granted, svc.as_ref(), source_id, &key).await?;
     svc.set_preference(source_id, &key, &body.value).await?;
     Ok(Json(json!({})))
 }
@@ -1090,10 +1141,12 @@ pub(super) async fn set_source_preference(
 )]
 pub(super) async fn append_pref_list_item(
     _: AuthGuard<crate::permissions::guards::SourceConfigure>,
+    granted: super::Granted,
     State(svc): State<Arc<dyn SourceDomain>>,
     Path((source_id, key)): Path<(i64, String)>,
     Json(body): Json<ListItemRequest>,
 ) -> Result<impl IntoResponse, AppError> {
+    require_preference_access(&granted, svc.as_ref(), source_id, &key).await?;
     svc.append_pref_list_item(source_id, &key, body.item)
         .await?;
     Ok(Json(json!({})))
@@ -1116,10 +1169,12 @@ pub(super) async fn append_pref_list_item(
 )]
 pub(super) async fn remove_pref_list_item(
     _: AuthGuard<crate::permissions::guards::SourceConfigure>,
+    granted: super::Granted,
     State(svc): State<Arc<dyn SourceDomain>>,
     Path((source_id, key)): Path<(i64, String)>,
     Json(body): Json<ListItemRequest>,
 ) -> Result<impl IntoResponse, AppError> {
+    require_preference_access(&granted, svc.as_ref(), source_id, &key).await?;
     svc.remove_pref_list_item(source_id, &key, &body.item)
         .await?;
     Ok(Json(json!({})))
@@ -1142,10 +1197,12 @@ pub(super) async fn remove_pref_list_item(
 )]
 pub(super) async fn toggle_pref_select_item(
     _: AuthGuard<crate::permissions::guards::SourceConfigure>,
+    granted: super::Granted,
     State(svc): State<Arc<dyn SourceDomain>>,
     Path((source_id, key)): Path<(i64, String)>,
     Json(body): Json<ToggleSelectRequest>,
 ) -> Result<impl IntoResponse, AppError> {
+    require_preference_access(&granted, svc.as_ref(), source_id, &key).await?;
     svc.toggle_pref_select_item(source_id, &key, body.item, body.selected)
         .await?;
     Ok(Json(json!({})))
@@ -1550,10 +1607,13 @@ mod tests {
         ) -> kani_app::error::Result<kani_core::WitFilterList> {
             unimplemented!()
         }
-        async fn get_all_preferences(
+        async fn preference_values(
             &self,
             _: i64,
-        ) -> kani_app::error::Result<Vec<(String, String)>> {
+        ) -> kani_app::error::Result<Vec<kani_app::service::preferences::PreferenceValue>> {
+            unimplemented!()
+        }
+        async fn preference_belongs_to_login(&self, _: i64, _: &str) -> bool {
             unimplemented!()
         }
         async fn set_preference(&self, _: i64, _: &str, _: &str) -> kani_app::error::Result<()> {

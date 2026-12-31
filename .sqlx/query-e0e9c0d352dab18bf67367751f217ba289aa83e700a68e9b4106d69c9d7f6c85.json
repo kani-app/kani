@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT note FROM user_manga_notes WHERE user_id = ? AND manga_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "note",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e0e9c0d352dab18bf67367751f217ba289aa83e700a68e9b4106d69c9d7f6c85"
+}

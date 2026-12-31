@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::SourceFailure;
 use crate::ids::UserId;
 use crate::models::SourceHealthRow;
 
@@ -133,6 +134,11 @@ impl AppService {
         id: i64,
         concurrency: Option<i64>,
     ) -> Result<()> {
+        if concurrency.is_some_and(|limit| !(1..=16).contains(&limit)) {
+            return Err(ServiceError::Validation(
+                "The download limit must be 1-16".into(),
+            ));
+        }
         sqlx::query!(
             "UPDATE sources SET download_concurrency = ? WHERE id = ? AND deleted_at IS NULL",
             concurrency,
@@ -197,6 +203,7 @@ impl AppService {
         .await?;
         tx.commit().await?;
 
+        self.source_clients.remove(&id);
         self.job_manager.forget_source(id);
         crate::cache::invalidate_extension_cache(self.ext_cache.as_ref(), &row.name, id).await;
         let profile_dir = kani_core::v8_process::profile_dir_for(&row.name);
@@ -324,19 +331,11 @@ impl AppService {
             .get_backend(id)
             .ok_or_else(|| ServiceError::NotFound(format!("Source {id} not found")))?;
 
-        let t0 = std::time::Instant::now();
-        let result = backend.get_metadata().await;
-        let elapsed = t0.elapsed().as_millis() as u64;
-        match result {
-            Ok(r) => {
-                self.record_source_success(id, elapsed).await;
-                Ok(r)
-            }
-            Err(e) => {
-                self.record_source_error(id).await;
-                Err(ServiceError::Core(e))
-            }
+        let result = backend.get_metadata().await.map_err(ServiceError::Core);
+        if let Err(e) = &result {
+            self.record_source_failure(id, "metadata", e).await;
         }
+        result
     }
 
     /// Fills in the filter defaults an extension declares but the caller left
@@ -399,6 +398,7 @@ impl AppService {
             .filter(|s| !s.is_empty())
             .and_then(|s| serde_json::from_str(s).ok())
             .unwrap_or_default();
+        let unfiltered = page == 1 && active_filters.is_empty();
         let active_filters = self.with_filter_defaults(id, active_filters).await;
         let sources = self.sources.clone();
         let svc = self.clone();
@@ -413,15 +413,20 @@ impl AppService {
                     let result = backend
                         .get_popular_manga(page, page_size, &active_filters)
                         .await?;
-                    serde_json::to_string(&result)
-                        .map_err(|e| ServiceError::Core(kani_core::Error::Json(e)))
+                    let answer = serde_json::to_string(&result)
+                        .map_err(|e| ServiceError::Core(kani_core::Error::Json(e)))?;
+                    if unfiltered && result.manga.is_empty() {
+                        return Err(ServiceError::NothingMatched(answer));
+                    }
+                    Ok(answer)
                 }
                 .await;
-                svc.record_source_call(id, started, &outcome).await;
+                svc.record_source_call(id, "popular", started, &outcome)
+                    .await;
                 outcome
             })
             .await
-            .map_err(unwrap_cache_err)
+            .or_else(uncached_answer)
     }
 
     pub async fn search_manga(
@@ -439,6 +444,7 @@ impl AppService {
             .filter(|s| !s.is_empty())
             .and_then(|s| serde_json::from_str(s).ok())
             .unwrap_or_default();
+        let unfiltered = page == 1 && query.trim().is_empty() && active_filters.is_empty();
         let active_filters = self.with_filter_defaults(id, active_filters).await;
         let sources = self.sources.clone();
         let svc = self.clone();
@@ -453,15 +459,20 @@ impl AppService {
                     let result = backend
                         .search_manga(&q, page, page_size, &active_filters)
                         .await?;
-                    serde_json::to_string(&result)
-                        .map_err(|e| ServiceError::Core(kani_core::Error::Json(e)))
+                    let answer = serde_json::to_string(&result)
+                        .map_err(|e| ServiceError::Core(kani_core::Error::Json(e)))?;
+                    if unfiltered && result.manga.is_empty() {
+                        return Err(ServiceError::NothingMatched(answer));
+                    }
+                    Ok(answer)
                 }
                 .await;
-                svc.record_source_call(id, started, &outcome).await;
+                svc.record_source_call(id, "search", started, &outcome)
+                    .await;
                 outcome
             })
             .await
-            .map_err(unwrap_cache_err)
+            .or_else(uncached_answer)
     }
 
     pub async fn get_filter_list(&self, id: i64) -> Result<kani_core::WitFilterList> {
@@ -474,8 +485,9 @@ impl AppService {
             match backend.get_filter_list_with_options().await {
                 Ok(pair) => pair,
                 Err(e) => {
-                    self.record_source_error(id).await;
-                    return Err(ServiceError::Core(e));
+                    let e = ServiceError::Core(e);
+                    self.record_source_failure(id, "filters", &e).await;
+                    return Err(e);
                 }
             };
         if let Ok(defs) = kani_shared::serde_json::from_str::<Vec<kani_shared::FilterFetchDef>>(
@@ -567,7 +579,8 @@ impl AppService {
                         .map_err(|e| ServiceError::Core(kani_core::Error::Json(e)))
                 }
                 .await;
-                svc.record_source_call(id, started, &outcome).await;
+                svc.record_source_call(id, "details", started, &outcome)
+                    .await;
                 outcome
             })
             .await
@@ -593,7 +606,7 @@ impl AppService {
                         .map_err(|e| ServiceError::Core(kani_core::Error::Json(e)))
                 }
                 .await;
-                svc.record_source_call(id, started, &outcome).await;
+                svc.record_source_call(id, "pages", started, &outcome).await;
                 outcome
             })
             .await
@@ -630,16 +643,25 @@ impl AppService {
                         let result = backend
                             .get_chapter_list(&manga_id_d, page, Some(page_size), sort)
                             .await?;
-                        serde_json::to_string(&result)
-                            .map_err(|e| ServiceError::Core(kani_core::Error::Json(e)))
+                        let answer = serde_json::to_string(&result)
+                            .map_err(|e| ServiceError::Core(kani_core::Error::Json(e)))?;
+                        if page == 1 && result.chapters.is_empty() {
+                            return Err(ServiceError::NothingMatched(answer));
+                        }
+                        Ok(answer)
                     }
                     .await;
-                    svc.record_source_call(id, started, &outcome).await;
+                    if !matches!(outcome, Err(ServiceError::NothingMatched(_)))
+                        || svc.has_listed_chapters(id, &manga_id_d).await
+                    {
+                        svc.record_source_call(id, "chapters", started, &outcome)
+                            .await;
+                    }
                     outcome
                 },
             )
             .await
-            .map_err(unwrap_cache_err)
+            .or_else(uncached_answer)
     }
 
     pub async fn get_chapter_sort_list(
@@ -736,11 +758,14 @@ impl AppService {
                     {
                         Ok(r) => r,
                         Err(_) => {
-                            state.record_source_error(source_id).await;
-                            Err(ServiceError::Internal(format!(
+                            let late = ServiceError::Internal(format!(
                                 "Source {source_id} did not answer within {}s",
                                 per_source_timeout.as_secs()
-                            )))
+                            ));
+                            state
+                                .record_source_failure(source_id, "search", &late)
+                                .await;
+                            Err(late)
                         }
                     };
                     (source_id, source_name, result)
@@ -798,7 +823,11 @@ impl AppService {
                 sh.last_success_at,
                 sh.last_error_at,
                 COALESCE(sh.consecutive_error_count, 0) AS consecutive_error_count,
-                sh.avg_response_ms
+                sh.avg_response_ms,
+                sh.last_error_operation,
+                sh.last_error_kind,
+                sh.last_error_message,
+                sh.last_error_address
             FROM sources s
             LEFT JOIN source_health sh ON sh.source_id = s.id
             WHERE s.deleted_at IS NULL
@@ -812,19 +841,37 @@ impl AppService {
     /// Records health for a call whose result we already have.
     ///
     /// All source operations must report through this path to keep health complete.
-    pub(crate) async fn record_source_call<T, E>(
+    /// Records health for a call whose result we already have.
+    ///
+    /// All source operations must report through this path to keep health complete.
+    pub(crate) async fn record_source_call<T>(
         &self,
         source_id: i64,
+        operation: &str,
         started: std::time::Instant,
-        result: &std::result::Result<T, E>,
+        result: &Result<T>,
     ) {
         match result {
             Ok(_) => {
                 self.record_source_success(source_id, started.elapsed().as_millis() as u64)
                     .await
             }
-            Err(_) => self.record_source_error(source_id).await,
+            Err(e) => self.record_source_failure(source_id, operation, e).await,
         }
+    }
+
+    async fn has_listed_chapters(&self, source_id: i64, source_manga_id: &str) -> bool {
+        sqlx::query_scalar!(
+            r#"SELECT EXISTS(
+                   SELECT 1 FROM manga m JOIN chapters c ON c.manga_id = m.id
+                   WHERE m.source_id = ? AND m.source_manga_id = ? AND m.chapters_listed
+                     AND m.deleted_at IS NULL) AS "had!: bool""#,
+            source_id,
+            source_manga_id
+        )
+        .fetch_one(&self.db_read)
+        .await
+        .unwrap_or(false)
     }
 
     pub(crate) async fn record_source_success(&self, source_id: i64, elapsed_ms: u64) {
@@ -846,15 +893,35 @@ impl AppService {
         .await;
     }
 
-    pub(crate) async fn record_source_error(&self, source_id: i64) {
-        let _ = sqlx::query(
-            r#"INSERT INTO source_health (source_id, last_error_at, consecutive_error_count)
-               VALUES (?, datetime('now'), 1)
-               ON CONFLICT(source_id) DO UPDATE SET
-                 last_error_at = datetime('now'),
-                 consecutive_error_count = consecutive_error_count + 1"#,
+    pub(crate) async fn record_source_failure(
+        &self,
+        source_id: i64,
+        operation: &str,
+        error: &ServiceError,
+    ) {
+        let SourceFailure {
+            kind,
+            message,
+            address,
+        } = error.source_failure();
+        let message = message.map(|m| m.chars().take(500).collect::<String>());
+        let _ = sqlx::query!(
+            "INSERT INTO source_health (source_id, last_error_at, consecutive_error_count, \
+                 last_error_operation, last_error_kind, last_error_message, last_error_address) \
+             VALUES (?, datetime('now'), 1, ?, ?, ?, ?) \
+             ON CONFLICT(source_id) DO UPDATE SET \
+                 last_error_at = excluded.last_error_at, \
+                 consecutive_error_count = consecutive_error_count + 1, \
+                 last_error_operation = excluded.last_error_operation, \
+                 last_error_kind = excluded.last_error_kind, \
+                 last_error_message = excluded.last_error_message, \
+                 last_error_address = excluded.last_error_address",
+            source_id,
+            operation,
+            kind,
+            message,
+            address
         )
-        .bind(source_id)
         .execute(&self.db)
         .await;
     }

@@ -118,7 +118,7 @@ impl SourceGoneView {
             task.abort();
         }
 
-        let scan = svc.scan_all_manga().await.unwrap();
+        let scan = svc.scan_all_manga(None).await.unwrap();
         let queued: String = sqlx::query_scalar("SELECT description FROM jobs WHERE id = ?")
             .bind(scan.to_string())
             .fetch_one(&svc.db)
@@ -132,8 +132,8 @@ impl SourceGoneView {
             in_orphaned_list: orphaned.iter().any(|m| m.id == manga.0),
             skipped_by_refresh_all: !refreshed.contains(&manga),
             skipped_by_scan_all: match queued.as_str() {
-                "Scan library (0 manga)" => true,
-                "Scan library (1 manga)" => false,
+                "Scan (0 series)" => true,
+                "Scan (1 series)" => false,
                 other => panic!("unexpected scan description: {other}"),
             },
         }
@@ -171,4 +171,23 @@ pub async fn start_in(data_dir: &std::path::Path) -> kani_app::service::AppServi
     }
     drop(svc);
     kani_app::service::AppService::new(data_dir).await.unwrap()
+}
+
+pub async fn wait_for_job(svc: &kani_app::service::AppService, id: uuid::Uuid) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+    while svc.job_manager.status(id).await.unwrap().status != "completed" {
+        assert!(tokio::time::Instant::now() < deadline, "job {id} never ran");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+pub async fn run_scheduled_scan(svc: &kani_app::service::AppService) {
+    let job = svc.scan_due_series().await.unwrap();
+    wait_for_job(svc, job).await;
+}
+
+pub async fn service_with_user() -> kani_app::service::AppService {
+    let svc = test_service().await;
+    insert_user(&svc.db, "owner").await;
+    svc
 }

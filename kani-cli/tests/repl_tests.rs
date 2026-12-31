@@ -97,7 +97,8 @@ fn replay_matches_expected() {
 /// shape, and the pagination offset all have to appear.
 #[test]
 fn resolve_builds_the_request_the_host_would_send() {
-    let (ext, ep) = test_cmd::load_endpoint(&fixture("resolve-request.yaml"), "popular").unwrap();
+    let (ext, ep, _) =
+        test_cmd::load_endpoint(&fixture("resolve-request.yaml"), "popular").unwrap();
     let inputs = resolve::Inputs {
         args: vec!["page=3".to_string()],
         filters: vec!["tags=action,drama".to_string()],
@@ -113,7 +114,8 @@ fn resolve_builds_the_request_the_host_would_send() {
 
 #[test]
 fn resolve_applies_declared_filter_defaults_without_overrides() {
-    let (ext, ep) = test_cmd::load_endpoint(&fixture("resolve-request.yaml"), "popular").unwrap();
+    let (ext, ep, _) =
+        test_cmd::load_endpoint(&fixture("resolve-request.yaml"), "popular").unwrap();
     let resolved = resolve::resolve(&ext, &ep, "popular", &resolve::Inputs::default()).unwrap();
 
     let rating: Vec<_> = resolved
@@ -131,7 +133,7 @@ fn resolve_applies_declared_filter_defaults_without_overrides() {
 }
 
 fn resolved(endpoint: &str, args: &[&str], prefs: &[&str]) -> resolve::ResolvedRequest {
-    let (ext, ep) = test_cmd::load_endpoint(&fixture("resolve-inputs.yaml"), endpoint).unwrap();
+    let (ext, ep, _) = test_cmd::load_endpoint(&fixture("resolve-inputs.yaml"), endpoint).unwrap();
     let inputs = resolve::Inputs {
         args: args.iter().map(|a| a.to_string()).collect(),
         prefs: prefs.iter().map(|p| p.to_string()).collect(),
@@ -196,7 +198,7 @@ fn resolve_renders_the_request_body() {
 
 #[test]
 fn resolve_refuses_a_preference_the_source_does_not_declare() {
-    let (ext, ep) = test_cmd::load_endpoint(&fixture("resolve-inputs.yaml"), "popular").unwrap();
+    let (ext, ep, _) = test_cmd::load_endpoint(&fixture("resolve-inputs.yaml"), "popular").unwrap();
     let inputs = resolve::Inputs {
         prefs: vec!["timefram=daily".to_string()],
         ..Default::default()

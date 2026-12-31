@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE chapters SET source_chapter_id = 'moved-' || id WHERE manga_id = ? AND source_chapter_id IN (SELECT value FROM json_each(?))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "e27e6126ada847a48cec437f14a45f82720f39776075ea2c4bea834aeab9226a"
+}

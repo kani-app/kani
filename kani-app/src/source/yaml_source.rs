@@ -539,6 +539,7 @@ impl YamlSource {
                 })?;
             state.allowed_host.allows_host(&host).map_err(invalid)?;
             budget.charge_request().map_err(invalid)?;
+            budget.note_address(&page_url);
 
             let payload = kani_core::v8_process::capture_page_payload_resilient(
                 &self.v8_process,
@@ -639,7 +640,9 @@ impl YamlSource {
                     return Err(Error::BudgetExceeded(e));
                 }
                 let Some(target) = e.strip_prefix("__refresh_auth__:") else {
-                    return Err(Error::Extension(classify_eval_error(e)));
+                    let mut failure = classify_eval_error(e);
+                    failure.source_url = budget.last_address();
+                    return Err(Error::Extension(failure));
                 };
                 if target == endpoint_name || active.iter().any(|a| a == target) {
                     let chain: Vec<&str> = active
@@ -823,6 +826,14 @@ impl YamlSource {
     }
 
     pub async fn get_source_url(&self, manga_id: &str) -> Result<String> {
+        if self.config.get_url.is_none() {
+            return Err(Error::Extension(
+                kani_shared::extension::ExtensionError::content_unavailable(
+                    "This extension has no `get_url`, so its series have no web address."
+                        .to_string(),
+                ),
+            ));
+        }
         kani_yaml::source_url(&self.config, manga_id)
             .map_err(|e| Error::Extension(kani_shared::extension::ExtensionError::parse(e)))
     }

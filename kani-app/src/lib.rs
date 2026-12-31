@@ -12,6 +12,7 @@ pub mod images;
 pub mod install_gating;
 pub mod jobs;
 pub mod models;
+pub mod patch;
 pub mod permissions;
 pub mod service;
 pub mod source;

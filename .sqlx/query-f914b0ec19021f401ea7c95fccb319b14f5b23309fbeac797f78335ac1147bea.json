@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH read_numbers AS (\n                   SELECT c.chapter_number FROM chapters c\n                   JOIN user_chapter_tracking t ON t.chapter_id = c.id\n                   WHERE c.manga_id = ?2 AND t.user_id = ?1 AND t.is_read)\n               SELECT COUNT(DISTINCT chapter_number) AS \"chapters!: i64\",\n                      COUNT(DISTINCT CASE WHEN chapter_number IN (SELECT chapter_number FROM read_numbers)\n                                          THEN chapter_number END) AS \"read!: i64\",\n                      COUNT(DISTINCT CASE WHEN download_status = 2 THEN chapter_number END)\n                          AS \"downloaded!: i64\"\n               FROM chapters WHERE manga_id = ?2 AND NOT is_orphaned",
+  "describe": {
+    "columns": [
+      {
+        "name": "chapters!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "read!: i64",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "downloaded!: i64",
+        "ordinal": 2,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f914b0ec19021f401ea7c95fccb319b14f5b23309fbeac797f78335ac1147bea"
+}

@@ -33,7 +33,7 @@ cargo clippy -- -D warnings
 # Build a WASM extension:
 cargo run -p kani-cli -- build kani-example
 cargo run -p kani-cli -- build kani-<source> --ext-dir ../kani-extensions
-cargo run -p kani-cli -- build --all
+cargo run -p kani-cli -- build --all --ext-dir ../kani-extensions
 ```
 
 See the developer documentation for [local development](docs/docs/developer/local-dev.md) and

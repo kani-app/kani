@@ -164,6 +164,9 @@ pub enum AppError {
     #[error("Possible duplicate")]
     PossibleDuplicate(Vec<kani_app::SimilarMangaHit>),
 
+    #[error("{title} is in the trash")]
+    InTrash { manga_id: i64, title: String },
+
     #[error("{message}")]
     AuthorChanged {
         message: String,
@@ -192,6 +195,7 @@ impl AppError {
             Self::SourceDisabled(_) => "source_disabled",
             Self::EmailError(_) => "email_error",
             Self::AuthorChanged { .. } => "author_changed",
+            Self::InTrash { .. } => "in_trash",
             _ => "internal_error",
         }
     }
@@ -365,6 +369,17 @@ impl IntoResponse for AppError {
                 }));
                 return (StatusCode::CONFLICT, body).into_response();
             }
+            Self::InTrash { manga_id, title } => {
+                let body = Json(json!({
+                    "error": self.to_string(),
+                    "code": self.error_code(),
+                    "hint": null,
+                    "status": "in_trash",
+                    "manga_id": manga_id,
+                    "title": title,
+                }));
+                return (StatusCode::CONFLICT, body).into_response();
+            }
             Self::AuthorChanged {
                 message,
                 source_name,
@@ -419,6 +434,9 @@ impl From<kani_app::ServiceError> for AppError {
             kani_app::ServiceError::NotFound(s) => Self::NotFound(s),
             kani_app::ServiceError::SourceDisabled(id) => Self::SourceDisabled(id),
             kani_app::ServiceError::Conflict(s) => Self::Conflict(s),
+            e @ (kani_app::ServiceError::SourceUnavailable { .. }
+            | kani_app::ServiceError::NoChaptersListed
+            | kani_app::ServiceError::NothingMatched(_)) => Self::Conflict(e.to_string()),
             kani_app::ServiceError::Forbidden(s) => Self::Forbidden(s),
             kani_app::ServiceError::Internal(s) => Self::InternalServerError(s),
             kani_app::ServiceError::Validation(s) => Self::ValidationError(s),
@@ -440,6 +458,9 @@ impl From<kani_app::ServiceError> for AppError {
             kani_app::ServiceError::TryFromInt(e) => Self::TryFromIntError(e),
             kani_app::ServiceError::RequestError(e) => Self::RequestError(e),
             kani_app::ServiceError::PossibleDuplicate(hits) => Self::PossibleDuplicate(hits),
+            kani_app::ServiceError::InTrash { manga_id, title } => {
+                Self::InTrash { manga_id, title }
+            }
             kani_app::ServiceError::AuthorChanged {
                 ref source_name,
                 ref current,

@@ -1,6 +1,7 @@
 //! Server-specific models (database entities and API request/response types).
 
 use kani_app::ids::{ChapterId, MangaId};
+use kani_app::patch::Patch;
 use serde::Deserialize;
 
 fn validate_https_url(value: &str, _: &()) -> garde::Result {
@@ -59,12 +60,24 @@ pub(crate) struct RefreshMangaRequest {
 
 #[derive(serde::Deserialize, Debug, utoipa::ToSchema)]
 pub(crate) struct UpdateLocalMetadataRequest {
-    pub local_name: Option<String>,
-    pub local_description: Option<String>,
-    pub local_status: Option<i64>,
-    pub authors: Option<Vec<String>>,
-    pub artists: Option<Vec<String>>,
-    pub tags: Option<Vec<String>>,
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    pub local_name: Patch<String>,
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    pub local_description: Patch<String>,
+    #[serde(default)]
+    #[schema(value_type = Option<i64>)]
+    pub local_status: Patch<i64>,
+    #[serde(default)]
+    #[schema(value_type = Option<Vec<String>>)]
+    pub authors: Patch<Vec<String>>,
+    #[serde(default)]
+    #[schema(value_type = Option<Vec<String>>)]
+    pub artists: Patch<Vec<String>>,
+    #[serde(default)]
+    #[schema(value_type = Option<Vec<String>>)]
+    pub tags: Patch<Vec<String>>,
 }
 
 #[derive(garde::Validate, Deserialize, Debug, utoipa::ToSchema)]
@@ -215,10 +228,18 @@ fn default_search_scope() -> kani_shared::SearchScope {
 }
 
 #[derive(garde::Validate, serde::Deserialize, Debug, utoipa::ToSchema)]
-pub(crate) struct PageQuery {
+pub(crate) struct RecentUpdatesQuery {
     #[garde(range(min = 1))]
     #[serde(default = "default_page")]
     pub page: i32,
+    #[garde(skip)]
+    #[serde(default)]
+    pub followed: bool,
+}
+
+#[derive(serde::Deserialize, Debug, utoipa::ToSchema)]
+pub(crate) struct DismissUpdatesRequest {
+    pub followed: bool,
 }
 
 fn deserialize_search_scope<'de, D>(deserializer: D) -> Result<kani_shared::SearchScope, D::Error>
@@ -308,6 +329,22 @@ pub(crate) struct SetMangaCategoriesRequest {
 }
 
 #[derive(serde::Deserialize, Debug, utoipa::ToSchema)]
+pub(crate) struct ChangeCategoryMembersRequest {
+    #[schema(value_type = Vec<i64>)]
+    pub manga_ids: Vec<MangaId>,
+    #[serde(default)]
+    pub add: Vec<i64>,
+    #[serde(default)]
+    pub remove: Vec<i64>,
+}
+
+#[derive(serde::Deserialize, Debug, utoipa::ToSchema)]
+pub(crate) struct CountCategoryMembersRequest {
+    #[schema(value_type = Vec<i64>)]
+    pub manga_ids: Vec<MangaId>,
+}
+
+#[derive(serde::Deserialize, Debug, utoipa::ToSchema)]
 pub(crate) struct SetPreferenceRequest {
     pub value: String,
 }
@@ -347,8 +384,14 @@ pub enum ScanMangaRequest {
         #[schema(value_type = Vec<i64>)]
         ids: Vec<MangaId>,
     },
-    /// Scan all manga in the library. Send `{ "ids": "all" }`.
-    All { ids: ScanAll },
+    /// Scan all manga in the library, one category or one collection. Send `{ "ids": "all" }`.
+    All {
+        ids: ScanAll,
+        #[serde(default)]
+        category_id: Option<i64>,
+        #[serde(default)]
+        collection_id: Option<i64>,
+    },
 }
 
 /// Sentinel value — used in `ScanMangaRequest::All`.
@@ -463,11 +506,15 @@ pub(crate) struct SetReadStatusRequest {
 
 #[derive(serde::Deserialize, Debug, utoipa::ToSchema)]
 pub(crate) struct SetMangaTrackingRequest {
+    #[serde(default)]
     #[schema(value_type = Option<String>)]
-    pub status: Option<kani_shared::types::MangaTrackingStatus>,
-    pub score: Option<f64>,
+    pub status: Patch<kani_shared::types::MangaTrackingStatus>,
+    #[serde(default)]
+    #[schema(value_type = Option<f64>)]
+    pub score: Patch<f64>,
     pub tracking_enabled: Option<bool>,
     pub notify_new_chapters: Option<bool>,
+    pub followed: Option<bool>,
     pub reading_direction: Option<String>,
     pub reader_prefs: Option<String>,
 }

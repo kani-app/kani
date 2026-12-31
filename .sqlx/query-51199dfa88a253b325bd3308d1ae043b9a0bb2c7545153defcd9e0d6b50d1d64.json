@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT from_id AS \"from_id!: i64\", keep_id AS \"keep_id!: i64\" FROM (\n               SELECT d.id AS from_id, k.id AS keep_id, ROW_NUMBER() OVER (\n                   PARTITION BY d.id\n                   ORDER BY k.is_orphaned, k.scanlator IS d.scanlator DESC,\n                            k.language = d.language DESC, k.download_status = 2 DESC, k.id\n               ) AS choice\n               FROM chapters d\n               JOIN chapters k ON k.manga_id = ?1 AND k.chapter_number = d.chapter_number\n               WHERE d.manga_id = ?2\n           ) WHERE choice = 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "from_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "keep_id!: i64",
+        "ordinal": 1,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "51199dfa88a253b325bd3308d1ae043b9a0bb2c7545153defcd9e0d6b50d1d64"
+}

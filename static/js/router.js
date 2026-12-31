@@ -41,6 +41,9 @@ const _routes = [
     : []),
 ].map(({ path, load }) => ({ re: _pathToRegex(path), keys: _extractKeys(path), load }));
 
+/** @type {Record<string, string>} */
+const _aliases = { '/library': '/', '/statistics': '/stats', '/logs': '/admin/logs' };
+
 /** @type {HTMLElement | null} */
 let _container = null;
 /** @type {PageModule | null} */
@@ -52,6 +55,8 @@ let _currentParams = {};
 /** @type {(() => Promise<boolean>) | null} — resolve false to cancel navigation */
 let _beforeNavigate = null;
 let _isInitialRoute = true;
+let _returning = false;
+let _scrollKept = false;
 /**
  * How long a page gets to finish loading before the router shows its skeleton.
  * Matches `deferredSkeleton`'s default so a cached page never flashes one.
@@ -135,6 +140,16 @@ export function consumeIntendedDestination() {
   }
 }
 
+/** Whether this page was reached by Back, Forward or a reload, not by a link. */
+export function isReturning() {
+  return _returning;
+}
+
+/** Leaves the scroll position to the page for this navigation. */
+export function keepScroll() {
+  _scrollKept = true;
+}
+
 /** Scrolls the page content container back to the top (instant). */
 export function scrollPageTop() {
   _container?.scrollTo({ top: 0, behavior: 'instant' });
@@ -158,7 +173,14 @@ export function onNavigate(callback) {
  */
 async function _route(path, fromPopstate = false) {
   if (!_container) return;
+  const alias = _aliases[path.split('?')[0]];
+  if (alias) {
+    history.replaceState(history.state, '', alias + location.search);
+    path = alias;
+  }
   const generation = ++_navGeneration;
+  _returning = fromPopstate || _isInitialRoute;
+  _scrollKept = false;
 
   // Strip query string before matching — pages read location.search directly
   const pathname = path.split('?')[0];
@@ -185,13 +207,8 @@ async function _route(path, fromPopstate = false) {
   _activePage = null;
   _currentParams = params;
 
-  // A page opts into the fixed-viewport layout by adding `page-fixed` to the shared container;
-  // the router takes it back off on the way out. Left on, it applies `overflow: hidden` to the
-  // next page too — statistics lost 615 px with no way to scroll to it after any visit to a manga.
-  _container.classList.remove('page-fixed');
-
   if (!matched) {
-    _container.innerHTML = `<div style="padding:2rem;text-align:center;color:var(--color-text-muted)">${t('router.not_found')}</div>`;
+    _freshContainer().innerHTML = `<div style="padding:2rem;text-align:center;color:var(--color-text-muted)">${t('router.not_found')}</div>`;
     document.title = t('router.not_found.title');
   } else {
     try {
@@ -205,12 +222,9 @@ async function _route(path, fromPopstate = false) {
       let pending = null;
       const swap = async () => {
         if (generation !== _navGeneration) return;
-        // Pages paint their own skeleton synchronously before their first
-        // await, so clearing here is enough — the skeleton is in the DOM by the
-        // time the grace period is up.
-        /** @type {HTMLElement} */ (_container).innerHTML = '';
+        const container = _freshContainer();
         _activePage = mod;
-        pending = Promise.resolve(mod.init(_container, params));
+        pending = Promise.resolve(mod.init(container, params));
         await Promise.race([pending, _sleep(SKELETON_GRACE_MS)]);
       };
       const vt = /** @type {any} */ (document).startViewTransition;
@@ -230,10 +244,10 @@ async function _route(path, fromPopstate = false) {
     }
   }
 
-  if (fromPopstate) {
+  if (!_scrollKept && fromPopstate) {
     const saved = sessionStorage.getItem(`scroll:${location.pathname + location.search}`);
     _container.scrollTo({ top: saved ? parseInt(saved, 10) : 0, behavior: 'instant' });
-  } else {
+  } else if (!_scrollKept) {
     _container.scrollTo({ top: 0, behavior: 'instant' });
   }
 
@@ -246,6 +260,16 @@ async function _route(path, fromPopstate = false) {
   for (const cb of _navCallbacks) {
     try { cb(pathname); } catch {}
   }
+}
+
+/** @returns {HTMLElement} */
+function _freshContainer() {
+  const used = /** @type {HTMLElement} */ (_container);
+  const fresh = /** @type {HTMLElement} */ (used.cloneNode(false));
+  fresh.classList.remove('page-fixed');
+  used.replaceWith(fresh);
+  _container = fresh;
+  return fresh;
 }
 
 /** Moves keyboard/screen-reader focus to the new page's heading (or the

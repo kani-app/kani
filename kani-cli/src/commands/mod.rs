@@ -52,6 +52,12 @@ pub enum Command {
         /// Scaffold a Rust/WASM crate instead of a declarative YAML file
         #[arg(long)]
         rust: bool,
+        /// Directory to create the crate in; found the way `build` finds it when left out
+        #[arg(long, value_name = "PATH", requires = "rust")]
+        ext_dir: Option<String>,
+        /// Use the `kani-shared` in this directory instead of the published one
+        #[arg(long, value_name = "PATH", requires = "rust")]
+        kani_shared: Option<std::path::PathBuf>,
     },
     /// Validate a YAML extension file
     Validate {
@@ -155,16 +161,16 @@ pub enum Command {
         /// Path to the maintainer private key for signing index.json
         #[arg(long, value_name = "PATH")]
         repo_sign_key: Option<std::path::PathBuf>,
-        /// Minimum Kani version required to install this extension
+        /// Minimum Kani version, for an extension that does not declare one itself
         #[arg(long, value_name = "SEMVER")]
         min_kani_version: Option<String>,
-        /// Extension ID for a .wasm artifact; must match the metadata the extension reports
+        /// Refuse a .wasm artifact unless this is the ID it reports
         #[arg(long, value_name = "ID")]
         ext_id: Option<String>,
-        /// Display name for a .wasm artifact
+        /// Refuse a .wasm artifact unless this is the name it reports
         #[arg(long, value_name = "NAME")]
         ext_name: Option<String>,
-        /// Version for a .wasm artifact; compared by semver for update detection
+        /// Refuse a .wasm artifact unless this is the version it reports
         #[arg(long, value_name = "SEMVER")]
         ext_version: Option<String>,
         /// Description shown in the repository listing for a .wasm artifact
@@ -176,6 +182,9 @@ pub enum Command {
         /// Mark a .wasm artifact as NSFW
         #[arg(long)]
         ext_nsfw: bool,
+        /// Replace this version even if it is already published with different contents
+        #[arg(long)]
+        force: bool,
     },
     /// Manage a local extension repository [unstable]
     #[command(subcommand)]
@@ -248,12 +257,15 @@ pub enum RepoCommand {
         /// Repository root directory (default: current directory)
         #[arg(long, value_name = "PATH", default_value = ".")]
         repo_dir: std::path::PathBuf,
-        /// Minimum Kani version required to install this extension
+        /// Minimum Kani version, for an extension that does not declare one itself
         #[arg(long, value_name = "SEMVER")]
         min_kani_version: Option<String>,
         /// Path to the maintainer private key for re-signing index.json after update
         #[arg(long, value_name = "PATH")]
         repo_sign_key: Option<std::path::PathBuf>,
+        /// Replace this version even if it is already published with different contents
+        #[arg(long)]
+        force: bool,
     },
     /// List extensions in a repository's index.json
     List {
@@ -360,7 +372,15 @@ pub enum ReplCommand {
 
 pub fn run(cli: Cli) -> Result<(), CliError> {
     match cli.command {
-        Command::New { name, rust } => new::run(&name, rust),
+        Command::New {
+            name, rust: false, ..
+        } => new::run(&name),
+        Command::New {
+            name,
+            ext_dir,
+            kani_shared,
+            ..
+        } => new::run_rust(&name, ext_dir.as_deref(), kani_shared.as_deref()),
         Command::Validate { file } => validate::run(&file),
         Command::Check { file } => check::run(&file),
         Command::Generate {
@@ -415,6 +435,7 @@ pub fn run(cli: Cli) -> Result<(), CliError> {
             ext_description,
             ext_language,
             ext_nsfw,
+            force,
         } => publish::run(
             &file,
             &sign_key,
@@ -429,6 +450,7 @@ pub fn run(cli: Cli) -> Result<(), CliError> {
                 language: ext_language,
                 nsfw: ext_nsfw,
             },
+            force,
         ),
         Command::Repo(repo_cmd) => match repo_cmd {
             RepoCommand::Init {
@@ -442,12 +464,14 @@ pub fn run(cli: Cli) -> Result<(), CliError> {
                 repo_dir,
                 min_kani_version,
                 repo_sign_key,
+                force,
             } => repo::run_add(
                 &artifact,
                 &author_key,
                 &repo_dir,
                 min_kani_version.as_deref(),
                 repo_sign_key.as_deref(),
+                force,
             ),
             RepoCommand::List { repo_dir } => repo::run_list(&repo_dir),
             RepoCommand::ShowFingerprint { key } => repo::run_show_fingerprint(&key),

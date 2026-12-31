@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT c.content_hash, c.manifest_json, c.id FROM chapters c JOIN manga m ON m.id = c.manga_id WHERE c.content_hash IS NOT NULL AND c.download_status = 2 AND m.deleted_at IS NULL ORDER BY c.content_hash, c.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "content_hash",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "manifest_json",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "id",
+        "ordinal": 2,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "1eebfaec278dfe79f17b6b9fb3cdfec92ef95e3d24354aee7bfa3369894d9f98"
+}

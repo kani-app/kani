@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO smart_collections (name, rule_json, sort_order) SELECT ?1, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM smart_collections WHERE name = ?1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "bd0763481e5d75f8d1f9319a96f92f570490613a7607b18a7e1ec1fddbaea318"
+}

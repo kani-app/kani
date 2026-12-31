@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM user_page_bookmarks WHERE chapter_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "daa4824c76092d7ccc20d32a936646ab95059c57ee6a04ddc9acdbc550a8770f"
+}

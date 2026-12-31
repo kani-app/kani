@@ -61,7 +61,7 @@ export async function init(container) {
 
   container.classList.add('page-fixed');
   container.innerHTML = `
-    <div class="w-full overflow-x-hidden px-4 md:px-6 py-4 md:py-6 flex flex-col gap-3 page-body-host page-col">
+    <div class="w-full max-lg:overflow-x-hidden px-4 md:px-6 py-4 md:py-6 flex flex-col gap-3 page-body-host page-col">
       <!-- Search bar, centred, with the tile-size control on its own line's end -->
       <div class="js-hero flex flex-col items-center gap-3 py-4 md:py-8 transition-[padding] duration-200">
         <div class="w-full grid grid-cols-1 md:grid-cols-[1fr_minmax(0,42rem)_1fr] items-center gap-3">

@@ -1,4 +1,5 @@
 use crate::error::{Result, ServiceError};
+use crate::jobs::error::DownloadErrorKind;
 use crate::service::{AppService, chapter_name};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -358,9 +359,11 @@ impl AppService {
     /// `content_hash`, which only matches a byte-identical archive.
     async fn exact_duplicate_groups(&self) -> Result<Vec<Vec<i64>>> {
         let rows = sqlx::query!(
-            "SELECT content_hash, manifest_json, id FROM chapters \
-             WHERE content_hash IS NOT NULL AND download_status = 2 \
-             ORDER BY content_hash, id"
+            "SELECT c.content_hash, c.manifest_json, c.id \
+             FROM chapters c JOIN manga m ON m.id = c.manga_id \
+             WHERE c.content_hash IS NOT NULL AND c.download_status = 2 \
+               AND m.deleted_at IS NULL \
+             ORDER BY c.content_hash, c.id"
         )
         .fetch_all(&self.db_read)
         .await?;
@@ -421,10 +424,15 @@ impl AppService {
             .execute(&mut *tx)
             .await?;
         }
-        for (id, _) in &report.corrupt {
+        for (id, message) in &report.corrupt {
+            let reason = serde_json::to_string(&DownloadErrorKind::Damaged {
+                message: message.clone(),
+            })
+            .ok();
             sqlx::query!(
                 "UPDATE chapters SET download_status = 0, content_hash = NULL, \
-                 manifest_json = NULL, file_verified_at = NULL WHERE id = ?",
+                 manifest_json = NULL, file_verified_at = NULL, download_error = ? WHERE id = ?",
+                reason,
                 id
             )
             .execute(&mut *tx)

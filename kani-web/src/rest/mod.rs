@@ -6,21 +6,22 @@ use crate::{
     models::{
         AddDownloadRuleRequest, AddRepoRequest, AdminCreateRoleRequest, AdminCreateUserRequest,
         AdminGrantRoleRequest, AdminUpdateRoleRequest, AdminUpdateUserRequest, BlockRepoRequest,
-        BulkMigrationRequest, ChangePasswordRequest, ChapterIdsRequest, ContinueReadingShelfQuery,
-        CreateCategoryRequest, FetchWasmRequest, FetchYamlRequest, GlobalSearchQuery,
-        InstallFromRepoRequest, InstallYamlRequest, LibraryQuery, ListItemRequest,
-        LocalChaptersQuery, LoginRequest, MarkUpToRequest, MatchMigrationTargetsRequest,
-        MigrateMangaRequest, MigrationStatusRequest, PageQuery, PasswordResetConfirmBody,
-        PasswordResetRequestBody, PreviewDownloadRulesRequest, PreviewMigrationRequest, ProxyQuery,
-        RenameCategoryRequest, ReorderCategoriesRequest, ReorderDownloadRulesRequest,
-        ScanMangaRequest, SearchMangaRequest, SendTestEmailBody, SetChapterNoteRequest,
-        SetChapterProgressRequest, SetLocalHostsRequest, SetMangaCategoriesRequest,
-        SetMangaTrackingRequest, SetPreferenceRequest, SetReadStatusRequest,
-        SetScanlatorModeRequest, SetScanlatorPrefRequest, SetTrackerConfigRequest,
-        SetTrackerMappingRequest, SolverTestBody, ToggleAutoDownloadRequest, ToggleEnabledRequest,
-        ToggleFavouritedRequest, ToggleSelectRequest, TokenQuery, TrackerAuthUrlQuery,
-        TrackerCallbackQuery, TrackerSearchQuery, UpdateDownloadRuleRequest, UpdateFromRepoRequest,
-        UpdateSource,
+        BulkMigrationRequest, ChangeCategoryMembersRequest, ChangePasswordRequest,
+        ChapterIdsRequest, ContinueReadingShelfQuery, CountCategoryMembersRequest,
+        CreateCategoryRequest, DismissUpdatesRequest, FetchWasmRequest, FetchYamlRequest,
+        GlobalSearchQuery, InstallFromRepoRequest, InstallYamlRequest, LibraryQuery,
+        ListItemRequest, LocalChaptersQuery, LoginRequest, MarkUpToRequest,
+        MatchMigrationTargetsRequest, MigrateMangaRequest, MigrationStatusRequest,
+        PasswordResetConfirmBody, PasswordResetRequestBody, PreviewDownloadRulesRequest,
+        PreviewMigrationRequest, ProxyQuery, RecentUpdatesQuery, RenameCategoryRequest,
+        ReorderCategoriesRequest, ReorderDownloadRulesRequest, ScanMangaRequest,
+        SearchMangaRequest, SendTestEmailBody, SetChapterNoteRequest, SetChapterProgressRequest,
+        SetLocalHostsRequest, SetMangaCategoriesRequest, SetMangaTrackingRequest,
+        SetPreferenceRequest, SetReadStatusRequest, SetScanlatorModeRequest,
+        SetScanlatorPrefRequest, SetTrackerConfigRequest, SetTrackerMappingRequest, SolverTestBody,
+        ToggleAutoDownloadRequest, ToggleEnabledRequest, ToggleFavouritedRequest,
+        ToggleSelectRequest, TokenQuery, TrackerAuthUrlQuery, TrackerCallbackQuery,
+        TrackerSearchQuery, UpdateDownloadRuleRequest, UpdateFromRepoRequest, UpdateSource,
     },
     permissions::AuthRequirement,
     state::AppState,
@@ -330,8 +331,25 @@ pub fn routes(state: AppState) -> Router {
         .merge(webhooks::router())
         .merge(system::router())
         .merge(api_tokens::router())
-        .with_state(state)
+        .with_state(state.clone())
         .layer(DefaultBodyLimit::max(MAX_WASM_BYTES))
+        .layer(axum::middleware::from_fn_with_state(
+            state,
+            forget_listings_after_change,
+        ))
+}
+
+pub(crate) async fn forget_listings_after_change(
+    State(state): State<AppState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let changes = !request.method().is_safe();
+    let response = next.run(request).await;
+    if changes && response.status().is_success() {
+        state.forget_library_listings();
+    }
+    response
 }
 
 /// Mounts image-serving routes under the permissive rate limiter. The reader

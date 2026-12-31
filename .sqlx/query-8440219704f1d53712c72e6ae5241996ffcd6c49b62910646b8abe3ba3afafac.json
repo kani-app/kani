@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!\", name, version, origin_repo, author_key, available_version, available_repo_id FROM sources WHERE deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "version",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "origin_repo",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "author_key",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "available_version",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "available_repo_id",
+        "ordinal": 6,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "8440219704f1d53712c72e6ae5241996ffcd6c49b62910646b8abe3ba3afafac"
+}

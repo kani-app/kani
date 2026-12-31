@@ -27,7 +27,8 @@ macro_rules! execute_wasm {
 
         $self.store.data_mut().clear_all();
         let inner = raw_result?;
-        let result = inner.map_err($crate::wasm::guest_error)?;
+        let address = $self.store.data().operation_budget.last_address();
+        let result = inner.map_err(|e| $crate::wasm::guest_error(e, address))?;
         Ok(result)
     }};
 }
@@ -141,7 +142,7 @@ impl SourceInstance {
 
         store.data_mut().clear_all();
         let inner = raw_result?;
-        inner.map_err(crate::wasm::guest_error)
+        inner.map_err(|e| crate::wasm::guest_error(e, None))
     }
 
     /// Calls the `get_metadata` function in the WASM module. Returns the
@@ -170,7 +171,7 @@ impl SourceInstance {
 
         store.data_mut().clear_all();
         let inner = raw_result?;
-        inner.map_err(crate::wasm::guest_error)
+        inner.map_err(|e| crate::wasm::guest_error(e, None))
     }
 
     /// Calls the `get_preferences` function in the WASM module.
@@ -203,6 +204,6 @@ impl SourceInstance {
 
         store.data_mut().clear_all();
         let inner = raw_result?;
-        inner.map_err(crate::wasm::guest_error)
+        inner.map_err(|e| crate::wasm::guest_error(e, None))
     }
 }

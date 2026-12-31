@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO pending_imports (user_id, origin, title, source_hint, source_manga_id, tracking, chapter_progress, possible_duplicate_of, duplicate_similarity, entry) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "471200ec07fe7d2b42b05f87e08b74c57f3a157713f07b081c94224f587f5e22"
+}

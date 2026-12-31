@@ -219,10 +219,10 @@ pub(super) async fn purge_trash_one_handler(
     tag = "library"
 )]
 pub(super) async fn purge_trash_all_handler(
-    _: AuthGuard<crate::permissions::guards::ServerManage>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::ServerManage>,
     State(svc): State<Arc<dyn MangaDomain>>,
 ) -> Result<impl IntoResponse, AppError> {
-    let purged = svc.purge_all_trash().await?;
+    let purged = svc.purge_all_trash(user.id).await?;
     Ok(Json(json!({ "purged": purged })))
 }
 
@@ -298,6 +298,7 @@ pub(super) async fn get_local_manga_details(
     use crate::types::{MangaInfo, MangaStatus};
     let d = state.get_local_manga_details(id).await?;
     let favourites = state.favourite_source_ids(user.id).await?;
+    let display_name = d.manga.title().to_owned();
     let cover_url = if d.manga.local_cover_path.is_some() {
         Some(local_cover_url(id, "lg", d.manga.cover_hash.as_deref()))
     } else {
@@ -305,12 +306,6 @@ pub(super) async fn get_local_manga_details(
             .cover_url
             .map(|url| sign_image_url(&url, &d.source.base_url, d.source.id, &state, None))
     };
-    let display_name = d
-        .manga
-        .local_name
-        .as_deref()
-        .unwrap_or(&d.manga.name)
-        .to_owned();
     let display_description = d
         .manga
         .local_description
@@ -341,10 +336,12 @@ pub(super) async fn get_local_manga_details(
         "source":                      kani_app::SourceForUser::new(d.source, &favourites),
         "auto_download":               d.manga.auto_download,
         "auto_scan":                   d.auto_scan,
+        "last_check":                  d.last_check,
+        "new_chapter_count":           state.new_chapter_count(user.id, id).await?,
         "scanlator_mode":              d.manga.scanlator_mode,
         "download_all_preferred_only": d.manga.download_all_preferred_only,
         "upgrade_auto_replace":        d.manga.upgrade_auto_replace,
-        "notes":                       d.manga.notes,
+        "notes":                       state.get_manga_note(user.id, id).await?,
         "cover_overridden":            d.manga.cover_overridden,
         "suppressed_chapter_count":    d.manga.suppressed_chapter_count,
         "import_link_status":          d.import_link_status,
@@ -363,9 +360,13 @@ pub(super) async fn get_local_manga_details(
         "source_artists":              d.source_artists,
         "source_tags":                 d.source_tags,
         "chapter_count":               d.chapter_count,
+        "progress":                    state.series_progress(user.id, id).await?,
         // RFC 3339 — time's default serde emits an array `new Date()` cannot parse.
         "added_at":                    d.manga.created_at
             .format(&time::format_description::well_known::Rfc3339).ok(),
+        "deleted_at":                  d.manga.deleted_at.and_then(|at| {
+            at.format(&time::format_description::well_known::Rfc3339).ok()
+        }),
     })))
 }
 
@@ -548,7 +549,7 @@ pub(super) async fn scan_manga(
     State(svc): State<Arc<dyn MangaDomain>>,
     Path(id): Path<MangaId>,
 ) -> Result<impl IntoResponse, AppError> {
-    let job_id = svc.queue_manga_scan(id, "manual".to_string()).await?;
+    let job_id = svc.queue_manga_scan(id).await?;
     Ok(Json(json!({ "job_id": job_id })))
 }
 
@@ -632,7 +633,7 @@ pub(super) async fn toggle_download_all_preferred(
     tag = "manga"
 )]
 pub(super) async fn update_manga_notes(
-    _: AuthGuard<crate::permissions::guards::LibraryManage>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::LibraryView>,
     State(svc): State<Arc<dyn MangaDomain>>,
     Path(manga_id): Path<MangaId>,
     Json(body): Json<serde_json::Value>,
@@ -641,7 +642,7 @@ pub(super) async fn update_manga_notes(
         .get("notes")
         .and_then(|v| v.as_str())
         .map(str::to_owned);
-    svc.update_manga_notes(manga_id, notes).await?;
+    svc.update_manga_notes(user.id, manga_id, notes).await?;
     Ok(Json(json!({})))
 }
 
@@ -1104,7 +1105,6 @@ mod tests {
         async fn queue_manga_scan(
             &self,
             _manga_id: MangaId,
-            _trigger: String,
         ) -> kani_app::error::Result<uuid::Uuid> {
             unimplemented!()
         }
@@ -1116,12 +1116,6 @@ mod tests {
             _manga_id: MangaId,
             _opts: kani_app::models::RefreshOptions,
         ) -> kani_app::error::Result<()> {
-            unimplemented!()
-        }
-        async fn scan_for_new_chapters(
-            &self,
-            _manga_id: MangaId,
-        ) -> kani_app::error::Result<Vec<i64>> {
             unimplemented!()
         }
         async fn toggle_auto_download(
@@ -1147,6 +1141,7 @@ mod tests {
         }
         async fn update_manga_notes(
             &self,
+            _user_id: UserId,
             _manga_id: MangaId,
             _notes: Option<String>,
         ) -> kani_app::error::Result<()> {
@@ -1275,7 +1270,7 @@ mod tests {
         async fn list_trash(&self) -> kani_app::error::Result<Vec<kani_app::models::Manga>> {
             unimplemented!()
         }
-        async fn purge_all_trash(&self) -> kani_app::error::Result<u64> {
+        async fn purge_all_trash(&self, _: UserId) -> kani_app::error::Result<u64> {
             unimplemented!()
         }
     }

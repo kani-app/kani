@@ -14,6 +14,7 @@ import { startLoading, finishLoading } from './page-loading-bar.js';
  *   renderCard: (item: any) => HTMLElement,
  *   emptyIcon?: string,
  *   emptyTitle: string,
+ *   emptyIsFailure?: boolean,
  *   errorMessage: string,
  *   onError?: (error: any, gridEl: HTMLElement) => boolean,
  *   onRetry?: () => void,
@@ -46,7 +47,7 @@ function failureReason(error) {
  * @returns {Promise<{ result: any, items: any[] } | { error: true } | null>}
  */
 export async function fetchPagedGrid(opts) {
-  const { gridEl, pageSize, append = false, fetchPage, mapItems, renderCard, emptyIcon, emptyTitle, errorMessage, onError, onRetry } = opts;
+  const { gridEl, pageSize, append = false, fetchPage, mapItems, renderCard, emptyIcon, emptyTitle, emptyIsFailure = false, errorMessage, onError, onRetry } = opts;
 
   /** @type {Element[]} */
   let placeholders = [];
@@ -95,7 +96,9 @@ export async function fetchPagedGrid(opts) {
   const items = mapItems(result);
 
   if (items.length === 0 && !append) {
-    gridEl.appendChild(createEmptyState({ icon: emptyIcon, title: emptyTitle }));
+    gridEl.appendChild(emptyIsFailure
+      ? createErrorState({ message: emptyTitle, onRetry })
+      : createEmptyState({ icon: emptyIcon, title: emptyTitle }));
   } else if (items.length > 0) {
     let grid = append ? /** @type {HTMLElement|null} */ (gridEl.querySelector('.manga-grid')) : null;
     if (!grid) {

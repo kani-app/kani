@@ -28,9 +28,7 @@ impl From<kani_yaml::YamlError> for CliError {
             kani_yaml::YamlError::DslConversion { message, span } => {
                 Self::DslConversion { message, span }
             }
-            kani_yaml::YamlError::DslParse { field_path, .. } => {
-                Self::Other(format!("DSL parse failed in {field_path}"))
-            }
+            e @ kani_yaml::YamlError::DslParse { .. } => Self::Other(e.to_string()),
             kani_yaml::YamlError::Validation(msg) => Self::Other(msg),
         }
     }

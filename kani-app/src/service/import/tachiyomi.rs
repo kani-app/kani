@@ -1,6 +1,7 @@
 use std::io::Read as _;
 
 use flate2::read::GzDecoder;
+use kani_shared::types::MangaStatus;
 use prost::Message as _;
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +12,7 @@ use crate::service::AppService;
 use crate::service::backup::BackupManga as KaniBackupManga;
 use crate::service::backup::{BackupChapterProgress, BackupMangaTracking};
 use crate::service::import::progress::ImportedProgress;
+use crate::service::library::scan::ChapterFetch;
 
 use super::tachiyomi_sources::{tachiyomi_source_to_kani_name, tachiyomi_sync_id_to_tracker_name};
 
@@ -65,6 +67,7 @@ impl Default for TachiyomiImportOptions {
 #[derive(Debug, Serialize)]
 pub struct TachiyomiImportResult {
     pub imported_manga: u32,
+    pub existing_manga: u32,
     /// Read-progress entries whose chapter was not found in the library.
     pub unmatched_progress: u32,
     pub skipped_manga: u32,
@@ -157,17 +160,13 @@ fn decode_backup(data: &[u8]) -> Result<Backup> {
 }
 
 /// Map Tachiyomi manga publication status (BackupManga.status) to Kani's manga.status.
-fn map_publication_status(tachi_status: i32) -> i64 {
-    const TACHI_ONGOING: i32 = 1;
-    const TACHI_COMPLETED: i32 = 2;
-    const KANI_UNKNOWN: i64 = 0;
-    const KANI_ONGOING: i64 = 1;
-    const KANI_COMPLETED: i64 = 2;
-
-    match tachi_status {
-        TACHI_ONGOING => KANI_ONGOING,
-        TACHI_COMPLETED => KANI_COMPLETED,
-        _ => KANI_UNKNOWN,
+fn publication_status(mihon_status: i32) -> MangaStatus {
+    match mihon_status {
+        1 => MangaStatus::Ongoing,
+        2 | 4 => MangaStatus::Completed,
+        5 => MangaStatus::Cancelled,
+        6 => MangaStatus::Hiatus,
+        _ => MangaStatus::Unknown,
     }
 }
 
@@ -257,6 +256,7 @@ impl AppService {
 
         let mut result = TachiyomiImportResult {
             imported_manga: 0,
+            existing_manga: 0,
             unmatched_progress: 0,
             skipped_manga: 0,
             trashed_manga: 0,
@@ -439,7 +439,7 @@ impl AppService {
 
                 let mut tx = self.db.begin().await?;
 
-                let status = map_publication_status(m.status);
+                let status = i64::from(publication_status(m.status));
                 let description = if m.description.is_empty() {
                     None
                 } else {
@@ -521,6 +521,7 @@ impl AppService {
                 }
 
                 tx.commit().await?;
+                self.set_manga_followed(user_id, MangaId(id), true).await?;
                 (id, true)
             };
 
@@ -632,8 +633,15 @@ impl AppService {
             // nothing on this source, so asking for them now only produces
             // extraction errors. Covers are fetched in the background.
             if is_new {
-                self.after_manga_added(MangaId(manga_id), source_id, &m.url, &m.title, None, false)
-                    .await;
+                self.after_manga_added(
+                    MangaId(manga_id),
+                    source_id,
+                    &m.url,
+                    &m.title,
+                    None,
+                    ChapterFetch::None,
+                )
+                .await;
                 if !m.thumbnail_url.is_empty() {
                     self.schedule_cover_download(MangaId(manga_id)).await;
                 }
@@ -709,6 +717,7 @@ impl AppService {
 
             new_manga_ids.push(manga_id);
             result.imported_manga += 1;
+            result.existing_manga += u32::from(!is_new);
             let _ = self.refresh_tx.send(AppEvent::ImportProgress {
                 origin: "tachiyomi".into(),
                 completed: processed,
@@ -762,13 +771,14 @@ impl AppService {
             .filter(|c| c.read || c.last_page_read > 0)
             .map(|c| BackupChapterProgress {
                 source_chapter_id: c.url.clone(),
+                chapter_number: f64::from(c.chapter_number),
                 is_read: c.read,
                 last_page_read: c.last_page_read as i64,
             })
             .collect();
 
         let tracking = m.tracking.first().map(|t| BackupMangaTracking {
-            status: map_reading_status(t.status),
+            status: Some(map_reading_status(t.status)),
             score: if t.score > 0.0 {
                 Some(t.score as f64)
             } else {
@@ -780,7 +790,7 @@ impl AppService {
             source_name: SourceId(String::new()),
             source_manga_id: m.url.clone(),
             name: m.title.clone(),
-            status: Some(map_publication_status(m.status)),
+            status: Some(publication_status(m.status).into()),
             auto_download: false,
             auto_scan: false,
             scanlator_mode: String::new(),
@@ -788,6 +798,11 @@ impl AppService {
             tracking,
             download_rules: vec![],
             chapter_progress,
+            edits: None,
+            cover: None,
+            note: None,
+            chapter_notes: vec![],
+            bookmarks: vec![],
         }
     }
 
@@ -826,5 +841,28 @@ impl AppService {
         .execute(&self.db)
         .await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_mihon_status_has_its_kani_status() {
+        let stored: Vec<MangaStatus> = (0..=7).map(publication_status).collect();
+        assert_eq!(
+            stored,
+            [
+                MangaStatus::Unknown,
+                MangaStatus::Ongoing,
+                MangaStatus::Completed,
+                MangaStatus::Unknown,
+                MangaStatus::Completed,
+                MangaStatus::Cancelled,
+                MangaStatus::Hiatus,
+                MangaStatus::Unknown,
+            ]
+        );
     }
 }

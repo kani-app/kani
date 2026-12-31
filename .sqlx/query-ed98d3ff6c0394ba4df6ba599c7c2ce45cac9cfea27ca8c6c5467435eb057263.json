@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT chapter_number, name FROM chapters WHERE id IN (SELECT value FROM json_each(?))",
+  "describe": {
+    "columns": [
+      {
+        "name": "chapter_number",
+        "ordinal": 0,
+        "type_info": "Float"
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "ed98d3ff6c0394ba4df6ba599c7c2ce45cac9cfea27ca8c6c5467435eb057263"
+}

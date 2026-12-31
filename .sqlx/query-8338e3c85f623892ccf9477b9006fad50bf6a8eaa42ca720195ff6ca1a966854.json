@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT MAX(chapter_number) AS \"newest: f64\" FROM chapters WHERE manga_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "newest: f64",
+        "ordinal": 0,
+        "type_info": "Null"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "8338e3c85f623892ccf9477b9006fad50bf6a8eaa42ca720195ff6ca1a966854"
+}

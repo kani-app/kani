@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, chapter_number, download_status FROM chapters WHERE manga_id = ? ORDER BY download_status = 2 DESC, id IN (SELECT chapter_id FROM kept_chapters) DESC, is_orphaned, id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "chapter_number",
+        "ordinal": 1,
+        "type_info": "Float"
+      },
+      {
+        "name": "download_status",
+        "ordinal": 2,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "119c849fba2f73c3d412440cd2b234f6004e5ad842378e66415d7eda889c8972"
+}

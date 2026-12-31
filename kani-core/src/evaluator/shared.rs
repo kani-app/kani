@@ -1187,6 +1187,7 @@ async fn fetch_body_with(
 
         state.check_allowed_url(&url)?;
         state.charge_io()?;
+        state.operation_budget.note_address(url.as_str());
 
         let method = match working.method.to_uppercase().as_str() {
             "GET" => rquest::Method::GET,

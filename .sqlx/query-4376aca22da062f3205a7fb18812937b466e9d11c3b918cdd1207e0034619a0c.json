@@ -1,0 +1,44 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT c.upgrade_available, c.chapter_number, c.name AS chapter_name, m.id AS manga_id, m.name AS \"manga_title!: String\" FROM chapters c JOIN series m ON m.id = c.manga_id WHERE c.upgrade_available IS NOT NULL AND m.deleted_at IS NULL ORDER BY m.name, c.chapter_number",
+  "describe": {
+    "columns": [
+      {
+        "name": "upgrade_available",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "chapter_number",
+        "ordinal": 1,
+        "type_info": "Float"
+      },
+      {
+        "name": "chapter_name",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "manga_id",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "manga_title!: String",
+        "ordinal": 4,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "4376aca22da062f3205a7fb18812937b466e9d11c3b918cdd1207e0034619a0c"
+}

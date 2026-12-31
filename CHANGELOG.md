@@ -6,6 +6,166 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-31
+
+### Security
+
+- A source's saved password is never sent back, only whether there is one. In a source with a password, only people who
+  may install sources can change the login. `GET /rest/sources/{id}/preferences` returns `saved` beside each value.
+- A repository replaces a source that has no recorded author only after you confirm it.
+- A repository is recognised however its address is written, so blocking it and noticing a changed key always work.
+- Deleting a source ends its permission to reach your own network at once.
+- A source's download limit must be 1-16. A limit outside that range could stop Kani or the source's downloads.
+
+### Added
+
+- `PATCH /rest/categories/members` adds series to some categories and takes them out of others, and
+  `POST /rest/categories/members/count` says how many of a set of series each category holds.
+- Updates shows when Kani last looked for new chapters and which sources could not be checked, and why. The page of a
+  series says so too, and warns when its source no longer lists any chapters. `GET /rest/library/checks` returns it.
+- First setup asks whether to look for new chapters automatically.
+- You can follow a series or stop following it, in its tracking panel. Adding or importing a series follows it, and so
+  does reading one of its chapters unless you drop it. If you are the only user, you follow your whole library.
+- Updates in the menu shows how many new chapters your series have, and Upgrades how many better versions there are.
+  `GET /rest/me/attention` returns these counts, and `POST /rest/recent_updates/dismiss` clears the new chapters.
+- Reader apps that use OPDS find a **New chapters** list, with the downloaded chapters you have not read.
+- Clicking a browser message about new chapters opens the series.
+
+### Changed
+
+- A chapter is new until you read it or dismiss it. Opening its series no longer clears it, and the library, the series,
+  Updates and the menu always agree. The series page marks new chapters and can dismiss them, as can Updates.
+- Updates has one row for each series you follow, with what is new first. A row opens the first new chapter, whether or
+  not it is downloaded, and its arrow lists every new chapter with its own download. What you read or dismissed moves
+  to **Earlier**. The page can start a scan, and its menu shows all series. A chapter is listed once, however many
+  groups released it, and groups you blocked are left out. `GET /rest/updates` returns this.
+- The page of a series opens at the chapter you are reading, and marks it. On a phone, the newer chapters are one tap away.
+- A chapter looks the same on the page of its series, in Updates and in Downloads: downloaded, downloading, waiting,
+  failed, damaged or not downloaded. Failed and damaged ones say why and offer another try.
+- Reading status, score and categories are at the top of a series, which also says how many of its chapters you have
+  read and downloaded. Its menu holds the link to the site, selecting chapters, dismissing new ones and the trash.
+- Chapters are named the same everywhere, such as "Ch. 40 · Salt and paper", without repeating the number. OPDS puts the
+  volume in the entry's text. File names stay as they are.
+- The reader shows its bars when a chapter opens, on a computer too: the series, the chapter, the page, and the chapters
+  before and after. Every reading mode ends a chapter on the same screen, which names the next one. The setting for that
+  screen is gone.
+- When you read from right to left, tapping the left side goes forward, like the arrow keys and swiping. If you chose
+  what a side does, it stays as it was.
+- The reader says which page could not be loaded and offers another try, says why a chapter could not be downloaded, and
+  no longer waits for a chapter that does not exist. `GET /rest/chapter/{id}/place` returns a chapter's neighbours.
+- The library's default order puts the series with the newest chapter first. It used to move a series to the top when
+  you edited its settings, and ignored new chapters.
+- The bell shows only what needs you: downloads that failed and series that could not be checked.
+- On a new installation only administrators change the scan schedule and which categories download automatically. An
+  existing installation keeps the permissions it has.
+- Editing a series' details is one form with Save and Cancel. It starts from the values Kani shows now, asks before
+  dropping unsaved changes, and "Use the source's" on a field undoes your edit to it.
+- Notes on a series belong to the person who wrote them, and everyone can keep their own. Until now they were shared,
+  although the page called them private. Existing notes go to the first administrator.
+- A series has no reading status until you choose one or start a chapter. When you update, "Reading" is removed once
+  from series where you have started no chapter and given no score, because opening a series used to set it.
+- Removing a series works the same everywhere: it moves to the trash, for everyone, and the message offers Undo. The
+  old text said downloads would be deleted. They stay until the series is deleted from the trash.
+- Merging duplicates moves the other series to the trash instead of deleting it. The one you keep takes over what it
+  lacks: reading progress, notes, bookmarks, status, score, tracker links, edits, cover, categories and rules.
+- Adding a series that is in the trash offers to restore it, and its page says that it is in the trash.
+  `POST /rest/sources/{id}/save/{manga_id}` answers 409 with the code `in_trash`.
+- The library shows more of itself: the filters that are on are listed with the number of series they leave, and can be
+  taken off one by one. The order you choose is remembered. A phone has one button for sorting, filters and display.
+- Select is a button at the top of the library. On a phone, selecting takes over the bars at the top and the bottom.
+- The menu of the library holds scanning, refreshing, categories, collections, duplicates and the trash.
+- Continue reading says which page you are on, and only shows when nothing is filtered.
+- `GET /rest/library` also returns `total`, the number of series on all pages.
+
+### Fixed
+
+- Settings no longer keeps its loading placeholder above the list, and a page that loads slowly no longer draws itself
+  over the page you opened after it.
+- Link… in Settings finds series again for an import that could not be placed. Every search was refused, and Kani said
+  that there were no matches.
+- A chapter whose file is found damaged says so, instead of only looking as if it was never downloaded.
+- A chapter whose download failed while no page was open says that it failed.
+- The chapter filters no longer show above the Manage tab of a series.
+- Every field and menu uses the same text size.
+- Starting or cancelling a series' downloads keeps your place in its chapter list.
+- Downloading ahead while you read gets as many chapters as you asked for. It stopped after the first one that was not
+  downloaded yet.
+- The reader's volume keys, media keys and down arrow go forward when you read from right to left.
+- Counts on tabs and buttons stay in place when the sidebar is collapsed.
+- `kani-cli repl` works on a `popular` endpoint that uses another one, as the scaffold's does.
+- `kani-cli new --rust` creates a crate that `kani-cli build` finds and builds.
+- `kani-cli build --all` fails when there is nothing to build, instead of reporting success.
+- `kani-cli publish` and `repo add` refuse what Kani would refuse to install, and a version that is already published
+  with different contents, unless given `--force`. They take the ID, name, version, and minimum Kani version from the
+  extension itself, and never leave the index with a signature that no longer matches.
+- A source whose page loads but matches nothing is reported as a problem instead of looking healthy and empty, and so is
+  a series whose chapters all disappeared. The empty answer is no longer remembered, so a source recovers with its site.
+- Source health says what failed last, why, and at which address, in the source's settings and in **Sources health**.
+- An address for a source that does not exist says so.
+- Checking an extension names both the field and the problem for every mistake in an expression.
+- Changing a source's preference can no longer leave results from the old setting behind.
+- Adding a series says what happened: that it was added, that it has no chapters yet and why, or why it failed, with a
+  way to try again. After adding you can put it in categories there and then.
+- The warning about a similar series names the source of each copy, and Cancel gives the Add button back.
+- An import ends with a summary: how many series were added, were there already, need a match, or are in the trash.
+- The page of a series that could not be loaded says why and offers to try again.
+- Every scan does the same, whoever starts it: it reports progress, sends the "scan finished" webhook, looks for better
+  versions, and can be stopped. A scan of one series that fails says why.
+- "Scan all" in a category or collection scans only that. Its progress no longer shows on "Refresh details".
+- A shorter scan interval takes effect at once.
+- Chapters found just before Kani stopped are announced and downloaded after it starts again.
+- Moving a series to another source marks the chapters its old source did not have yet as new.
+- Continue opens the same chapter everywhere: the one you stopped in, or the next unread one after the chapter you last
+  finished, downloaded or not. The button on a series names it.
+- The shelf at the top of the library shows every series you have started, not only those with a finished chapter.
+- Groups you allow or block for the whole library now count for the reader's Next as well.
+- Your edits to a series count everywhere: filters, sorting, search, smart collections, statistics, OPDS, exports,
+  duplicates, new downloads and "skip completed". The tag and people links of an edited series find it again.
+- A backup carries your edits, custom covers, notes, bookmarks, collections and saved searches, and restoring brings them
+  back.
+- An import that waited for its source can be finished. Until now that always failed.
+- Moving a series to another source no longer deletes chapters that someone read, noted or bookmarked and the new source
+  lacks. They are kept like downloaded ones, and moving back brings them into the list again. A move to a source that
+  lists no chapters is refused, and half-downloaded pages from the old source are no longer reused.
+- Signing out closes the live connection in that tab.
+- `/library`, `/statistics` and `/logs` open the library, the statistics and the logs.
+- A Kindle export has the device in its file name, so it no longer has the same name as the plain EPUB.
+- Webhook delivery records are removed after the retention period of the audit log. Until now they were kept for ever.
+- Editing one detail of a series erased your other edits to it. Undoing an edit to its tags or people did nothing.
+  In `PATCH /rest/manga/{id}/local_metadata`, a field left out is now unchanged, `null` clears the edit, and an empty
+  list means none.
+- The publication status chosen for a series was stored as a different one.
+- A description typed just before closing the editor was lost, and an edit did not show on the page until a reload.
+- "Set categories" from the library showed nothing ticked and replaced a series' categories. It now shows the current
+  ones and changes only those you tick or untick.
+- Opening a series marked it "Reading", and a tracker sync could then replace the status held on AniList or
+  MyAnimeList. The status can also be set back to "Untracked", and a score can be cleared.
+- A merge could turn a read chapter unread.
+- Removing several series hid the ones that failed.
+- A series in the trash still counted in statistics, filters, download history, tracker syncs, and backups, which
+  brought it back to life on another server.
+- Deleting from the trash left the files of renamed series behind, and emptying it left nothing in the audit log.
+- Pressing Escape right after typing could close the details editor without asking.
+- Notes typed just before leaving a page could be lost or saved to another series.
+- In the library, holding a card could select it and at once deselect it, and a selected series could look
+  unselected and still be deleted. Series that leave the view also leave the selection.
+- If a series' categories, download filters or group preferences could not be loaded, the page showed none, and the
+  next click could replace them. It now says so and offers to try again.
+- On a computer, the scrollbar sat inside the page beside its content. It is now at the edge of the window, and
+  lists line up with the controls above them.
+- The library, Updates and a source's page could show old information until they were reloaded or opened twice:
+  a series just added, chapters just found or read, or a source just replaced. They now refresh themselves.
+- A series in the library links to its page on the source's site, as it already did when opened from the source.
+- Resizing the window or changing the card size no longer reloads the library or a source and returns to page 1. The
+  first title in view stays in view, and Back returns to the title that was opened.
+- The card size works on phones, and Popular and Search in a source each keep their own page.
+- Updates lists the newest finds first. Within a day it sorted by chapter number, so a chapter just found could be
+  on the second page.
+- The messages that Kani cannot be reached, has restarted, or has a new version to load were hidden behind the page
+  header, so a new version waited until the page was reloaded by hand. They are now below the header.
+- An import from Mihon stored ongoing series as completed, completed ones as on hiatus, and the rest as ongoing.
+  Refreshing the details of a series corrects it.
+
 ## [1.2.0] - 2026-12-30
 
 ### Security

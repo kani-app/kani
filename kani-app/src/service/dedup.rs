@@ -1,12 +1,13 @@
 use crate::error::{Result, ServiceError};
 use crate::ids::{MangaId, UserId};
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct SimilarMangaHit {
     pub id: MangaId,
     pub name: String,
     pub source_id: i64,
+    pub source_name: String,
     pub similarity: f64,
     pub author_match: bool,
 }
@@ -189,13 +190,15 @@ pub async fn find_similar_manga(
         id: MangaId,
         name: String,
         source_id: i64,
+        source_name: String,
     }
 
     let candidates = if let Some(excl) = exclude_manga_id {
         sqlx::query_as!(
             CandidateRow,
-            "SELECT id, name, source_id FROM manga \
-             WHERE id NOT IN (SELECT id FROM orphaned_manga) AND deleted_at IS NULL AND id != ? AND name LIKE '%' || ? || '%'",
+            "SELECT m.id AS \"id!: MangaId\", m.name AS \"name!: String\", m.source_id AS \"source_id!: i64\", \
+                    s.name AS source_name FROM series m JOIN sources s ON s.id = m.source_id \
+             WHERE m.id NOT IN (SELECT id FROM orphaned_manga) AND m.deleted_at IS NULL AND m.id != ? AND m.name LIKE '%' || ? || '%'",
             excl,
             first_word
         )
@@ -204,8 +207,9 @@ pub async fn find_similar_manga(
     } else {
         sqlx::query_as!(
             CandidateRow,
-            "SELECT id, name, source_id FROM manga \
-             WHERE id NOT IN (SELECT id FROM orphaned_manga) AND deleted_at IS NULL AND name LIKE '%' || ? || '%'",
+            "SELECT m.id AS \"id!: MangaId\", m.name AS \"name!: String\", m.source_id AS \"source_id!: i64\", \
+                    s.name AS source_name FROM series m JOIN sources s ON s.id = m.source_id \
+             WHERE m.id NOT IN (SELECT id FROM orphaned_manga) AND m.deleted_at IS NULL AND m.name LIKE '%' || ? || '%'",
             first_word
         )
         .fetch_all(pool)
@@ -219,7 +223,7 @@ pub async fn find_similar_manga(
         if sim >= DUPLICATE_THRESHOLD {
             let author_match = if !authors.is_empty() {
                 let db_authors: Vec<String> = sqlx::query_scalar!(
-                    "SELECT p.name FROM manga_people mp \
+                    "SELECT p.name FROM series_people mp \
                      JOIN people p ON mp.person_id = p.id \
                      WHERE mp.manga_id = ?",
                     c.id
@@ -241,6 +245,7 @@ pub async fn find_similar_manga(
                 id: c.id,
                 name: c.name,
                 source_id: c.source_id,
+                source_name: c.source_name,
                 similarity: sim,
                 author_match,
             });
@@ -264,7 +269,7 @@ pub async fn record_duplicates_for_manga(pool: &SqlitePool, new_manga_id: MangaI
     }
     let row = sqlx::query_as!(
         TitleRow,
-        "SELECT name FROM manga WHERE id = ?",
+        "SELECT name AS \"name!: String\" FROM series WHERE id = ?",
         new_manga_id
     )
     .fetch_optional(pool)
@@ -272,7 +277,7 @@ pub async fn record_duplicates_for_manga(pool: &SqlitePool, new_manga_id: MangaI
     let Some(row) = row else { return Ok(()) };
 
     let authors: Vec<String> = sqlx::query_scalar!(
-        "SELECT p.name FROM manga_people mp \
+        "SELECT p.name FROM series_people mp \
          JOIN people p ON mp.person_id = p.id WHERE mp.manga_id = ?",
         new_manga_id
     )
@@ -326,20 +331,20 @@ pub(crate) async fn list_duplicate_pairs(pool: &SqlitePool) -> Result<Vec<Duplic
         PairRow,
         r#"SELECT
             dp.manga_a_id,
-            ma.name AS name_a,
+            ma.name AS "name_a!: String",
             ma.source_id AS source_id_a,
             ma.cover_url AS cover_url_a,
             ma.local_cover_path AS local_cover_path_a,
             dp.manga_b_id,
-            mb.name AS name_b,
+            mb.name AS "name_b!: String",
             mb.source_id AS source_id_b,
             mb.cover_url AS cover_url_b,
             mb.local_cover_path AS local_cover_path_b,
             dp.similarity AS "similarity: f64",
             dp.author_match AS "author_match: bool"
            FROM duplicate_pairs dp
-           JOIN manga ma ON ma.id = dp.manga_a_id
-           JOIN manga mb ON mb.id = dp.manga_b_id
+           JOIN series ma ON ma.id = dp.manga_a_id
+           JOIN series mb ON mb.id = dp.manga_b_id
            WHERE dp.dismissed = FALSE
              AND ma.id NOT IN (SELECT id FROM orphaned_manga)
              AND mb.id NOT IN (SELECT id FROM orphaned_manga)
@@ -418,7 +423,7 @@ pub async fn scan_and_persist_duplicates(pool: &SqlitePool) -> Result<u32> {
 
     let all = sqlx::query_as!(
         Row,
-        "SELECT id, name FROM manga WHERE id NOT IN (SELECT id FROM orphaned_manga) AND deleted_at IS NULL"
+        "SELECT id AS \"id!: i64\", name AS \"name!: String\" FROM series WHERE id NOT IN (SELECT id FROM orphaned_manga) AND deleted_at IS NULL"
     )
     .fetch_all(pool)
     .await?;
@@ -452,7 +457,7 @@ pub async fn scan_and_persist_duplicates(pool: &SqlitePool) -> Result<u32> {
             seen.insert(key);
 
             let authors_a: Vec<String> = sqlx::query_scalar!(
-                "SELECT p.name FROM manga_people mp \
+                "SELECT p.name FROM series_people mp \
                  JOIN people p ON mp.person_id = p.id WHERE mp.manga_id = ?",
                 a.id
             )
@@ -461,7 +466,7 @@ pub async fn scan_and_persist_duplicates(pool: &SqlitePool) -> Result<u32> {
             .unwrap_or_default();
 
             let authors_b: Vec<String> = sqlx::query_scalar!(
-                "SELECT p.name FROM manga_people mp \
+                "SELECT p.name FROM series_people mp \
                  JOIN people p ON mp.person_id = p.id WHERE mp.manga_id = ?",
                 b.id
             )
@@ -496,7 +501,7 @@ pub async fn scan_and_persist_duplicates(pool: &SqlitePool) -> Result<u32> {
     Ok(new_pairs)
 }
 
-/// Merge two manga: keep `keep_id`, migrate tracking from `discard_id`, then delete discard.
+/// Merge two manga: `keep_id` takes over what it lacks from `discard_id`, which moves to the trash.
 pub(crate) async fn merge_manga(pool: &SqlitePool, keep_id: i64, discard_id: i64) -> Result<()> {
     if keep_id == discard_id {
         return Err(ServiceError::Validation(
@@ -504,71 +509,242 @@ pub(crate) async fn merge_manga(pool: &SqlitePool, keep_id: i64, discard_id: i64
         ));
     }
 
-    let keep_exists = sqlx::query_scalar!("SELECT id FROM manga WHERE id = ?", keep_id)
-        .fetch_optional(pool)
-        .await?
-        .is_some();
-    let discard_exists = sqlx::query_scalar!("SELECT id FROM manga WHERE id = ?", discard_id)
-        .fetch_optional(pool)
-        .await?
-        .is_some();
-    if !keep_exists || !discard_exists {
+    let mut tx = pool.begin().await?;
+    let present = sqlx::query_scalar!(
+        "SELECT COUNT(*) FROM manga WHERE id IN (?, ?) AND deleted_at IS NULL",
+        keep_id,
+        discard_id
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if present != 2 {
         return Err(ServiceError::NotFound("One or both manga not found".into()));
     }
 
-    let mut tx = pool.begin().await?;
+    carry_over_chapters(&mut tx, keep_id, discard_id).await?;
+    carry_over_personal(&mut tx, keep_id, discard_id).await?;
+    carry_over_edits(&mut tx, keep_id, discard_id).await?;
+    carry_over_settings(&mut tx, keep_id, discard_id).await?;
+    super::library::removal::move_to_trash(&mut tx, discard_id).await?;
+
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn carry_over_chapters(tx: &mut SqliteConnection, keep: i64, from: i64) -> Result<()> {
+    let pairs: Vec<(i64, i64)> = sqlx::query!(
+        r#"SELECT from_id AS "from_id!: i64", keep_id AS "keep_id!: i64" FROM (
+               SELECT d.id AS from_id, k.id AS keep_id, ROW_NUMBER() OVER (
+                   PARTITION BY d.id
+                   ORDER BY k.is_orphaned, k.scanlator IS d.scanlator DESC,
+                            k.language = d.language DESC, k.download_status = 2 DESC, k.id
+               ) AS choice
+               FROM chapters d
+               JOIN chapters k ON k.manga_id = ?1 AND k.chapter_number = d.chapter_number
+               WHERE d.manga_id = ?2
+           ) WHERE choice = 1"#,
+        keep,
+        from
+    )
+    .fetch_all(&mut *tx)
+    .await?
+    .into_iter()
+    .map(|m| (m.from_id, m.keep_id))
+    .collect();
+    carry_over_reading(tx, &pairs).await
+}
+
+async fn carry_over_reading(tx: &mut SqliteConnection, pairs: &[(i64, i64)]) -> Result<()> {
+    let pairs = serde_json::to_string(pairs)
+        .map_err(|e| ServiceError::Internal(format!("Could not list chapters: {e}")))?;
 
     sqlx::query!(
-        r#"INSERT OR IGNORE INTO user_chapter_tracking (user_id, chapter_id, is_read, last_page_read, last_read_at)
-           SELECT uct.user_id,
-                  (SELECT c_keep.id FROM chapters c_keep
-                   WHERE c_keep.manga_id = ? AND c_keep.chapter_number = c_disc.chapter_number
-                   LIMIT 1) AS target_chapter_id,
-                  uct.is_read,
-                  uct.last_page_read,
-                  uct.last_read_at
-           FROM user_chapter_tracking uct
-           JOIN chapters c_disc ON c_disc.id = uct.chapter_id
-           WHERE c_disc.manga_id = ?
-             AND (SELECT c_keep.id FROM chapters c_keep
-                  WHERE c_keep.manga_id = ? AND c_keep.chapter_number = c_disc.chapter_number
-                  LIMIT 1) IS NOT NULL"#,
-        keep_id,
-        discard_id,
-        keep_id
+        "INSERT INTO user_chapter_tracking (user_id, chapter_id, is_read, last_page_read, last_read_at) \
+         SELECT t.user_id, p.value ->> 1, MAX(t.is_read), MAX(t.last_page_read), MAX(t.last_read_at) \
+         FROM json_each(?) p JOIN user_chapter_tracking t ON t.chapter_id = p.value ->> 0 \
+         WHERE TRUE GROUP BY t.user_id, p.value ->> 1 \
+         ON CONFLICT(user_id, chapter_id) DO UPDATE SET \
+           is_read = MAX(is_read, excluded.is_read), \
+           last_page_read = MAX(last_page_read, excluded.last_page_read), \
+           last_read_at = COALESCE(MAX(last_read_at, excluded.last_read_at), last_read_at, excluded.last_read_at)",
+        pairs
     )
     .execute(&mut *tx)
     .await?;
-
     sqlx::query!(
-        r#"INSERT INTO user_manga_tracking (user_id, manga_id, status, score)
-           SELECT umt.user_id, ?, umt.status, umt.score
-           FROM user_manga_tracking umt
-           WHERE umt.manga_id = ?
-           ON CONFLICT(user_id, manga_id) DO UPDATE
-             SET status = MAX(excluded.status, status),
-                 score  = COALESCE(score, excluded.score)"#,
-        keep_id,
-        discard_id
+        "INSERT OR IGNORE INTO user_chapter_notes (user_id, chapter_id, note, updated_at) \
+         SELECT t.user_id, p.value ->> 1, t.note, t.updated_at \
+         FROM json_each(?) p JOIN user_chapter_notes t ON t.chapter_id = p.value ->> 0",
+        pairs
     )
     .execute(&mut *tx)
     .await?;
+    sqlx::query!(
+        "INSERT OR IGNORE INTO user_page_bookmarks (user_id, chapter_id, page_index, created_at) \
+         SELECT t.user_id, p.value ->> 1, t.page_index, t.created_at \
+         FROM json_each(?) p JOIN user_page_bookmarks t ON t.chapter_id = p.value ->> 0",
+        pairs
+    )
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
 
+pub(super) async fn move_reading(tx: &mut SqliteConnection, pairs: &[(i64, i64)]) -> Result<()> {
+    carry_over_reading(tx, pairs).await?;
+    for (from, to) in pairs {
+        sqlx::query!(
+            "DELETE FROM user_chapter_tracking WHERE chapter_id = ?",
+            from
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query!("DELETE FROM user_page_bookmarks WHERE chapter_id = ?", from)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query!(
+            "DELETE FROM user_chapter_notes WHERE chapter_id = ? AND EXISTS ( \
+               SELECT 1 FROM user_chapter_notes n WHERE n.chapter_id = ? \
+                 AND n.user_id = user_chapter_notes.user_id AND n.note = user_chapter_notes.note)",
+            from,
+            to
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn carry_over_personal(tx: &mut SqliteConnection, keep: i64, from: i64) -> Result<()> {
+    sqlx::query!(
+        "INSERT INTO user_manga_tracking \
+           (user_id, manga_id, status, score, tracking_enabled, last_seen_at, reading_direction, \
+            notify_new_chapters, followed, reader_prefs) \
+         SELECT user_id, ?1, status, score, tracking_enabled, last_seen_at, reading_direction, \
+                notify_new_chapters, followed, reader_prefs \
+         FROM user_manga_tracking WHERE manga_id = ?2 \
+         ON CONFLICT(user_id, manga_id) DO UPDATE SET \
+           status = COALESCE(status, excluded.status), \
+           score = COALESCE(score, excluded.score), \
+           tracking_enabled = COALESCE(tracking_enabled, excluded.tracking_enabled), \
+           notify_new_chapters = MIN(notify_new_chapters, excluded.notify_new_chapters), \
+           followed = COALESCE(followed, excluded.followed), \
+           reader_prefs = COALESCE(reader_prefs, excluded.reader_prefs)",
+        keep,
+        from
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "INSERT OR IGNORE INTO user_manga_notes (user_id, manga_id, note) \
+         SELECT user_id, ?, note FROM user_manga_notes WHERE manga_id = ?",
+        keep,
+        from
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "INSERT OR IGNORE INTO tracker_manga_mappings (user_id, tracker_id, manga_id, tracker_manga_id) \
+         SELECT user_id, tracker_id, ?, tracker_manga_id FROM tracker_manga_mappings WHERE manga_id = ?",
+        keep,
+        from
+    )
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
+
+async fn carry_over_edits(tx: &mut SqliteConnection, keep: i64, from: i64) -> Result<()> {
+    sqlx::query!(
+        "INSERT INTO manga_local_authors (manga_id, name, role) \
+         SELECT k.id, a.name, a.role FROM manga k, manga d \
+         JOIN manga_local_authors a ON a.manga_id = d.id \
+         WHERE k.id = ? AND d.id = ? \
+           AND CASE a.role WHEN 'author' THEN d.authors_overridden AND NOT k.authors_overridden \
+                           ELSE d.artists_overridden AND NOT k.artists_overridden END",
+        keep,
+        from
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "INSERT INTO manga_local_tags (manga_id, name) \
+         SELECT k.id, t.name FROM manga k, manga d JOIN manga_local_tags t ON t.manga_id = d.id \
+         WHERE k.id = ? AND d.id = ? AND d.tags_overridden AND NOT k.tags_overridden",
+        keep,
+        from
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "UPDATE manga SET \
+           local_name = COALESCE(manga.local_name, d.local_name), \
+           local_description = COALESCE(manga.local_description, d.local_description), \
+           local_status = COALESCE(manga.local_status, d.local_status), \
+           authors_overridden = MAX(manga.authors_overridden, d.authors_overridden), \
+           artists_overridden = MAX(manga.artists_overridden, d.artists_overridden), \
+           tags_overridden = MAX(manga.tags_overridden, d.tags_overridden) \
+         FROM (SELECT * FROM manga WHERE id = ?2) AS d WHERE manga.id = ?1",
+        keep,
+        from
+    )
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
+
+async fn carry_over_settings(tx: &mut SqliteConnection, keep: i64, from: i64) -> Result<()> {
     sqlx::query!(
         "INSERT OR IGNORE INTO manga_categories (manga_id, category_id) \
          SELECT ?, category_id FROM manga_categories WHERE manga_id = ?",
-        keep_id,
-        discard_id
+        keep,
+        from
     )
     .execute(&mut *tx)
     .await?;
-
-    // Delete the discard manga — cascades chapters, tracking, duplicate_pairs rows, etc.
-    sqlx::query!("DELETE FROM manga WHERE id = ?", discard_id)
-        .execute(&mut *tx)
-        .await?;
-
-    tx.commit().await?;
+    sqlx::query!(
+        "INSERT INTO download_rules (manga_id, rule_type, value, priority) \
+         SELECT ?1, rule_type, value, priority FROM download_rules \
+         WHERE manga_id = ?2 AND NOT EXISTS (SELECT 1 FROM download_rules WHERE manga_id = ?1)",
+        keep,
+        from
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "UPDATE manga SET scanlator_mode = (SELECT scanlator_mode FROM manga WHERE id = ?2) \
+         WHERE id = ?1 AND EXISTS (SELECT 1 FROM scanlator_preferences WHERE manga_id = ?2) \
+           AND NOT EXISTS (SELECT 1 FROM scanlator_preferences WHERE manga_id = ?1)",
+        keep,
+        from
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "INSERT INTO scanlator_preferences (manga_id, scanlator, priority, blocked) \
+         SELECT ?1, scanlator, priority, blocked FROM scanlator_preferences \
+         WHERE manga_id = ?2 AND NOT EXISTS (SELECT 1 FROM scanlator_preferences WHERE manga_id = ?1)",
+        keep,
+        from
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "INSERT OR IGNORE INTO webhook_manga_overrides (webhook_id, manga_id, enabled) \
+         SELECT webhook_id, ?, enabled FROM webhook_manga_overrides WHERE manga_id = ?",
+        keep,
+        from
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "INSERT OR IGNORE INTO manga_external_ids (manga_id, provider, external_id) \
+         SELECT ?, provider, external_id FROM manga_external_ids WHERE manga_id = ?",
+        keep,
+        from
+    )
+    .execute(&mut *tx)
+    .await?;
     Ok(())
 }
 
@@ -584,6 +760,13 @@ impl super::AppService {
         user_id: UserId,
     ) -> Result<()> {
         merge_manga(&self.db, keep_id, discard_id).await?;
+        self.carry_over_cover(MangaId(keep_id), MangaId(discard_id))
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!("Could not take over the cover of manga {discard_id}: {e}");
+            });
+        self.update_manga_fts(MangaId(keep_id)).await?;
+        self.invalidate_library();
         self.audit(
             Some(user_id),
             "manga.merge_duplicate",

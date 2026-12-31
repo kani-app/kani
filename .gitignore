@@ -1,7 +1,6 @@
 target
 wasm_sources
 CLAUDE.md
-AGENTS.md
 .claude/
 static/icons/*.png
 *.snap.new

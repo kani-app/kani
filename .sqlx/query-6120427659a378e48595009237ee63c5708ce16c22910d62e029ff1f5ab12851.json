@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE manga SET\n                    authors_overridden = CASE WHEN ? = 'author' THEN ? ELSE authors_overridden END,\n                    artists_overridden = CASE WHEN ? = 'artist' THEN ? ELSE artists_overridden END\n                 WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "6120427659a378e48595009237ee63c5708ce16c22910d62e029ff1f5ab12851"
+}

@@ -7,7 +7,9 @@ import { getState, subscribe } from '../cache.js';
 import { cancelDownload, getDownloadHistory, retryChapterDownload } from '../api.js';
 import { navigate } from '../router.js';
 import { iconX, iconCheck, iconWarning, iconDownload } from '../icons.js';
-import { formatChapterTitle, formatRelativeTime, getLocalInt, setLocal } from '../utils.js';
+import { formatChapterTitle } from '../chapter.js';
+import { formatRelativeTime, getLocalInt, setLocal } from '../utils.js';
+import { ProgressRing } from '../components/progress-ring.js';
 import { Icon } from '../components/icon.js';
 import { EmptyState } from '../components/empty-state.js';
 import { setPageHeader, clearPageHeader } from '../components/app-header.js';
@@ -16,6 +18,7 @@ import { canRetryDownload, downloadErrorText } from '../download-error.js';
 import { useBulkSelect } from '../hooks/use-bulk-select.js';
 import { useBusy } from '../hooks/use-busy.js';
 import { hasPermission } from '../session.js';
+import { getParam } from '../url-params.js';
 import { t } from '../i18n.js';
 const html = htm.bind(h);
 
@@ -45,11 +48,7 @@ function ActiveRow({ entry, selected, onToggle }) {
           aria-label=${t('downloads.row.select', { name: entry.name || t('downloads.item') })}
         />
         <div class="shrink-0 w-7 h-7 flex items-center justify-center rounded-full text-accent">
-          <svg class="w-4 h-4 dl-ring-spin" viewBox="0 0 32 32" aria-hidden="true">
-            <circle cx="16" cy="16" r="12" fill="none" stroke="currentColor" stroke-width="2.5" opacity="0.25" />
-            <circle cx="16" cy="16" r="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"
-              stroke-dasharray="56.5 18.9" />
-          </svg>
+          <${ProgressRing} share=${pct / 100} label=${t('chapter.mark.downloading')} />
         </div>
         <div class="flex-1 min-w-0">
           ${entry.mangaTitle && html`
@@ -73,14 +72,14 @@ function ActiveRow({ entry, selected, onToggle }) {
 function HistoryRow({ entry, onRetry }) {
   const { busy, run } = useBusy();
   const iconEl =
-    entry.status === 'completed' || entry.status === 'completed_hidden'
+    entry.status === 'completed'
       ? html`<${Icon} svg=${iconCheck} />`
       : entry.status === 'failed'
         ? html`<${Icon} svg=${iconWarning} />`
         : html`<${Icon} svg=${iconX} />`;
 
   const iconColor =
-    entry.status === 'completed' || entry.status === 'completed_hidden' ? 'text-success' :
+    entry.status === 'completed' ? 'text-success' :
     entry.status === 'failed' ? 'text-danger' : 'text-text-muted';
   
   const date = entry.downloadedAt ? new Date(entry.downloadedAt) : null;
@@ -122,7 +121,7 @@ function HistoryRow({ entry, onRetry }) {
 }
 
 function DownloadsPage() {
-  const [activeTab, setActiveTab] = useState(/** @type {'active'|'history'} */ ('active'));
+  const [activeTab, setActiveTab] = useState(/** @type {'active'|'history'} */ (getParam('tab') === 'history' ? 'history' : 'active'));
   const [historySize, setHistorySize] = useState(() => getLocalInt(HISTORY_KEY, 10));
   const [active, setActive] = useState(/** @type {ChapterProgress[]} */ ([]));
   const [history, setHistory] = useState(/** @type {any[]} */ ([]));
@@ -254,16 +253,18 @@ function DownloadsPage() {
               `}
             </div>
           `}
-          <div class="bg-surface border border-border rounded-xl overflow-x-hidden page-body--fit">
-            ${active.length === 0
-              ? html`<${EmptyState} icon=${iconDownload} title=${t('downloads.empty.title')} subtitle=${t('downloads.empty.desc')} />`
-              : active.map(e => html`<${ActiveRow}
-                  key=${e.id}
-                  entry=${e}
-                  selected=${bulkActive.isSelected(e.id)}
-                  onToggle=${() => bulkActive.toggle(e.id)}
-                />`)
-            }
+          <div class="page-body--fit">
+            <div class="bg-surface border border-border rounded-xl overflow-x-hidden">
+              ${active.length === 0
+                ? html`<${EmptyState} icon=${iconDownload} title=${t('downloads.empty.title')} subtitle=${t('downloads.empty.desc')} />`
+                : active.map(e => html`<${ActiveRow}
+                    key=${e.id}
+                    entry=${e}
+                    selected=${bulkActive.isSelected(e.id)}
+                    onToggle=${() => bulkActive.toggle(e.id)}
+                  />`)
+              }
+            </div>
           </div>
         </div>
       `}
@@ -291,11 +292,13 @@ function DownloadsPage() {
               `}
             </div>
           `}
-          <div class="bg-surface border border-border rounded-xl overflow-x-hidden page-body--fit">
-            ${history.length === 0
-              ? html`<${EmptyState} icon=${iconCheck} title=${t('downloads.history.empty.title')} subtitle=${t('downloads.history.empty.desc')} />`
-              : history.map(e => html`<${HistoryRow} key=${e.id} entry=${e} onRetry=${retry} />`)
-            }
+          <div class="page-body--fit">
+            <div class="bg-surface border border-border rounded-xl overflow-x-hidden">
+              ${history.length === 0
+                ? html`<${EmptyState} icon=${iconCheck} title=${t('downloads.history.empty.title')} subtitle=${t('downloads.history.empty.desc')} />`
+                : history.map(e => html`<${HistoryRow} key=${e.id} entry=${e} onRetry=${retry} />`)
+              }
+            </div>
           </div>
         </div>
       `}

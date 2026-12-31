@@ -587,7 +587,8 @@ impl JobManager {
         .ok()
         .flatten()
         .flatten()
-        .map(|v| v as usize)
+        .and_then(|limit| usize::try_from(limit).ok())
+        .filter(|limit| (1..=16).contains(limit))
         .unwrap_or(concurrency.per_source_download_concurrency);
         let created = Arc::new(Semaphore::new(limit));
         per_source_semaphores.insert(source_id, Arc::clone(&created));
@@ -1287,6 +1288,27 @@ impl JobManager {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[tokio::test]
+    async fn a_stored_download_limit_outside_its_range_counts_as_none() {
+        let db = kani_shared_test::test_db().await;
+        let concurrency = ConcurrencyConfig {
+            page_concurrency: 1,
+            per_source_download_concurrency: 3,
+            scan_concurrency: 1,
+        };
+        for (stored, permits) in [(-1, 3), (0, 3), (17, 3), (i64::MAX, 3), (1, 1), (16, 16)] {
+            let id = kani_shared_test::insert_source(&db, &format!("limit-{stored}")).await;
+            sqlx::query("UPDATE sources SET download_concurrency = ? WHERE id = ?")
+                .bind(stored)
+                .bind(id)
+                .execute(&db)
+                .await
+                .unwrap();
+            let limit = JobManager::source_semaphore(&db, id, &concurrency, &DashMap::new()).await;
+            assert_eq!(limit.available_permits(), permits, "{stored}");
+        }
+    }
 
     #[test]
     fn priority_queue_orders_high_before_normal() {

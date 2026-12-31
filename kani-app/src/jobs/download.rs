@@ -6,12 +6,11 @@ use kani_shared::types::DownloadStatus;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
-use crate::events::{AppEvent, RefreshProgressEvent};
 use crate::ids::{ChapterId, MangaId};
 use crate::jobs::claim::DownloadClaim;
 use crate::jobs::error::{DownloadErrorKind, JobError};
 use crate::jobs::framework::{BackgroundJob, JobContext, JobId, JobPriority};
-use crate::service::chapter_name;
+use crate::service::chapter_label;
 use crate::service::replacement::Replacement;
 use crate::service::webhooks::WebhookPayload;
 
@@ -137,13 +136,13 @@ pub(crate) async fn run_chapter_download(
                 record_failure(&svc.db, chapter_id, &kind, resume_offset).await?;
             }
             if let Some(row) = sqlx::query!(
-                "SELECT volume, chapter_number, name FROM chapters WHERE id = ?",
+                "SELECT chapter_number, name FROM chapters WHERE id = ?",
                 chapter_id
             )
             .fetch_optional(&svc.db)
             .await?
             {
-                let name = chapter_name(row.volume, row.chapter_number, row.name);
+                let name = chapter_label(row.chapter_number, row.name.as_deref());
                 svc.downloader
                     .emit_chapter_failed(chapter_id.0, name, message.clone());
             }
@@ -486,8 +485,8 @@ impl BackgroundJob for MangaDownloadAllJob {
             if let Err(JobError::Download(ref kind)) = result
                 && kind.is_retryable()
                 && let Ok(Some(row)) = sqlx::query!(
-                    "SELECT c.manga_id, m.source_id, m.name as manga_title \
-                     FROM chapters c JOIN manga m ON c.manga_id = m.id WHERE c.id = ?",
+                    "SELECT c.manga_id, m.source_id, m.name as \"manga_title!: String\" \
+                     FROM chapters c JOIN series m ON c.manga_id = m.id WHERE c.id = ?",
                     chapter_id,
                 )
                 .fetch_optional(&ctx.pool)
@@ -504,190 +503,6 @@ impl BackgroundJob for MangaDownloadAllJob {
 
             ctx.progress.report(done as u64, total as u64, "").await;
         }
-
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct SourceScanJob {
-    id: JobId,
-    pub manga_id: i64,
-    pub manga_title: String,
-    pub source_id: i64,
-    pub trigger: String,
-}
-
-impl SourceScanJob {
-    pub fn new(manga_id: i64, manga_title: String, source_id: i64, trigger: String) -> Self {
-        Self {
-            id: JobId::new_v4(),
-            manga_id,
-            manga_title,
-            source_id,
-            trigger,
-        }
-    }
-}
-
-impl BackgroundJob for SourceScanJob {
-    const JOB_TYPE: &'static str = "source_scan";
-    type Output = usize;
-
-    fn id(&self) -> JobId {
-        self.id
-    }
-
-    fn description(&self) -> String {
-        format!("Scan {} for new chapters", self.manga_title)
-    }
-
-    async fn run(self: Box<Self>, ctx: JobContext) -> Result<usize, JobError> {
-        let svc = ctx.service();
-        let manga_id = MangaId::from(self.manga_id);
-
-        if ctx.cancel.is_cancelled() {
-            return Err(JobError::Cancelled);
-        }
-
-        let chapter_ids = svc
-            .check_manga(manga_id)
-            .await
-            .map_err(|e| JobError::Internal(e.to_string()))?;
-
-        ctx.progress.report(1, 1, "").await;
-
-        Ok(chapter_ids.len())
-    }
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct LibraryScanJob {
-    id: JobId,
-    pub manga_ids: Vec<i64>,
-    pub trigger: String,
-}
-
-impl LibraryScanJob {
-    pub fn new(manga_ids: Vec<i64>, trigger: String) -> Self {
-        Self {
-            id: JobId::new_v4(),
-            manga_ids,
-            trigger,
-        }
-    }
-}
-
-impl BackgroundJob for LibraryScanJob {
-    const JOB_TYPE: &'static str = "library_scan";
-    type Output = ();
-
-    fn id(&self) -> JobId {
-        self.id
-    }
-
-    fn description(&self) -> String {
-        format!("Scan library ({} manga)", self.manga_ids.len())
-    }
-
-    async fn run(self: Box<Self>, ctx: JobContext) -> Result<(), JobError> {
-        let svc = ctx.service();
-        let manga_ids: Vec<MangaId> = self.manga_ids.iter().map(|&id| MangaId::from(id)).collect();
-        let total = manga_ids.len();
-        let scan_concurrency = ctx.concurrency.scan_concurrency;
-
-        let manga_names: std::collections::HashMap<MangaId, String> = {
-            let ids_json = serde_json::to_string(&self.manga_ids).unwrap_or_default();
-            sqlx::query!(
-                "SELECT id, name FROM manga WHERE id IN (SELECT value FROM json_each(?))",
-                ids_json
-            )
-            .fetch_all(&ctx.pool)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .map(|r| (MangaId::from(r.id), r.name))
-            .collect()
-        };
-
-        let _ = svc
-            .refresh_tx
-            .send(AppEvent::Refresh(RefreshProgressEvent::Started {
-                total,
-                manga_ids: manga_ids.clone(),
-            }));
-
-        let mut join_set: JoinSet<(MangaId, String, Result<usize, String>)> = JoinSet::new();
-        let semaphore = Arc::new(tokio::sync::Semaphore::new(scan_concurrency));
-        let mut completed = 0usize;
-        let mut failed = 0usize;
-        let mut iter = manga_ids.into_iter().peekable();
-
-        loop {
-            while join_set.len() < scan_concurrency {
-                let Some(manga_id) = iter.next() else { break };
-                let svc2 = svc.clone();
-                let sem2 = Arc::clone(&semaphore);
-                let name = manga_names
-                    .get(&manga_id)
-                    .cloned()
-                    .unwrap_or_else(|| manga_id.to_string());
-                let cancel = ctx.cancel.clone();
-                join_set.spawn(async move {
-                    let _permit = sem2.acquire_owned().await.expect("semaphore closed");
-                    if cancel.is_cancelled() {
-                        return (manga_id, name, Err("cancelled".to_string()));
-                    }
-                    let result = svc2
-                        .check_manga(manga_id)
-                        .await
-                        .map(|ids| ids.len())
-                        .map_err(|e| e.to_string());
-                    (manga_id, name, result)
-                });
-            }
-
-            let Some(res) = join_set.join_next().await else {
-                break;
-            };
-            let (manga_id, manga_name, scan_result) =
-                res.map_err(|e| JobError::Internal(format!("scan task panicked: {e}")))?;
-
-            completed += 1;
-            let (success, new_chapters) = match scan_result {
-                Ok(count) => (true, count as u32),
-                Err(_) => {
-                    failed += 1;
-                    (false, 0)
-                }
-            };
-
-            let _ = svc
-                .refresh_tx
-                .send(AppEvent::Refresh(RefreshProgressEvent::MangaRefreshed {
-                    manga_id,
-                    manga_name,
-                    completed,
-                    total,
-                    success,
-                    new_chapters,
-                }));
-
-            ctx.progress
-                .report(completed as u64, total as u64, "")
-                .await;
-
-            if ctx.cancel.is_cancelled() {
-                break;
-            }
-        }
-
-        let _ = svc
-            .refresh_tx
-            .send(AppEvent::Refresh(RefreshProgressEvent::Completed {
-                total: completed,
-                failed,
-            }));
 
         Ok(())
     }

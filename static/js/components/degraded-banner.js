@@ -6,6 +6,7 @@ import * as api from '../api.js';
 import { hasPermission } from '../session.js';
 import { navigate } from '../router.js';
 import { t } from '../i18n.js';
+import { mountNotice } from './notice-bar.js';
 
 const html = htm.bind(h);
 
@@ -68,9 +69,8 @@ function DegradedBanner({ count, onDismiss }) {
  * Only `error` degradations raise it — a `warn` (the module cache being slower,
  * say) belongs in Diagnostics but does not deserve a banner on every page, and a
  * banner that appears for routine things stops being read.
- * @param {HTMLElement} appEl
  */
-export async function maybeShowDegradedBanner(appEl) {
+export async function maybeShowDegradedBanner() {
   try {
     if (document.getElementById('degraded-banner')) return;
     // Diagnostics is admin-only, so nobody else can act on this or follow the link.
@@ -89,12 +89,7 @@ export async function maybeShowDegradedBanner(appEl) {
     const mount = document.createElement('div');
     mount.id = 'degraded-banner';
 
-    const header = appEl.querySelector('header');
-    if (header?.nextSibling) {
-      appEl.insertBefore(mount, header.nextSibling);
-    } else {
-      appEl.appendChild(mount);
-    }
+    mountNotice(mount);
 
     render(
       html`<${DegradedBanner} count=${errors.length} onDismiss=${() => mount.remove()} />`,

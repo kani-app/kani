@@ -9,12 +9,27 @@ controls, and per-title automation.
 
 Kani stores the source title, description, authors, artists, tags, status, and cover when a title
 is added or refreshed. Local overrides let authorised users replace individual fields without
-losing the source value. Clearing an override returns that field to source-managed behavior.
+losing the source value. **Use the source's** on a field returns it to source-managed behavior.
 
 Metadata providers can enrich a title independently from its chapter source when one is installed
 and configured. Review the preview before applying enrichment.
 
+## Reading status and progress
+
+Reading status, score, and categories are at the top of the page, with how many chapters you have
+read and how many are downloaded. **Continue** opens the chapter you are reading, or the next one.
+
+The page opens with that chapter in view, and marks it. On a phone, a button above the list shows
+the newer ones.
+
+The menu at the top of the page has the link to the site, **Select chapters**, dismissing new
+chapters, and the trash.
+
 ## Chapter list
+
+Each chapter shows one state: downloaded, downloading, waiting, failed, damaged, or not downloaded.
+Choose **Failed** or **Damaged** to see why and to try again. **On this device** means the browser
+keeps a copy for reading offline.
 
 The chapter list can be sorted and paginated according to the source's capabilities. Kani retains
 chapter identity so read progress and downloads survive ordinary metadata refreshes. Source

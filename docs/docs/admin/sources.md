@@ -75,7 +75,8 @@ installing a new version of it, also lifts a block caused by repeated failures.
 When a source stops working:
 
 1. Check whether its upstream site is reachable and changed.
-2. Open the source's page: it says why the last listing failed. Source health shows how often it fails.
+2. Open the source's page: it says why the last listing failed. Source health shows what failed last, why,
+   and at which address. "Nothing on it matched" means the site answered, but its layout has changed.
 3. Refresh its trusted repository and review any update.
 4. Test search, manga details, chapters, and pages after updating.
 5. Preserve the previous artifact until the new version is proven.

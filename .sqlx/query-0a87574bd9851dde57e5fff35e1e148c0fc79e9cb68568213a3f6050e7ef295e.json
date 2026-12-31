@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO user_page_bookmarks (user_id, chapter_id, page_index) SELECT ?1, ?2, ?3 WHERE ?2 IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "0a87574bd9851dde57e5fff35e1e148c0fc79e9cb68568213a3f6050e7ef295e"
+}

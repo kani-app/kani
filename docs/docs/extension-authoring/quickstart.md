@@ -2,7 +2,7 @@
 
 This walkthrough creates a declarative YAML source, records one real response as a local fixture,
 tests extraction against that fixture, and optionally builds a WASM component. Kani installs and
-publishes YAML extensions as they are, so stop after step 4 unless you want a compiled component. Run
+publishes YAML extensions as they are, so stop after step 5 unless you want a compiled component. Run
 the commands from the Kani repository; if `kani-cli` is installed separately, replace
 `cargo run -p kani-cli --` with `kani-cli`.
 
@@ -16,9 +16,10 @@ instead scaffold a Rust/WASM crate, but that is the advanced path covered by
 cargo run -p kani-cli -- new my-source
 ```
 
-This creates `my-source.yaml`. Open it and set the source identity, base URL, endpoint routes, and
-extraction fields. Keep the [YAML schema](yaml-schema.md) and [DSL grammar](dsl-grammar.md) nearby
-as references rather than trying to define the whole source at once.
+This creates `my-source.yaml`. Open it and replace every `TODO`: the base URL, the endpoint routes,
+and the containers. Then adjust the fields to the site. Keep the [YAML schema](yaml-schema.md) and
+[DSL grammar](dsl-grammar.md) nearby as references rather than trying to define the whole source at
+once.
 
 The [`kani-example`](https://github.com/kani-app/kani/tree/develop/kani-extensions/kani-example)
 development extension is a useful working implementation to read alongside this walkthrough.
@@ -48,7 +49,8 @@ site on every run:
 cargo run -p kani-cli -- repl record my-source.yaml popular --output popular.har
 ```
 
-The endpoint may be `popular`, `search`, `manga_details`, `chapter_list`, or `pages`. Add trailing
+The scaffold's `popular` uses the `search` endpoint, so this records a search without a query. The
+endpoint may be `popular`, `search`, `manga_details`, `chapter_list`, or `pages`. Add trailing
 `key=value` arguments for route placeholders and query parameters:
 
 ```bash
@@ -112,7 +114,20 @@ cargo run -p kani-cli -- repl explain 'self.first("h2").text().trim()'
 See [DSL grammar](dsl-grammar.md) for extraction behavior and [Rhai hooks](rhai-hooks.md) when a
 source needs bounded request or response scripting.
 
-## 5. Generate the Rust crate (optional)
+## 5. Use it in Kani
+
+Open **Sources**, choose **Add source**, then **Paste YAML**, and paste the whole file. **Upload file** and
+**From URL** take the same file. A source with `unrestricted_http: true` stays off until someone approves it.
+
+To change or repair a source, edit the file, repeat step 4, and add it again. Kani replaces the source that
+has the same `id`, and keeps its settings and its series. If that source came from a repository, Kani first asks
+you to confirm the change of author.
+
+When a source stops working, its settings say what failed last, why, and at which address. Record the
+endpoint it names again. A row count of 0 means the site changed its layout: compare the recorded page with
+the endpoint's `container` and fields, then correct them.
+
+## 6. Generate the Rust crate (optional)
 
 ```bash
 cargo run -p kani-cli -- generate my-source.yaml
@@ -122,7 +137,7 @@ Generation compiles the validated declaration into a generated Rust crate. Conti
 YAML and regenerate; do not maintain the generated source as a second implementation. Use
 `--force` when intentionally replacing an existing generated crate.
 
-## 6. Build the WASM component (optional)
+## 7. Build the WASM component (optional)
 
 ```bash
 cargo run -p kani-cli -- build kani-my-source

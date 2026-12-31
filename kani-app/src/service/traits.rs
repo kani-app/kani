@@ -6,7 +6,7 @@
 use crate::error::Result;
 use crate::ids::{ChapterId, MangaId, UserId};
 use crate::models::{
-    ChapterPageManifest, LocalMetadataUpdate, Manga, OrphanedManga, PendingImportRow,
+    ChapterPageManifest, ChapterPlace, LocalMetadataUpdate, Manga, OrphanedManga, PendingImportRow,
     RefreshOptions, SourceHealthRow,
 };
 use crate::service::AppService;
@@ -15,6 +15,7 @@ use crate::service::dedup::DuplicatePair;
 use crate::service::import::tachiyomi::{
     TachiyomiImportOptions, TachiyomiImportResult, TachiyomiPreview,
 };
+use crate::service::preferences::PreferenceValue;
 use crate::service::trackers::{TrackerMangaResult, TrackerMappingItem, TrackerStatusItem};
 use kani_shared::types::{
     AppSettings, Category, Chapter, ChapterSortOrder, ContinueReadingChapter, DownloadRule,
@@ -46,7 +47,8 @@ pub trait SourceDomain: Send + Sync {
     async fn favourite_source_ids(&self, user_id: UserId)
     -> Result<std::collections::HashSet<i64>>;
     async fn get_filter_list(&self, id: i64) -> Result<kani_core::WitFilterList>;
-    async fn get_all_preferences(&self, source_id: i64) -> Result<Vec<(String, String)>>;
+    async fn preference_values(&self, source_id: i64) -> Result<Vec<PreferenceValue>>;
+    async fn preference_belongs_to_login(&self, source_id: i64, key: &str) -> bool;
     async fn set_preference(&self, source_id: i64, key: &str, value: &str) -> Result<()>;
     async fn append_pref_list_item(&self, source_id: i64, key: &str, item: String) -> Result<()>;
     async fn remove_pref_list_item(&self, source_id: i64, key: &str, item: &str) -> Result<()>;
@@ -136,8 +138,12 @@ impl SourceDomain for AppService {
         self.get_filter_list(id).await
     }
 
-    async fn get_all_preferences(&self, source_id: i64) -> Result<Vec<(String, String)>> {
-        self.get_all_preferences(source_id).await
+    async fn preference_values(&self, source_id: i64) -> Result<Vec<PreferenceValue>> {
+        self.preference_values(source_id).await
+    }
+
+    async fn preference_belongs_to_login(&self, source_id: i64, key: &str) -> bool {
+        self.preference_belongs_to_login(source_id, key).await
     }
 
     async fn set_preference(&self, source_id: i64, key: &str, value: &str) -> Result<()> {
@@ -308,6 +314,7 @@ impl JobDomain for AppService {
 #[async_trait::async_trait]
 /// Chapter listing, progress, annotation, and page-manifest boundary.
 pub trait ChapterDomain: Send + Sync {
+    async fn chapter_place(&self, chapter_id: ChapterId) -> Result<ChapterPlace>;
     async fn get_chapter_page_manifest(
         &self,
         chapter_id: ChapterId,
@@ -367,6 +374,10 @@ pub trait ChapterDomain: Send + Sync {
 
 #[async_trait::async_trait]
 impl ChapterDomain for AppService {
+    async fn chapter_place(&self, chapter_id: ChapterId) -> Result<ChapterPlace> {
+        self.chapter_place(chapter_id).await
+    }
+
     async fn get_chapter_page_manifest(
         &self,
         chapter_id: ChapterId,
@@ -461,8 +472,9 @@ impl ChapterDomain for AppService {
 #[async_trait::async_trait]
 /// Library listing, scanning, import, backup, and duplicate-management boundary.
 pub trait LibraryDomain: Send + Sync {
-    async fn scan_all_manga(&self) -> Result<uuid::Uuid>;
+    async fn scan_all_manga(&self, category_id: Option<i64>) -> Result<uuid::Uuid>;
     async fn scan_manga_ids(&self, ids: Vec<MangaId>) -> Result<uuid::Uuid>;
+    async fn library_checks(&self) -> Result<crate::models::LibraryChecks>;
     async fn get_library(&self, page: i32, order: i32) -> Result<Vec<Manga>>;
     async fn export_backup(
         &self,
@@ -507,12 +519,16 @@ pub trait LibraryDomain: Send + Sync {
 
 #[async_trait::async_trait]
 impl LibraryDomain for AppService {
-    async fn scan_all_manga(&self) -> Result<uuid::Uuid> {
-        self.scan_all_manga().await
+    async fn scan_all_manga(&self, category_id: Option<i64>) -> Result<uuid::Uuid> {
+        self.scan_all_manga(category_id).await
     }
 
     async fn scan_manga_ids(&self, ids: Vec<MangaId>) -> Result<uuid::Uuid> {
         self.scan_manga_ids(ids).await
+    }
+
+    async fn library_checks(&self) -> Result<crate::models::LibraryChecks> {
+        self.library_checks().await
     }
 
     async fn get_library(&self, page: i32, order: i32) -> Result<Vec<Manga>> {
@@ -639,18 +655,22 @@ pub trait MangaDomain: Send + Sync {
         filter_orphaned: Option<bool>,
     ) -> Result<Vec<ChapterId>>;
     async fn download_all_chapters(&self, manga_id: MangaId) -> Result<uuid::Uuid>;
-    async fn queue_manga_scan(&self, manga_id: MangaId, trigger: String) -> Result<uuid::Uuid>;
+    async fn queue_manga_scan(&self, manga_id: MangaId) -> Result<uuid::Uuid>;
     async fn cancel_all_downloads(&self, manga_id: MangaId) -> Result<()>;
     async fn refresh_manga_with_options(
         &self,
         manga_id: MangaId,
         opts: RefreshOptions,
     ) -> Result<()>;
-    async fn scan_for_new_chapters(&self, manga_id: MangaId) -> Result<Vec<i64>>;
     async fn toggle_auto_download(&self, manga_id: MangaId, enabled: bool) -> Result<()>;
     async fn toggle_auto_scan_manga(&self, manga_id: MangaId, enabled: bool) -> Result<()>;
     async fn toggle_download_all_preferred(&self, manga_id: MangaId, enabled: bool) -> Result<()>;
-    async fn update_manga_notes(&self, manga_id: MangaId, notes: Option<String>) -> Result<()>;
+    async fn update_manga_notes(
+        &self,
+        user_id: UserId,
+        manga_id: MangaId,
+        notes: Option<String>,
+    ) -> Result<()>;
     async fn update_local_metadata(
         &self,
         manga_id: MangaId,
@@ -704,7 +724,7 @@ pub trait MangaDomain: Send + Sync {
     ) -> Result<uuid::Uuid>;
     async fn queue_import_relink(&self, manga_id: MangaId) -> Result<uuid::Uuid>;
     async fn list_trash(&self) -> Result<Vec<Manga>>;
-    async fn purge_all_trash(&self) -> Result<u64>;
+    async fn purge_all_trash(&self, user_id: UserId) -> Result<u64>;
 }
 
 #[async_trait::async_trait]
@@ -788,19 +808,8 @@ impl MangaDomain for AppService {
         self.download_all_chapters(manga_id).await
     }
 
-    async fn queue_manga_scan(&self, manga_id: MangaId, trigger: String) -> Result<uuid::Uuid> {
-        let row = sqlx::query!("SELECT source_id, name FROM manga WHERE id = ?", manga_id)
-            .fetch_optional(&self.db_read)
-            .await?
-            .ok_or_else(|| {
-                crate::error::ServiceError::NotFound(format!("Manga {manga_id} not found"))
-            })?;
-        let job =
-            crate::jobs::download::SourceScanJob::new(manga_id.0, row.name, row.source_id, trigger);
-        self.job_manager
-            .submit(job)
-            .await
-            .map_err(|e| crate::error::ServiceError::Internal(e.to_string()))
+    async fn queue_manga_scan(&self, manga_id: MangaId) -> Result<uuid::Uuid> {
+        self.queue_manga_scan(manga_id).await
     }
 
     async fn cancel_all_downloads(&self, manga_id: MangaId) -> Result<()> {
@@ -815,10 +824,6 @@ impl MangaDomain for AppService {
         self.refresh_manga_with_options(manga_id, opts).await
     }
 
-    async fn scan_for_new_chapters(&self, manga_id: MangaId) -> Result<Vec<i64>> {
-        self.scan_for_new_chapters(manga_id).await
-    }
-
     async fn toggle_auto_download(&self, manga_id: MangaId, enabled: bool) -> Result<()> {
         self.toggle_auto_download(manga_id, enabled).await
     }
@@ -831,8 +836,13 @@ impl MangaDomain for AppService {
         self.toggle_download_all_preferred(manga_id, enabled).await
     }
 
-    async fn update_manga_notes(&self, manga_id: MangaId, notes: Option<String>) -> Result<()> {
-        self.update_manga_notes(manga_id, notes).await
+    async fn update_manga_notes(
+        &self,
+        user_id: UserId,
+        manga_id: MangaId,
+        notes: Option<String>,
+    ) -> Result<()> {
+        self.update_manga_notes(user_id, manga_id, notes).await
     }
 
     async fn update_local_metadata(
@@ -971,12 +981,15 @@ impl MangaDomain for AppService {
         manga_id: MangaId,
         opts: crate::models::RefreshOptions,
     ) -> Result<uuid::Uuid> {
-        let row = sqlx::query!("SELECT name FROM manga WHERE id = ?", manga_id)
-            .fetch_optional(&self.db_read)
-            .await?
-            .ok_or_else(|| {
-                crate::error::ServiceError::NotFound(format!("Manga {manga_id} not found"))
-            })?;
+        let row = sqlx::query!(
+            r#"SELECT name AS "name!: String" FROM series WHERE id = ?"#,
+            manga_id
+        )
+        .fetch_optional(&self.db_read)
+        .await?
+        .ok_or_else(|| {
+            crate::error::ServiceError::NotFound(format!("Manga {manga_id} not found"))
+        })?;
         let job = crate::jobs::refresh::RefreshMangaJob::new(manga_id.0, row.name, opts);
         self.job_manager
             .submit(job)
@@ -988,8 +1001,8 @@ impl MangaDomain for AppService {
         self.list_trash().await
     }
 
-    async fn purge_all_trash(&self) -> Result<u64> {
-        self.purge_all_trash().await
+    async fn purge_all_trash(&self, user_id: UserId) -> Result<u64> {
+        self.purge_all_trash(user_id).await
     }
 }
 
@@ -1046,9 +1059,14 @@ pub trait TrackerDomain: Send + Sync {
         &self,
         user_id: UserId,
         manga_id: MangaId,
-        status: MangaTrackingStatus,
+        status: Option<MangaTrackingStatus>,
     ) -> Result<()>;
-    async fn set_manga_score(&self, user_id: UserId, manga_id: MangaId, score: f64) -> Result<()>;
+    async fn set_manga_score(
+        &self,
+        user_id: UserId,
+        manga_id: MangaId,
+        score: Option<f64>,
+    ) -> Result<()>;
     async fn set_manga_tracking_enabled(
         &self,
         user_id: UserId,
@@ -1060,6 +1078,12 @@ pub trait TrackerDomain: Send + Sync {
         user_id: UserId,
         manga_id: MangaId,
         notify: bool,
+    ) -> Result<()>;
+    async fn set_manga_followed(
+        &self,
+        user_id: UserId,
+        manga_id: MangaId,
+        followed: bool,
     ) -> Result<()>;
     async fn set_reading_direction(
         &self,
@@ -1172,12 +1196,17 @@ impl TrackerDomain for AppService {
         &self,
         user_id: UserId,
         manga_id: MangaId,
-        status: MangaTrackingStatus,
+        status: Option<MangaTrackingStatus>,
     ) -> Result<()> {
         self.set_manga_status(user_id, manga_id, status).await
     }
 
-    async fn set_manga_score(&self, user_id: UserId, manga_id: MangaId, score: f64) -> Result<()> {
+    async fn set_manga_score(
+        &self,
+        user_id: UserId,
+        manga_id: MangaId,
+        score: Option<f64>,
+    ) -> Result<()> {
         self.set_manga_score(user_id, manga_id, score).await
     }
 
@@ -1198,6 +1227,15 @@ impl TrackerDomain for AppService {
         notify: bool,
     ) -> Result<()> {
         self.set_manga_notify(user_id, manga_id, notify).await
+    }
+
+    async fn set_manga_followed(
+        &self,
+        user_id: UserId,
+        manga_id: MangaId,
+        followed: bool,
+    ) -> Result<()> {
+        self.set_manga_followed(user_id, manga_id, followed).await
     }
 
     async fn set_reading_direction(
@@ -1230,6 +1268,13 @@ pub trait CategoryDomain: Send + Sync {
     async fn delete_category(&self, id: i64) -> Result<()>;
     async fn get_manga_categories(&self, manga_id: MangaId) -> Result<Vec<Category>>;
     async fn set_manga_categories(&self, manga_id: MangaId, category_ids: Vec<i64>) -> Result<()>;
+    async fn category_membership(&self, manga_ids: &[MangaId]) -> Result<Vec<(i64, i64)>>;
+    async fn change_manga_categories(
+        &self,
+        manga_ids: &[MangaId],
+        add: &[i64],
+        remove: &[i64],
+    ) -> Result<()>;
 }
 
 #[async_trait::async_trait]
@@ -1254,6 +1299,17 @@ impl CategoryDomain for AppService {
     }
     async fn set_manga_categories(&self, manga_id: MangaId, category_ids: Vec<i64>) -> Result<()> {
         self.set_manga_categories(manga_id, category_ids).await
+    }
+    async fn category_membership(&self, manga_ids: &[MangaId]) -> Result<Vec<(i64, i64)>> {
+        self.category_membership(manga_ids).await
+    }
+    async fn change_manga_categories(
+        &self,
+        manga_ids: &[MangaId],
+        add: &[i64],
+        remove: &[i64],
+    ) -> Result<()> {
+        self.change_manga_categories(manga_ids, add, remove).await
     }
 }
 
@@ -1381,7 +1437,10 @@ mod tests {
         async fn get_filter_list(&self, _id: i64) -> Result<kani_core::WitFilterList> {
             unimplemented!()
         }
-        async fn get_all_preferences(&self, _source_id: i64) -> Result<Vec<(String, String)>> {
+        async fn preference_values(&self, _source_id: i64) -> Result<Vec<PreferenceValue>> {
+            unimplemented!()
+        }
+        async fn preference_belongs_to_login(&self, _source_id: i64, _key: &str) -> bool {
             unimplemented!()
         }
         async fn set_preference(&self, _source_id: i64, _key: &str, _value: &str) -> Result<()> {
@@ -1531,6 +1590,9 @@ mod tests {
 
     #[async_trait::async_trait]
     impl ChapterDomain for FixedChapters {
+        async fn chapter_place(&self, _chapter_id: ChapterId) -> Result<ChapterPlace> {
+            unimplemented!()
+        }
         async fn get_bookmarks(
             &self,
             _user_id: UserId,
@@ -1634,10 +1696,13 @@ mod tests {
                 source_name: "deleted-source".into(),
             }])
         }
-        async fn scan_all_manga(&self) -> Result<uuid::Uuid> {
+        async fn scan_all_manga(&self, _category_id: Option<i64>) -> Result<uuid::Uuid> {
             unimplemented!()
         }
         async fn scan_manga_ids(&self, _ids: Vec<MangaId>) -> Result<uuid::Uuid> {
+            unimplemented!()
+        }
+        async fn library_checks(&self) -> Result<crate::models::LibraryChecks> {
             unimplemented!()
         }
         async fn get_library(&self, _page: i32, _order: i32) -> Result<Vec<Manga>> {
@@ -1781,11 +1846,7 @@ mod tests {
         async fn download_all_chapters(&self, _manga_id: MangaId) -> Result<uuid::Uuid> {
             unimplemented!()
         }
-        async fn queue_manga_scan(
-            &self,
-            _manga_id: MangaId,
-            _trigger: String,
-        ) -> Result<uuid::Uuid> {
+        async fn queue_manga_scan(&self, _manga_id: MangaId) -> Result<uuid::Uuid> {
             unimplemented!()
         }
         async fn cancel_all_downloads(&self, _manga_id: MangaId) -> Result<()> {
@@ -1796,9 +1857,6 @@ mod tests {
             _manga_id: MangaId,
             _opts: RefreshOptions,
         ) -> Result<()> {
-            unimplemented!()
-        }
-        async fn scan_for_new_chapters(&self, _manga_id: MangaId) -> Result<Vec<i64>> {
             unimplemented!()
         }
         async fn toggle_auto_download(&self, _manga_id: MangaId, _enabled: bool) -> Result<()> {
@@ -1816,6 +1874,7 @@ mod tests {
         }
         async fn update_manga_notes(
             &self,
+            _user_id: UserId,
             _manga_id: MangaId,
             _notes: Option<String>,
         ) -> Result<()> {
@@ -1920,7 +1979,7 @@ mod tests {
         async fn list_trash(&self) -> Result<Vec<Manga>> {
             unimplemented!()
         }
-        async fn purge_all_trash(&self) -> Result<u64> {
+        async fn purge_all_trash(&self, _user_id: UserId) -> Result<u64> {
             unimplemented!()
         }
     }
@@ -2027,7 +2086,7 @@ mod tests {
             &self,
             _user_id: UserId,
             _manga_id: MangaId,
-            _status: MangaTrackingStatus,
+            _status: Option<MangaTrackingStatus>,
         ) -> Result<()> {
             unimplemented!()
         }
@@ -2035,7 +2094,7 @@ mod tests {
             &self,
             _user_id: UserId,
             _manga_id: MangaId,
-            _score: f64,
+            _score: Option<f64>,
         ) -> Result<()> {
             unimplemented!()
         }
@@ -2052,6 +2111,14 @@ mod tests {
             _user_id: UserId,
             _manga_id: MangaId,
             _notify: bool,
+        ) -> Result<()> {
+            unimplemented!()
+        }
+        async fn set_manga_followed(
+            &self,
+            _user_id: UserId,
+            _manga_id: MangaId,
+            _followed: bool,
         ) -> Result<()> {
             unimplemented!()
         }
@@ -2111,6 +2178,17 @@ mod tests {
             &self,
             _manga_id: MangaId,
             _category_ids: Vec<i64>,
+        ) -> Result<()> {
+            unimplemented!()
+        }
+        async fn category_membership(&self, _manga_ids: &[MangaId]) -> Result<Vec<(i64, i64)>> {
+            unimplemented!()
+        }
+        async fn change_manga_categories(
+            &self,
+            _manga_ids: &[MangaId],
+            _add: &[i64],
+            _remove: &[i64],
         ) -> Result<()> {
             unimplemented!()
         }

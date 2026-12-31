@@ -7,8 +7,8 @@ pub fn run(
     inputs: &resolve::Inputs,
     with_hooks: bool,
 ) -> Result<(), CliError> {
-    let (ext, ep) = test_cmd::load_endpoint(file, endpoint)?;
-    let resolved = resolve::resolve(&ext, &ep, endpoint, inputs)?;
+    let (ext, ep, endpoint) = test_cmd::load_endpoint(file, endpoint)?;
+    let resolved = resolve::resolve(&ext, &ep, &endpoint, inputs)?;
 
     println!(
         "{} {}",

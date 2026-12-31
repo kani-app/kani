@@ -1,4 +1,5 @@
 use super::*;
+use crate::ids::ChapterId;
 use futures::StreamExt;
 
 const AUTO_MATCH_THRESHOLD: f64 = 0.9;
@@ -43,6 +44,28 @@ pub struct BulkMigrationSubmission {
     pub error: Option<String>,
 }
 
+fn json_list<T: serde::Serialize>(items: impl Iterator<Item = T>) -> Result<String> {
+    serde_json::to_string(&items.collect::<Vec<_>>())
+        .map_err(|e| ServiceError::Internal(format!("Could not list chapters: {e}")))
+}
+
+async fn remove_partial_downloads(series_dir: &std::path::Path) -> std::io::Result<()> {
+    let mut entries = match tokio::fs::read_dir(series_dir).await {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    while let Some(entry) = entries.next_entry().await? {
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".tmp_staging_")
+        {
+            tokio::fs::remove_dir_all(entry.path()).await?;
+        }
+    }
+    Ok(())
+}
+
 fn item_error(e: ServiceError) -> String {
     match e {
         ServiceError::NotFound(m)
@@ -53,25 +76,28 @@ fn item_error(e: ServiceError) -> String {
     }
 }
 
-pub(super) struct MigrationContext {
-    pub new_details: wit_types::MangaInfo,
-    pub target_chapters: Vec<wit_types::ChapterInfo>,
-    pub matched: Vec<(i64, String)>,
-    pub orphaned_ids: Vec<i64>,
-    pub unmatched_new: Vec<wit_types::ChapterInfo>,
-    pub downloaded_orphan_ids: Vec<i64>,
+struct MigrationTarget {
+    details: wit_types::MangaInfo,
+    chapters: Vec<wit_types::ChapterInfo>,
     /// The target's listing hit the page ceiling, so "absent from the listing"
     /// does not mean "does not exist on the target".
-    pub listing_truncated: bool,
+    listing_truncated: bool,
+}
+
+struct ChapterPlan {
+    matched: Vec<(i64, String)>,
+    orphaned_ids: Vec<i64>,
+    unmatched_new: Vec<wit_types::ChapterInfo>,
+    downloaded_orphan_ids: Vec<i64>,
+    same_number: Vec<(i64, i64)>,
 }
 
 impl AppService {
-    pub(super) async fn resolve_migration_context(
+    async fn fetch_migration_target(
         &self,
-        manga_db_id: crate::ids::MangaId,
         target_source_id: i64,
         target_source_manga_id: &str,
-    ) -> Result<MigrationContext> {
+    ) -> Result<MigrationTarget> {
         let conflict = sqlx::query_scalar!(
             "SELECT id FROM manga WHERE source_id = ? AND source_manga_id = ?",
             target_source_id,
@@ -89,41 +115,66 @@ impl AppService {
         let raw = self
             .get_manga_details(target_source_id, target_source_manga_id)
             .await?;
-        let new_details: wit_types::MangaInfo = serde_json::from_str(&raw)
+        let details: wit_types::MangaInfo = serde_json::from_str(&raw)
             .map_err(|e| ServiceError::Internal(format!("Failed to parse manga details: {e}")))?;
 
-        let (target_chapters, listing_truncated) = self
+        let (mut chapters, listing_truncated) = self
             .fetch_all_chapter_pages_checked(target_source_id, target_source_manga_id)
             .await?;
+        let mut listed = HashSet::new();
+        chapters.retain(|c| listed.insert(c.id.clone()));
 
-        let existing_chapters = sqlx::query!(
-            "SELECT id, chapter_number, download_status FROM chapters WHERE manga_id = ?",
+        Ok(MigrationTarget {
+            details,
+            chapters,
+            listing_truncated,
+        })
+    }
+
+    async fn plan_chapters(
+        &self,
+        manga_db_id: crate::ids::MangaId,
+        target: &[wit_types::ChapterInfo],
+    ) -> Result<ChapterPlan> {
+        let existing = sqlx::query!(
+            "SELECT id, chapter_number, download_status FROM chapters WHERE manga_id = ? \
+             ORDER BY download_status = 2 DESC, \
+                      id IN (SELECT chapter_id FROM kept_chapters) DESC, is_orphaned, id",
             manga_db_id
         )
-        .fetch_all(&self.db_read)
+        .fetch_all(&self.db)
         .await?;
 
-        let existing_pairs: Vec<(i64, f64)> = existing_chapters
-            .iter()
-            .map(|c| (c.id, c.chapter_number))
-            .collect();
-        let (matched, orphaned_ids, unmatched_new) =
-            match_chapters_inner(&existing_pairs, &target_chapters);
+        let pairs: Vec<(i64, f64)> = existing.iter().map(|c| (c.id, c.chapter_number)).collect();
+        let (matched, orphaned_ids, unmatched_new) = match_chapters_inner(&pairs, target);
 
-        let downloaded_orphan_ids: Vec<i64> = existing_chapters
+        let left: HashSet<i64> = orphaned_ids.iter().copied().collect();
+        let downloaded_orphan_ids = existing
             .iter()
-            .filter(|c| orphaned_ids.contains(&c.id) && c.download_status == 2)
+            .filter(|c| left.contains(&c.id) && c.download_status == 2)
             .map(|c| c.id)
             .collect();
+        let mut taken_over_by: HashMap<OrderedFloat<f64>, i64> = HashMap::new();
+        for c in existing.iter().filter(|c| !left.contains(&c.id)) {
+            taken_over_by
+                .entry(OrderedFloat(c.chapter_number))
+                .or_insert(c.id);
+        }
+        let same_number = existing
+            .iter()
+            .filter(|c| left.contains(&c.id))
+            .filter_map(|c| {
+                let to = taken_over_by.get(&OrderedFloat(c.chapter_number))?;
+                Some((c.id, *to))
+            })
+            .collect();
 
-        Ok(MigrationContext {
-            new_details,
-            target_chapters,
+        Ok(ChapterPlan {
             matched,
             orphaned_ids,
             unmatched_new,
             downloaded_orphan_ids,
-            listing_truncated,
+            same_number,
         })
     }
 
@@ -133,17 +184,18 @@ impl AppService {
         target_source_id: i64,
         target_source_manga_id: String,
     ) -> Result<MigrationPreview> {
-        let ctx = self
-            .resolve_migration_context(manga_db_id, target_source_id, &target_source_manga_id)
+        let target = self
+            .fetch_migration_target(target_source_id, &target_source_manga_id)
             .await?;
+        let plan = self.plan_chapters(manga_db_id, &target.chapters).await?;
 
         Ok(MigrationPreview {
-            target_title: ctx.new_details.title,
-            target_cover_url: ctx.new_details.cover_url,
-            chapters_matched: ctx.matched.len(),
-            chapters_orphaned: ctx.orphaned_ids.len(),
-            chapters_new: ctx.unmatched_new.len(),
-            downloaded_chapters_at_risk: ctx.downloaded_orphan_ids.len(),
+            target_title: target.details.title,
+            target_cover_url: target.details.cover_url,
+            chapters_matched: plan.matched.len(),
+            chapters_orphaned: plan.orphaned_ids.len(),
+            chapters_new: plan.unmatched_new.len(),
+            downloaded_chapters_at_risk: plan.downloaded_orphan_ids.len(),
         })
     }
 
@@ -154,25 +206,33 @@ impl AppService {
         target_source_manga_id: String,
         keep_orphaned_downloads: bool,
     ) -> Result<MigrationResult> {
-        let old_manga = sqlx::query!("SELECT name FROM manga WHERE id = ?", manga_db_id)
-            .fetch_optional(&self.db_read)
-            .await?
-            .ok_or_else(|| ServiceError::NotFound(format!("Manga {manga_db_id} not found")))?;
-        let old_manga_name = old_manga.name;
-
-        let ctx = self
-            .resolve_migration_context(manga_db_id, target_source_id, &target_source_manga_id)
+        let MigrationTarget {
+            details: new_details,
+            chapters: target_chapters,
+            listing_truncated,
+        } = self
+            .fetch_migration_target(target_source_id, &target_source_manga_id)
             .await?;
 
-        let MigrationContext {
-            new_details,
-            target_chapters,
+        let _library_files = self.library_files.write().await;
+        let old_manga_name =
+            sqlx::query_scalar!("SELECT name FROM manga WHERE id = ?", manga_db_id)
+                .fetch_optional(&self.db)
+                .await?
+                .ok_or_else(|| ServiceError::NotFound(format!("Manga {manga_db_id} not found")))?;
+        let ChapterPlan {
             matched,
             orphaned_ids,
             unmatched_new,
             downloaded_orphan_ids,
-            listing_truncated,
-        } = ctx;
+            same_number,
+        } = self.plan_chapters(manga_db_id, &target_chapters).await?;
+        let newest_before = sqlx::query_scalar!(
+            r#"SELECT MAX(chapter_number) AS "newest: f64" FROM chapters WHERE manga_id = ?"#,
+            manga_db_id
+        )
+        .fetch_one(&self.db)
+        .await?;
 
         let new_count = unmatched_new.len();
 
@@ -195,6 +255,14 @@ impl AppService {
             )));
         }
 
+        if target_chapters.is_empty() && orphaned_ids.len() > downloaded_orphan_ids.len() {
+            return Err(ServiceError::Validation(
+                "The target source lists no chapters for this series, so moving it would remove \
+                 the chapters it has now. Refused."
+                    .to_string(),
+            ));
+        }
+
         let library_path = self.settings.read().await.library_path.clone();
         let old_dir_name = format!(
             "{} - {}",
@@ -207,29 +275,11 @@ impl AppService {
             manga_db_id
         );
 
-        let non_downloaded_orphan_ids: Vec<i64> = orphaned_ids
-            .iter()
-            .copied()
-            .filter(|id| !downloaded_orphan_ids.contains(id))
-            .collect();
-
         let mut orphaned_cbz_paths: Vec<std::path::PathBuf> = Vec::new();
         if !keep_orphaned_downloads {
-            for orphan_id in &downloaded_orphan_ids {
-                let ch = sqlx::query!(
-                    "SELECT name, chapter_number, volume FROM chapters WHERE id = ?",
-                    orphan_id
-                )
-                .fetch_optional(&self.db_read)
-                .await?;
-
-                if let Some(ch) = ch {
-                    let ch_name = chapter_name(ch.volume, ch.chapter_number, ch.name);
-                    orphaned_cbz_paths.push(library_path.join(&old_dir_name).join(format!(
-                        "{}.cbz",
-                        kani_core::utilities::sanitize_filename(&ch_name)
-                    )));
-                }
+            for id in &downloaded_orphan_ids {
+                let file = self.chapter_cbz_path(ChapterId(*id)).await?;
+                orphaned_cbz_paths.push(file.path);
             }
         }
 
@@ -250,11 +300,25 @@ impl AppService {
         .execute(&mut *tx)
         .await?;
 
+        sqlx::query!("DELETE FROM series_checks WHERE manga_id = ?", manga_db_id)
+            .execute(&mut *tx)
+            .await?;
+
         // Migrating by hand is the answer to an id the resolve job could not
         // repair, so it also settles the question the flag was asking.
         sqlx::query!(
             "DELETE FROM manga_import_links WHERE manga_id = ?",
             manga_db_id
+        )
+        .execute(&mut *tx)
+        .await?;
+
+        let taken_ids = json_list(target_chapters.iter().map(|c| c.id.as_str()))?;
+        sqlx::query!(
+            "UPDATE chapters SET source_chapter_id = 'moved-' || id \
+             WHERE manga_id = ? AND source_chapter_id IN (SELECT value FROM json_each(?))",
+            manga_db_id,
+            taken_ids
         )
         .execute(&mut *tx)
         .await?;
@@ -270,7 +334,8 @@ impl AppService {
             let vol: Option<i64> = target_ch.volume.map(|v| v as i64);
             sqlx::query!(
                 "UPDATE chapters SET source_chapter_id = ?, name = ?, language = ?,
-                scanlator = ?, uploaded_at = ?, volume = ? WHERE id = ?",
+                scanlator = ?, uploaded_at = ?, volume = ?, is_orphaned = 0,
+                download_error = NULL, resume_offset = 0 WHERE id = ?",
                 new_source_chapter_id,
                 target_ch.title,
                 target_ch.language,
@@ -282,36 +347,42 @@ impl AppService {
             .execute(&mut *tx)
             .await?;
         }
-        if keep_orphaned_downloads {
-            for orphan_id in &downloaded_orphan_ids {
-                sqlx::query!(
-                    "UPDATE chapters SET is_orphaned = 1 WHERE id = ?",
-                    orphan_id
-                )
-                .execute(&mut *tx)
-                .await?;
-            }
 
-            for orphan_id in &non_downloaded_orphan_ids {
-                sqlx::query!("DELETE FROM chapters WHERE id = ?", orphan_id)
-                    .execute(&mut *tx)
-                    .await?;
-            }
-        } else {
-            for orphan_id in &orphaned_ids {
-                sqlx::query!("DELETE FROM chapters WHERE id = ?", orphan_id)
-                    .execute(&mut *tx)
-                    .await?;
-            }
+        dedup::move_reading(&mut tx, &same_number).await?;
+        let left = json_list(orphaned_ids.iter())?;
+        if !keep_orphaned_downloads {
+            sqlx::query!(
+                "UPDATE chapters SET download_status = 0, file_path = NULL, content_hash = NULL, \
+                        manifest_json = NULL, file_verified_at = NULL, upgrade_available = NULL \
+                 WHERE id IN (SELECT value FROM json_each(?))",
+                left
+            )
+            .execute(&mut *tx)
+            .await?;
         }
+        let removed_count = sqlx::query!(
+            "DELETE FROM chapters WHERE id IN (SELECT value FROM json_each(?)) \
+             AND download_status != 2 AND id NOT IN (SELECT chapter_id FROM kept_chapters)",
+            left
+        )
+        .execute(&mut *tx)
+        .await?
+        .rows_affected() as usize;
+        sqlx::query!(
+            "UPDATE chapters SET is_orphaned = 1 WHERE id IN (SELECT value FROM json_each(?))",
+            left
+        )
+        .execute(&mut *tx)
+        .await?;
 
         for ch in &unmatched_new {
             let vol: Option<i64> = ch.volume.map(|v| v as i64);
+            let is_news = newest_before.is_some_and(|newest| ch.number > newest);
             sqlx::query!(
                 "INSERT OR IGNORE INTO chapters
                 (manga_id, source_chapter_id, name, chapter_number, language,
                 volume, scanlator, uploaded_at, discovered_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN CURRENT_TIMESTAMP END)",
                 manga_db_id,
                 ch.id,
                 ch.title,
@@ -319,7 +390,18 @@ impl AppService {
                 ch.language,
                 vol,
                 ch.scanlator,
-                ch.date_uploaded
+                ch.date_uploaded,
+                is_news
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
+        if let Some(newest) = newest_before {
+            sqlx::query!(
+                "INSERT INTO chapters_to_announce (chapter_id) \
+                 SELECT id FROM chapters WHERE manga_id = ? AND chapter_number > ?",
+                manga_db_id,
+                newest
             )
             .execute(&mut *tx)
             .await?;
@@ -351,6 +433,10 @@ impl AppService {
             {
                 tracing::warn!("Failed to delete orphaned CBZ {:?}: {}", cbz_path, e);
             }
+        }
+
+        if let Err(e) = remove_partial_downloads(&library_path.join(&old_dir_name)).await {
+            tracing::warn!("Failed to delete partial downloads in {old_dir_name:?}: {e}");
         }
 
         if old_dir_name != new_dir_name {
@@ -395,22 +481,11 @@ impl AppService {
             }
         }
 
-        let kept_count = if keep_orphaned_downloads {
-            downloaded_orphan_ids.len()
-        } else {
-            0
-        };
-        let removed_count = if keep_orphaned_downloads {
-            non_downloaded_orphan_ids.len()
-        } else {
-            orphaned_ids.len()
-        };
-
         Ok(MigrationResult {
             chapters_matched: matched.len(),
             chapters_orphaned: removed_count,
             chapters_new: new_count,
-            chapters_kept: kept_count,
+            chapters_kept: orphaned_ids.len() - removed_count,
         })
     }
 

@@ -700,6 +700,8 @@ pub struct Chapter {
     pub upgrade_available: Option<serde_json::Value>,
     #[serde(default)]
     pub has_earlier_copy: bool,
+    #[serde(default)]
+    pub is_new: bool,
 }
 
 #[cfg(feature = "host")]
@@ -808,8 +810,12 @@ impl MangaSortOrder {
         match self {
             Self::NameDesc => "m.name DESC, m.id DESC",
             Self::NameAsc => "m.name ASC, m.id ASC",
-            Self::UpdatedDesc => "m.updated_at DESC, m.name ASC",
-            Self::UpdatedAsc => "m.updated_at ASC, m.name ASC",
+            Self::UpdatedDesc => {
+                "MAX(m.created_at, COALESCE((SELECT MAX(discovered_at) FROM chapters WHERE manga_id = m.id), '')) DESC, m.name ASC"
+            }
+            Self::UpdatedAsc => {
+                "MAX(m.created_at, COALESCE((SELECT MAX(discovered_at) FROM chapters WHERE manga_id = m.id), '')) ASC, m.name ASC"
+            }
             Self::AddedDesc => "m.created_at DESC, m.name ASC",
             Self::AddedAsc => "m.created_at ASC, m.name ASC",
             Self::ScoreDesc => "umt.score DESC NULLS LAST, m.name ASC",
@@ -900,6 +906,8 @@ pub struct LibraryPage {
     pub items: Vec<MangaListItem>,
     pub has_next_page: bool,
     pub total_pages: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u32>,
 }
 
 #[cfg(feature = "host")]
@@ -1222,6 +1230,8 @@ pub struct RecentUpdateItem {
     #[serde(with = "time::serde::rfc3339::option")]
     pub discovered_at: std::option::Option<time::OffsetDateTime>,
     pub is_downloaded: bool,
+    #[serde(default)]
+    pub is_new: bool,
 }
 
 #[cfg(feature = "host")]
@@ -1470,6 +1480,8 @@ pub struct MangaTracking {
     pub total_chapters: i64,
     pub tracking_enabled: bool,
     pub notify_new_chapters: bool,
+    #[serde(default)]
+    pub followed: bool,
     pub reading_direction: String,
     pub reader_prefs: Option<String>,
 }
@@ -1481,6 +1493,10 @@ pub struct ContinueReadingChapter {
     pub chapter_number: f64,
     pub last_page: i64,
     pub page_count: i64,
+    #[serde(default)]
+    pub downloaded: bool,
+    #[serde(default)]
+    pub started: bool,
 }
 
 #[cfg(all(test, feature = "host"))]
@@ -1700,6 +1716,7 @@ mod tests {
             download_error: None,
             upgrade_available: None,
             has_earlier_copy: false,
+            is_new: true,
         });
     }
 

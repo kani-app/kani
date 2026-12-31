@@ -250,15 +250,17 @@ function JobsPage() {
         `}
       </div>
 
-      <div class=${'bg-surface border border-border rounded-xl overflow-x-hidden page-body--fit' + (loading ? ' opacity-60' : '')}>
-        ${jobs.length === 0 && !loading
-          ? html`<${EmptyState} icon=${emptyFor.icon} title=${emptyFor.title} subtitle=${emptyFor.subtitle} />`
-          : jobs.map(j => {
-              if (tab === 'active')    return html`<${ActiveJobRow}    key=${j.id} job=${j} onCancel=${handleCancel} onPause=${handlePause} onResume=${handleResume} />`;
-              if (tab === 'completed') return html`<${CompletedJobRow} key=${j.id} job=${j} />`;
-              return html`<${FailedJobRow} key=${j.id} job=${j} />`;
-            })
-        }
+      <div class="page-body--fit">
+        <div class=${'bg-surface border border-border rounded-xl overflow-x-hidden' + (loading ? ' opacity-60' : '')}>
+          ${jobs.length === 0 && !loading
+            ? html`<${EmptyState} icon=${emptyFor.icon} title=${emptyFor.title} subtitle=${emptyFor.subtitle} />`
+            : jobs.map(j => {
+                if (tab === 'active')    return html`<${ActiveJobRow}    key=${j.id} job=${j} onCancel=${handleCancel} onPause=${handlePause} onResume=${handleResume} />`;
+                if (tab === 'completed') return html`<${CompletedJobRow} key=${j.id} job=${j} />`;
+                return html`<${FailedJobRow} key=${j.id} job=${j} />`;
+              })
+          }
+        </div>
       </div>
 
       ${totalPages > 1 && html`

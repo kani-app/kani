@@ -10,6 +10,7 @@ pub fn router() -> Router<AppState> {
                 .route_layer(axum::middleware::from_fn(crate::etag::etag_middleware)),
         )
         .route("/library/scan-all", post(scan_all_library))
+        .route("/library/checks", get(library_checks))
         .route("/manga/scan", post(scan_manga_multiple))
         .route("/library/continue_reading", get(get_continue_reading_shelf))
         .route(
@@ -50,7 +51,10 @@ pub fn router() -> Router<AppState> {
             "/library/duplicates/{a}/{b}/dismiss",
             post(library_dismiss_duplicate),
         )
+        .route("/updates", get(get_updates))
         .route("/recent_updates", get(get_recent_updates))
+        .route("/recent_updates/dismiss", post(dismiss_recent_updates))
+        .route("/me/attention", get(get_attention))
         .route("/global_search", get(global_search_handler))
 }
 
@@ -77,11 +81,7 @@ pub(super) async fn get_library_filtered(
     ValidatedQuery(q): ValidatedQuery<LibraryQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     let manga_id_filter = if let Some(cid) = q.collection_id {
-        let col = state.service.get_collection(cid).await?;
-        let rule: kani_app::service::smart_collections::SmartCollectionRule =
-            serde_json::from_str(&col.rule_json)
-                .map_err(|e| AppError::InternalServerError(format!("Invalid rule JSON: {e}")))?;
-        let ids = state.service.evaluate_collection(&rule, user.id).await?;
+        let ids = collection_series(&state, cid, user.id).await?;
         Some(ids.into_iter().map(|id| id.0).collect::<Vec<_>>())
     } else {
         None
@@ -104,8 +104,8 @@ pub(super) async fn get_library_filtered(
         include_trashed: false,
         manga_id_filter,
     };
-    let (records, has_next_page, total_pages) =
-        state.get_library_filtered(user.id, &filter).await?;
+    let (records, has_next_page, total) = state.get_library_filtered(user.id, &filter).await?;
+    let page_size = u32::try_from(filter.page_size).unwrap_or(1).max(1);
 
     let items = records
         .into_iter()
@@ -116,20 +116,12 @@ pub(super) async fn get_library_filtered(
                 r.cover_url
                     .map(|url| sign_image_url(&url, &r.base_url, r.source_id, &state, None))
             };
-            let resume =
-                r.resume_chapter_id
-                    .map(|chapter_id| crate::types::ContinueReadingChapter {
-                        chapter_id,
-                        chapter_number: r.resume_chapter_number.unwrap_or(0.0),
-                        last_page: r.resume_last_page.unwrap_or(0),
-                        page_count: r.resume_page_count.unwrap_or(0),
-                    });
             crate::types::MangaListItem {
                 id: r.id.to_string(),
                 title: r.name,
                 cover_url,
                 new_chapter_count: r.new_chapter_count,
-                resume,
+                resume: r.resume,
                 match_field: r.match_field,
                 match_text: r.match_text,
                 import_link_status: r.import_link_status,
@@ -141,7 +133,8 @@ pub(super) async fn get_library_filtered(
     Ok(Json(crate::types::LibraryPage {
         items,
         has_next_page,
-        total_pages,
+        total_pages: Some(total.div_ceil(page_size)),
+        total: Some(total),
     }))
 }
 
@@ -158,8 +151,24 @@ pub(super) async fn scan_all_library(
     _: AuthGuard<crate::permissions::guards::LibraryRefresh>,
     State(svc): State<Arc<dyn LibraryDomain>>,
 ) -> Result<impl IntoResponse, AppError> {
-    let job_id = svc.scan_all_manga().await?;
+    let job_id = svc.scan_all_manga(None).await?;
     Ok(Json(json!({ "job_id": job_id })))
+}
+
+#[utoipa::path(
+    get, path = "/rest/library/checks",
+    responses(
+        (status = 200, description = "When the library was last checked for new chapters, and what went wrong"),
+        (status = 401, description = "Not authenticated"),
+    ),
+    security(("session" = [])),
+    tag = "library"
+)]
+pub(super) async fn library_checks(
+    _: AuthGuard<crate::permissions::guards::LibraryView>,
+    State(svc): State<Arc<dyn LibraryDomain>>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(svc.library_checks().await?))
 }
 
 /// Unified scan endpoint: scan all library manga or a specific list of IDs.
@@ -178,20 +187,34 @@ pub(super) async fn scan_all_library(
     tag = "library"
 )]
 pub(super) async fn scan_manga_multiple(
-    _: AuthGuard<crate::permissions::guards::LibraryRefresh>,
-    State(svc): State<Arc<dyn LibraryDomain>>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::LibraryRefresh>,
+    State(state): State<AppState>,
     Json(body): Json<ScanMangaRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    match body {
-        ScanMangaRequest::All { .. } => {
-            let job_id = svc.scan_all_manga().await?;
-            Ok(Json(json!({ "job_id": job_id })))
+    let job_id = match body {
+        ScanMangaRequest::Ids { ids } => state.scan_manga_ids(ids).await?,
+        ScanMangaRequest::All {
+            collection_id: Some(id),
+            ..
+        } => {
+            let ids = collection_series(&state, id, user.id).await?;
+            state.scan_manga_ids(ids).await?
         }
-        ScanMangaRequest::Ids { ids } => {
-            let job_id = svc.scan_manga_ids(ids).await?;
-            Ok(Json(json!({ "job_id": job_id })))
-        }
-    }
+        ScanMangaRequest::All { category_id, .. } => state.scan_all_manga(category_id).await?,
+    };
+    Ok(Json(json!({ "job_id": job_id })))
+}
+
+async fn collection_series(
+    state: &AppState,
+    collection_id: i64,
+    user_id: kani_app::ids::UserId,
+) -> Result<Vec<MangaId>, AppError> {
+    let collection = state.service.get_collection(collection_id).await?;
+    let rule: kani_app::service::smart_collections::SmartCollectionRule =
+        serde_json::from_str(&collection.rule_json)
+            .map_err(|e| AppError::InternalServerError(format!("Invalid rule JSON: {e}")))?;
+    Ok(state.service.evaluate_collection(&rule, user_id).await?)
 }
 
 #[utoipa::path(
@@ -447,6 +470,14 @@ pub(super) async fn library_restore(
                     .ok()
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(false);
+            }
+            Some("import_collections") => {
+                opts.import_collections = field
+                    .text()
+                    .await
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(true);
             }
             Some("import_repos") => {
                 import_repos = Some(
@@ -754,20 +785,23 @@ pub(super) async fn library_dismiss_duplicate(
     params(
         ("page" = Option<u32>, Query, description = "Page number"),
         ("page_size" = Option<u32>, Query, description = "Results per page"),
+        ("followed" = Option<bool>, Query, description = "Only series the caller follows (default false)"),
     ),
     responses(
-        (status = 200, description = "Recently updated chapters across all library manga"),
+        (status = 200, description = "Recently released chapters, one per chapter number; `is_new` marks those the caller has neither read nor dismissed"),
         (status = 401, description = "Not authenticated"),
     ),
     security(("session" = [])),
     tag = "library"
 )]
 pub(super) async fn get_recent_updates(
-    _: AuthGuard<crate::permissions::guards::LibraryView>,
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::LibraryView>,
     State(state): State<AppState>,
-    ValidatedQuery(q): ValidatedQuery<PageQuery>,
+    ValidatedQuery(q): ValidatedQuery<RecentUpdatesQuery>,
 ) -> Result<impl IntoResponse, AppError> {
-    let (mut items, has_next_page, total_pages) = state.get_recent_updates(q.page).await?;
+    let (mut items, has_next_page, total_pages) = state
+        .get_recent_updates(user.id, q.page, q.followed)
+        .await?;
     for u in &mut items {
         u.cover_url = if u.local_cover_path.is_some() {
             Some(local_cover_url(u.manga_id, "sm", u.cover_hash.as_deref()))
@@ -782,6 +816,77 @@ pub(super) async fn get_recent_updates(
         has_next_page,
         total_pages,
     }))
+}
+
+#[utoipa::path(
+    get, path = "/rest/updates",
+    params(
+        ("page" = Option<u32>, Query, description = "Page number"),
+        ("followed" = Option<bool>, Query, description = "Only series the caller follows (default false)"),
+    ),
+    responses(
+        (status = 200, description = "Series with released chapters, those with new ones first. `state` is `new`, `read`, `dismissed` or `earlier`; `chapters` holds the new chapters, or else those of the latest find"),
+        (status = 400, description = "Invalid page"),
+        (status = 401, description = "Not authenticated"),
+    ),
+    security(("session" = [])),
+    tag = "library"
+)]
+pub(super) async fn get_updates(
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::LibraryView>,
+    State(state): State<AppState>,
+    ValidatedQuery(q): ValidatedQuery<RecentUpdatesQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    let (mut series, total_pages) = state.updated_series(user.id, q.page, q.followed).await?;
+    for s in &mut series {
+        s.cover_url = if s.local_cover_path.is_some() {
+            Some(local_cover_url(s.manga_id, "sm", s.cover_hash.as_deref()))
+        } else {
+            s.cover_url
+                .as_deref()
+                .map(|url| sign_image_url(url, &s.base_url, s.source_id, &state, None))
+        };
+    }
+    Ok(Json(serde_json::json!({
+        "series": series,
+        "has_next_page": i64::from(q.page) < i64::from(total_pages),
+        "total_pages": total_pages,
+    })))
+}
+
+#[utoipa::path(
+    post, path = "/rest/recent_updates/dismiss",
+    request_body = DismissUpdatesRequest,
+    responses(
+        (status = 204, description = "Nothing listed counts as new for the caller any more"),
+        (status = 401, description = "Not authenticated"),
+    ),
+    security(("session" = [])),
+    tag = "library"
+)]
+pub(super) async fn dismiss_recent_updates(
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::LibraryView>,
+    State(state): State<AppState>,
+    Json(body): Json<DismissUpdatesRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    state.dismiss_updates(user.id, body.followed).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    get, path = "/rest/me/attention",
+    responses(
+        (status = 200, description = "Counts of new chapters, upgrades, failed downloads and series that could not be checked"),
+        (status = 401, description = "Not authenticated"),
+    ),
+    security(("session" = [])),
+    tag = "library"
+)]
+pub(super) async fn get_attention(
+    AuthGuard(user, _): AuthGuard<crate::permissions::guards::LibraryView>,
+    State(state): State<AppState>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.attention(user.id).await?))
 }
 
 #[utoipa::path(
@@ -868,10 +973,13 @@ mod tests {
                 source_name: "removed-ext".into(),
             }])
         }
-        async fn scan_all_manga(&self) -> kani_app::error::Result<uuid::Uuid> {
+        async fn scan_all_manga(&self, _: Option<i64>) -> kani_app::error::Result<uuid::Uuid> {
             unimplemented!()
         }
         async fn scan_manga_ids(&self, _: Vec<MangaId>) -> kani_app::error::Result<uuid::Uuid> {
+            unimplemented!()
+        }
+        async fn library_checks(&self) -> kani_app::error::Result<kani_app::models::LibraryChecks> {
             unimplemented!()
         }
         async fn get_library(&self, _: i32, _: i32) -> kani_app::error::Result<Vec<Manga>> {

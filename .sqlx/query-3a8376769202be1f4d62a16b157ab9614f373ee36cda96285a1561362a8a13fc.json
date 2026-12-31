@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT m.id AS \"id!: MangaId\", m.source_id, m.name AS \"name!: String\", m.cover_url,\n                   m.local_cover_path, m.cover_hash, s.base_url\n            FROM (\n                SELECT c.manga_id, MAX(t.last_read_at) AS read_at\n                FROM user_chapter_tracking t JOIN chapters c ON c.id = t.chapter_id\n                WHERE t.user_id = ? AND (t.is_read OR t.last_page_read > 0)\n                GROUP BY c.manga_id\n            ) history\n            JOIN series m ON m.id = history.manga_id\n            JOIN sources s ON s.id = m.source_id\n            WHERE m.deleted_at IS NULL\n            ORDER BY history.read_at DESC, m.id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: MangaId",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "source_id",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "name!: String",
+        "ordinal": 2,
+        "type_info": "Null"
+      },
+      {
+        "name": "cover_url",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "local_cover_path",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "cover_hash",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "base_url",
+        "ordinal": 6,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "3a8376769202be1f4d62a16b157ab9614f373ee36cda96285a1561362a8a13fc"
+}

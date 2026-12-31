@@ -1,7 +1,38 @@
 use super::*;
 use crate::ids::{ChapterId, MangaId, UserId};
 
+#[derive(Debug, serde::Serialize)]
+pub struct SeriesProgress {
+    pub chapters: i64,
+    pub read: i64,
+    pub downloaded: i64,
+}
+
 impl AppService {
+    pub async fn series_progress(
+        &self,
+        user_id: UserId,
+        manga_id: MangaId,
+    ) -> Result<SeriesProgress> {
+        Ok(sqlx::query_as!(
+            SeriesProgress,
+            r#"WITH read_numbers AS (
+                   SELECT c.chapter_number FROM chapters c
+                   JOIN user_chapter_tracking t ON t.chapter_id = c.id
+                   WHERE c.manga_id = ?2 AND t.user_id = ?1 AND t.is_read)
+               SELECT COUNT(DISTINCT chapter_number) AS "chapters!: i64",
+                      COUNT(DISTINCT CASE WHEN chapter_number IN (SELECT chapter_number FROM read_numbers)
+                                          THEN chapter_number END) AS "read!: i64",
+                      COUNT(DISTINCT CASE WHEN download_status = 2 THEN chapter_number END)
+                          AS "downloaded!: i64"
+               FROM chapters WHERE manga_id = ?2 AND NOT is_orphaned"#,
+            user_id,
+            manga_id
+        )
+        .fetch_one(&self.db_read)
+        .await?)
+    }
+
     /// Manga this user has muted new-chapter notifications for.
     ///
     /// Returns only exceptions because notification is enabled by default.
@@ -30,6 +61,7 @@ impl AppService {
                 "Chapter {chapter_id} not found"
             )));
         }
+        let mut tx = self.db.begin().await?;
         sqlx::query(
             r#"INSERT INTO user_chapter_tracking (user_id, chapter_id, last_page_read, is_read, last_read_at)
                VALUES (?1, ?2, ?3,
@@ -43,9 +75,19 @@ impl AppService {
         .bind(user_id)
         .bind(chapter_id)
         .bind(page)
-        .execute(&self.db)
+        .execute(&mut *tx)
         .await?;
-        self.cache.invalidate_stats(user_id);
+        sqlx::query!(
+            "INSERT INTO user_manga_tracking (user_id, manga_id, status)
+             SELECT ?1, manga_id, 0 FROM chapters WHERE id = ?2
+             ON CONFLICT (user_id, manga_id) DO UPDATE SET status = 0 WHERE status IS NULL",
+            user_id,
+            chapter_id
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        self.cache.invalidate_library();
         Ok(())
     }
 
@@ -77,7 +119,7 @@ impl AppService {
         .execute(&self.db)
         .await?;
 
-        self.cache.invalidate_stats(user_id);
+        self.cache.invalidate_library();
         Ok(())
     }
 
@@ -85,9 +127,9 @@ impl AppService {
         &self,
         user_id: UserId,
         manga_id: MangaId,
-        status: kani_shared::types::MangaTrackingStatus,
+        status: Option<kani_shared::types::MangaTrackingStatus>,
     ) -> Result<()> {
-        let status_int = status as i64;
+        let status_int = status.map(|s| s as i64);
 
         sqlx::query!(
             r#"
@@ -285,31 +327,29 @@ impl AppService {
         .fetch_one(&self.db_read)
         .await?;
 
+        let default_enabled = self.settings.read().await.default_tracking_enabled;
         let (status, score, tracking_enabled, notify_new_chapters, reading_direction, reader_prefs) =
             match tracking {
                 Some(row) => {
                     let status = match row.status {
-                        0 => Some(kani_shared::types::MangaTrackingStatus::Reading),
-                        1 => Some(kani_shared::types::MangaTrackingStatus::OnHold),
-                        2 => Some(kani_shared::types::MangaTrackingStatus::Dropped),
-                        3 => Some(kani_shared::types::MangaTrackingStatus::PlanToRead),
-                        4 => Some(kani_shared::types::MangaTrackingStatus::Completed),
-                        5 => Some(kani_shared::types::MangaTrackingStatus::Rereading),
+                        Some(0) => Some(kani_shared::types::MangaTrackingStatus::Reading),
+                        Some(1) => Some(kani_shared::types::MangaTrackingStatus::OnHold),
+                        Some(2) => Some(kani_shared::types::MangaTrackingStatus::Dropped),
+                        Some(3) => Some(kani_shared::types::MangaTrackingStatus::PlanToRead),
+                        Some(4) => Some(kani_shared::types::MangaTrackingStatus::Completed),
+                        Some(5) => Some(kani_shared::types::MangaTrackingStatus::Rereading),
                         _ => None,
                     };
                     (
                         status,
                         row.score,
-                        row.tracking_enabled,
+                        row.tracking_enabled.unwrap_or(default_enabled),
                         row.notify_new_chapters.unwrap_or(true),
                         row.reading_direction,
                         row.reader_prefs,
                     )
                 }
-                None => {
-                    let default = self.settings.read().await.default_tracking_enabled;
-                    (None, None, default, true, None, None)
-                }
+                None => (None, None, default_enabled, true, None, None),
             };
 
         Ok(kani_shared::types::MangaTracking {
@@ -319,6 +359,7 @@ impl AppService {
             total_chapters,
             tracking_enabled,
             notify_new_chapters,
+            followed: self.is_followed(user_id, manga_id).await?,
             reading_direction: reading_direction.unwrap_or_else(|| "rtl".to_string()),
             reader_prefs,
         })
@@ -328,7 +369,7 @@ impl AppService {
         &self,
         user_id: UserId,
         manga_id: MangaId,
-        score: f64,
+        score: Option<f64>,
     ) -> Result<()> {
         sqlx::query!(
             r#"
@@ -345,122 +386,6 @@ impl AppService {
         .await?;
 
         Ok(())
-    }
-
-    /// Find the next chapter to read for a manga:
-    ///    1. The lowest in-progress chapter (started but not finished).
-    ///    2. Otherwise, the lowest unread chapter number, picking the preferred scanlator version.
-    ///
-    /// Returns `None` when all chapters are read or there are no chapters.
-    pub async fn get_continue_reading_chapter(
-        &self,
-        user_id: UserId,
-        manga_id: MangaId,
-    ) -> Result<Option<kani_shared::types::ContinueReadingChapter>> {
-        let in_progress = sqlx::query!(
-            r#"
-            SELECT c.id as "id: i64", c.chapter_number as "chapter_number: f64",
-                   uct.last_page_read as "last_page_read: i64",
-                   COALESCE(c.page_count, 0) as "page_count!: i64"
-            FROM chapters c
-            JOIN manga m ON m.id = c.manga_id
-            JOIN user_chapter_tracking uct ON uct.chapter_id = c.id
-            LEFT JOIN scanlator_preferences sp
-                ON sp.id = (SELECT sp2.id FROM scanlator_preferences sp2
-                            WHERE (sp2.manga_id = c.manga_id OR sp2.manga_id IS NULL)
-                              AND sp2.scanlator = c.scanlator
-                            ORDER BY sp2.manga_id IS NULL LIMIT 1)
-            WHERE c.manga_id = ? AND uct.user_id = ?
-              AND uct.is_read = false AND uct.last_page_read > 0
-              AND c.download_status = 2
-              AND (
-                  (m.scanlator_mode = 'priority' AND (sp.blocked IS NULL OR sp.blocked = 0)) OR
-                  (m.scanlator_mode = 'whitelist' AND sp.id IS NOT NULL)
-              )
-            ORDER BY c.chapter_number ASC
-            LIMIT 1
-            "#,
-            manga_id,
-            user_id,
-        )
-        .fetch_optional(&self.db_read)
-        .await?;
-
-        if let Some(row) = in_progress {
-            return Ok(Some(kani_shared::types::ContinueReadingChapter {
-                chapter_id: row.id,
-                chapter_number: row.chapter_number,
-                last_page: row.last_page_read,
-                page_count: row.page_count,
-            }));
-        }
-
-        let next_number = sqlx::query_scalar!(
-            r#"
-            SELECT MIN(c.chapter_number) as "num: f64"
-            FROM chapters c
-            JOIN manga m ON m.id = c.manga_id
-            LEFT JOIN scanlator_preferences sp 
-                ON sp.id = (SELECT sp2.id FROM scanlator_preferences sp2
-                            WHERE (sp2.manga_id = c.manga_id OR sp2.manga_id IS NULL)
-                              AND sp2.scanlator = c.scanlator
-                            ORDER BY sp2.manga_id IS NULL LIMIT 1)
-            WHERE c.manga_id = ?
-              AND c.download_status = 2
-              AND (
-                  (m.scanlator_mode = 'priority' AND (sp.blocked IS NULL OR sp.blocked = 0)) OR
-                  (m.scanlator_mode = 'whitelist' AND sp.id IS NOT NULL)
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM chapters c2
-                  JOIN user_chapter_tracking uct2 ON uct2.chapter_id = c2.id
-                  WHERE c2.manga_id = c.manga_id
-                    AND c2.chapter_number = c.chapter_number
-                    AND uct2.user_id = ?
-                    AND uct2.is_read = true
-              )
-            "#,
-            manga_id,
-            user_id,
-        )
-        .fetch_one(&self.db_read)
-        .await?;
-
-        let Some(chapter_number) = next_number else {
-            return Ok(None);
-        };
-
-        let chapter = sqlx::query!(
-            r#"
-            SELECT c.id as "id: i64", COALESCE(c.page_count, 0) as "page_count!: i64"
-            FROM chapters c
-            JOIN manga m ON m.id = c.manga_id
-            LEFT JOIN scanlator_preferences sp
-                ON sp.id = (SELECT sp2.id FROM scanlator_preferences sp2
-                            WHERE (sp2.manga_id = c.manga_id OR sp2.manga_id IS NULL)
-                              AND sp2.scanlator = c.scanlator
-                            ORDER BY sp2.manga_id IS NULL LIMIT 1)
-            WHERE c.manga_id = ? AND c.chapter_number = ?
-              AND c.download_status = 2
-              AND (
-                  (m.scanlator_mode = 'priority' AND (sp.blocked IS NULL OR sp.blocked = 0)) OR
-                  (m.scanlator_mode = 'whitelist' AND sp.id IS NOT NULL)
-              )
-            ORDER BY COALESCE(sp.priority, -1) DESC
-            LIMIT 1
-            "#,
-            manga_id,
-            chapter_number,
-        )
-        .fetch_optional(&self.db_read)
-        .await?;
-
-        Ok(chapter.map(|r| kani_shared::types::ContinueReadingChapter {
-            chapter_id: r.id,
-            chapter_number,
-            last_page: 0,
-            page_count: r.page_count,
-        }))
     }
 
     /// Returns all chapter IDs for a manga where chapter_number <= the given number.
@@ -535,6 +460,58 @@ impl AppService {
         .execute(&self.db)
         .await?;
         Ok(true)
+    }
+
+    pub async fn get_manga_note(
+        &self,
+        user_id: UserId,
+        manga_id: MangaId,
+    ) -> Result<Option<String>> {
+        let note = sqlx::query_scalar!(
+            "SELECT note FROM user_manga_notes WHERE user_id = ? AND manga_id = ?",
+            user_id,
+            manga_id,
+        )
+        .fetch_optional(&self.db_read)
+        .await?;
+        Ok(note)
+    }
+
+    pub async fn update_manga_notes(
+        &self,
+        user_id: UserId,
+        manga_id: MangaId,
+        notes: Option<String>,
+    ) -> Result<()> {
+        match notes.filter(|note| !note.trim().is_empty()) {
+            Some(note) => {
+                let saved = sqlx::query!(
+                    "INSERT INTO user_manga_notes (user_id, manga_id, note)
+                     SELECT ?, id, ? FROM manga WHERE id = ?
+                     ON CONFLICT (user_id, manga_id) DO UPDATE SET note = excluded.note",
+                    user_id,
+                    note,
+                    manga_id
+                )
+                .execute(&self.db)
+                .await?;
+                if saved.rows_affected() == 0 {
+                    return Err(ServiceError::NotFound(format!(
+                        "Manga {manga_id} not found"
+                    )));
+                }
+            }
+            None => {
+                sqlx::query!(
+                    "DELETE FROM user_manga_notes WHERE user_id = ? AND manga_id = ?",
+                    user_id,
+                    manga_id
+                )
+                .execute(&self.db)
+                .await?;
+            }
+        }
+        Ok(())
     }
 
     pub async fn get_chapter_note(

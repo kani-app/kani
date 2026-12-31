@@ -64,7 +64,17 @@ function _csrfToken() {
   return match ? decodeURIComponent(match.trim().slice('kani_csrf='.length)) : '';
 }
 
-async function _req(method, path, opts = {}) {
+function _req(method, path, opts = {}) {
+  const request = _send(method, path, opts);
+  if (['GET', 'HEAD', 'OPTIONS'].includes(method)) return request;
+  const change = request.then(
+    (result) => { clearCachedLists('library:'); return result; },
+  ).finally(() => _changesInFlight.delete(change));
+  _changesInFlight.add(change);
+  return change;
+}
+
+async function _send(method, path, opts) {
   let url = `/rest${path}`;
 
   if (opts.params) {
@@ -118,38 +128,35 @@ async function _req(method, path, opts = {}) {
 }
 
 
-/** @type {Map<string, { data: any, ts: number, revalidating: boolean }>} */
-const _swrCache = new Map();
+/** @type {Map<string, { data: any, ts: number }>} */
+const _cache = new Map();
+let _cacheGeneration = 0;
+const CACHE_TTL_MS = 30_000;
+
+/** @type {Set<Promise<any>>} */
+const _changesInFlight = new Set();
+const MAX_WAIT_FOR_CHANGES_MS = 2_000;
 
 /**
- * Stale-while-revalidate fetch helper. Returns cached data immediately if fresh
- * enough, revalidates in the background when stale, or fetches synchronously on
- * a cold miss.
+ * Returns the answer kept for `key` while it is fresh, and fetches it otherwise.
+ * An answer requested before the cache was cleared is returned but not kept.
  * @template T
  * @param {string} key
  * @param {() => Promise<T>} fetcher
- * @param {{ ttlMs?: number }} [opts]
  * @returns {Promise<T>}
  */
-export async function fetchSWR(key, fetcher, opts = {}) {
-  const ttl = opts.ttlMs ?? 30_000;
-  const entry = _swrCache.get(key);
-  const now = Date.now();
-  if (entry) {
-    if (now - entry.ts <= ttl) return entry.data;
-    if (!entry.revalidating) {
-      entry.revalidating = true;
-      fetcher().then(data => {
-        _swrCache.set(key, { data, ts: Date.now(), revalidating: false });
-      }).catch(() => {
-        const e = _swrCache.get(key);
-        if (e) e.revalidating = false;
-      });
-    }
-    return entry.data;
+export async function fetchCached(key, fetcher) {
+  if (_changesInFlight.size > 0) {
+    await Promise.race([
+      Promise.allSettled([..._changesInFlight]),
+      new Promise((resolve) => setTimeout(resolve, MAX_WAIT_FOR_CHANGES_MS)),
+    ]);
   }
+  const entry = _cache.get(key);
+  if (entry && Date.now() - entry.ts <= CACHE_TTL_MS) return entry.data;
+  const generation = _cacheGeneration;
   const data = await fetcher();
-  _swrCache.set(key, { data, ts: Date.now(), revalidating: false });
+  if (generation === _cacheGeneration) _cache.set(key, { data, ts: Date.now() });
   return data;
 }
 
@@ -159,13 +166,14 @@ export async function fetchSWR(key, fetcher, opts = {}) {
  * family, which is what a server-pushed invalidation needs.
  * @param {string} [prefix]
  */
-export function clearSWRCache(prefix) {
+export function clearCachedLists(prefix) {
+  _cacheGeneration++;
   if (!prefix) {
-    _swrCache.clear();
+    _cache.clear();
     return;
   }
-  for (const key of _swrCache.keys()) {
-    if (key.startsWith(prefix)) _swrCache.delete(key);
+  for (const key of _cache.keys()) {
+    if (key.startsWith(prefix)) _cache.delete(key);
   }
 }
 
@@ -188,7 +196,7 @@ export async function login(username, password) {
 }
 
 export async function logout() {
-  clearSWRCache();
+  clearCachedLists();
   // Dynamic import: session.js imports this module, so a static one would cycle.
   await import('./session.js').then((m) => m.clearRememberedPermissions()).catch(() => {});
   await _forgetOfflinePages();
@@ -210,7 +218,7 @@ export async function changePassword(currentPassword, newPassword) {
 }
 
 export async function logoutEverywhere() {
-  clearSWRCache();
+  clearCachedLists();
   await import('./session.js').then((m) => m.clearRememberedPermissions()).catch(() => {});
   await _forgetOfflinePages();
   return _req('POST', '/auth/logout_everywhere');
@@ -464,6 +472,14 @@ export async function getRemoteChapterSorts(sid, mangaId) {
 }
 
 /**
+ * @param {number} chapterId
+ * @returns {Promise<import('./components/reader/reader-screen.js').Place>}
+ */
+export async function getChapterPlace(chapterId) {
+  return _req('GET', `/chapter/${chapterId}/place`);
+}
+
+/**
  * Returns the page manifest for a locally downloaded chapter.
  * @param {number} chapterId
  * @returns {Promise<{
@@ -630,12 +646,22 @@ export async function togglePreferenceSelect(sid, key, item, selected) {
  */
 export async function getLibrary(params, signal) {
   const key = 'library:' + JSON.stringify(params);
-  return fetchSWR(key, () => _req('GET', '/library', { params, signal }));
+  return fetchCached(key, () => _req('GET', '/library', { params, signal }));
 }
 
-/** @param {number} page @param {AbortSignal} [signal] */
-export async function getRecentUpdates(page, signal) {
-  return _req('GET', '/recent_updates', { params: { page }, signal });
+/** @param {number} page @param {boolean} followed only the series this person follows @param {AbortSignal} [signal] */
+export async function getUpdates(page, followed, signal) {
+  return _req('GET', '/updates', { params: { page, followed }, signal });
+}
+
+/** @param {boolean} followed only the series this person follows */
+export async function dismissUpdates(followed) {
+  return _changesAttention(_req('POST', '/recent_updates/dismiss', { body: { followed } }));
+}
+
+/** @returns {Promise<{ new_chapters: number, upgrades: number, failed_downloads: number, unchecked_series: number }>} */
+export async function getAttention() {
+  return _req('GET', '/me/attention');
 }
 
 /**
@@ -763,9 +789,17 @@ export async function scanAllLibrary() {
  * Unified scan: scan all library manga or a specific list of IDs.
  * Emits SSE Started/MangaRefreshed/Completed events identical to scan-all.
  * @param {number[] | 'all'} idsOrAll
+ * @param {{ categoryId?: number | null, collectionId?: number | null }} [within]
  */
-export async function scanMangaMultiple(idsOrAll) {
-  return _req('POST', '/manga/scan', { body: { ids: idsOrAll } });
+export async function scanMangaMultiple(idsOrAll, { categoryId, collectionId } = {}) {
+  return _req('POST', '/manga/scan', {
+    body: { ids: idsOrAll, category_id: categoryId ?? undefined, collection_id: collectionId ?? undefined },
+  });
+}
+
+/** When the library was last checked for new chapters, and what went wrong. */
+export async function getLibraryChecks() {
+  return _req('GET', '/library/checks');
 }
 
 /** @param {number} id @param {boolean} enabled */
@@ -799,6 +833,7 @@ export async function uploadMangaCover(id, file) {
   body.append('file', file);
   const res = await fetch(`/rest/manga/${id}/cover`, { method: 'POST', credentials: 'include', headers: { 'X-CSRF-Token': _csrfToken() }, body });
   await _throwIfFailed(res);
+  clearCachedLists('library:');
   return res.status === 204 ? null : res.json().catch(() => null);
 }
 
@@ -818,7 +853,7 @@ export async function getFilterTags() { return _req('GET', '/filters/tags'); }
 
 /** @param {number} id */
 export async function markMangaSeen(id) {
-  return _req('PATCH', `/manga/${id}/seen`);
+  return _changesAttention(_req('PATCH', `/manga/${id}/seen`));
 }
 
 /** @param {number} id @param {boolean} enabled */
@@ -914,6 +949,28 @@ export async function previewDownloadRules(mangaId, kinds) {
 }
 
 
+/**
+ * @template T
+ * @param {Promise<T>} change
+ * @returns {Promise<T>}
+ */
+async function _changesNextChapter(change) {
+  const answer = await _changesAttention(change);
+  globalThis.dispatchEvent?.(new Event('kani:next-chapter'));
+  return answer;
+}
+
+/**
+ * @template T
+ * @param {Promise<T>} change
+ * @returns {Promise<T>}
+ */
+async function _changesAttention(change) {
+  const answer = await change;
+  globalThis.dispatchEvent?.(new Event('kani:attention'));
+  return answer;
+}
+
 /** @param {number} mangaId */
 export async function getScanlatorPrefs(mangaId) {
   return _req('GET', `/manga/${mangaId}/scanlator_preferences`);
@@ -921,17 +978,17 @@ export async function getScanlatorPrefs(mangaId) {
 
 /** @param {number} mangaId @param {string} scanlator @param {number} priority @param {boolean} [blocked] */
 export async function setScanlatorPref(mangaId, scanlator, priority, blocked = false) {
-  return _req('POST', `/manga/${mangaId}/scanlator_preferences`, { body: { scanlator, priority, blocked } });
+  return _changesNextChapter(_req('POST', `/manga/${mangaId}/scanlator_preferences`, { body: { scanlator, priority, blocked } }));
 }
 
 /** @param {number} id */
 export async function deleteScanlatorPref(id) {
-  return _req('DELETE', `/scanlator_preferences/${id}`);
+  return _changesNextChapter(_req('DELETE', `/scanlator_preferences/${id}`));
 }
 
 /** @param {number} mangaId @param {'priority'|'whitelist'} mode */
 export async function setScanlatorMode(mangaId, mode) {
-  return _req('PATCH', `/manga/${mangaId}/scanlator_mode`, { body: { mode } });
+  return _changesNextChapter(_req('PATCH', `/manga/${mangaId}/scanlator_mode`, { body: { mode } }));
 }
 
 /** @param {number} mangaId @returns {Promise<string[]>} */
@@ -978,7 +1035,7 @@ export async function setChapterProgress(chapterId, page) {
 
 /** @param {number[]} chapterIds @param {boolean} isRead */
 export async function setChapterReadStatus(chapterIds, isRead) {
-  return _req('PUT', '/chapters/read_status', { body: { chapter_ids: chapterIds, is_read: isRead } });
+  return _changesNextChapter(_req('PUT', '/chapters/read_status', { body: { chapter_ids: chapterIds, is_read: isRead } }));
 }
 
 /** @param {number} mangaId */
@@ -988,10 +1045,10 @@ export async function getMangaTracking(mangaId) {
 
 /**
  * @param {number} mangaId
- * @param {{ status?: string, score?: number }} data
+ * @param {{ status?: string, score?: number | null, tracking_enabled?: boolean, notify_new_chapters?: boolean, followed?: boolean }} data
  */
 export async function setMangaTracking(mangaId, data) {
-  return _req('PUT', `/manga/${mangaId}/tracking`, { body: data });
+  return _changesAttention(_req('PUT', `/manga/${mangaId}/tracking`, { body: data }));
 }
 
 
@@ -1037,9 +1094,16 @@ export async function getMangaCategories(mangaId) {
   return _req('GET', `/manga/${mangaId}/categories`);
 }
 
-/** @param {number} mangaId @param {number[]} categoryIds */
-export async function setMangaCategories(mangaId, categoryIds) {
-  return _req('PUT', `/manga/${mangaId}/categories`, { body: { category_ids: categoryIds } });
+/**
+ * @param {Array<number|string>} mangaIds @param {{ add?: number[], remove?: number[] }} change
+ */
+export async function changeMangaCategories(mangaIds, { add = [], remove = [] }) {
+  return _req('PATCH', '/categories/members', { body: { manga_ids: mangaIds.map(Number), add, remove } });
+}
+
+/** @param {Array<number|string>} mangaIds @returns {Promise<{ counts: Array<{ category_id: number, count: number }> }>} */
+export async function countCategoryMembers(mangaIds) {
+  return _req('POST', '/categories/members/count', { body: { manga_ids: mangaIds.map(Number) } });
 }
 
 
@@ -1179,9 +1243,9 @@ export async function getContinueReadingShelf(limit = 12) {
  * @param {boolean} isRead
  */
 export async function markChaptersFrom(mangaId, chapterNumber, isRead) {
-  return _req('POST', `/manga/${mangaId}/chapters/mark_from`, {
+  return _changesNextChapter(_req('POST', `/manga/${mangaId}/chapters/mark_from`, {
     body: { chapter_number: chapterNumber, is_read: isRead },
-  });
+  }));
 }
 
 /**
@@ -1190,9 +1254,9 @@ export async function markChaptersFrom(mangaId, chapterNumber, isRead) {
  * @param {boolean} isRead
  */
 export async function markChaptersUpTo(mangaId, chapterNumber, isRead) {
-  return _req('POST', `/manga/${mangaId}/chapters/mark_up_to`, {
+  return _changesNextChapter(_req('POST', `/manga/${mangaId}/chapters/mark_up_to`, {
     body: { chapter_number: chapterNumber, is_read: isRead },
-  });
+  }));
 }
 
 
@@ -1617,11 +1681,6 @@ export async function untrashManga(id) {
   return _req('POST', `/manga/${id}/untrash`);
 }
 
-/** @param {string} token */
-export async function untrashMangaByToken(token) {
-  return _req('POST', '/manga/untrash', { body: { token } });
-}
-
 export async function purgeTrashAll() {
   return _req('DELETE', '/trash');
 }
@@ -1846,7 +1905,7 @@ export async function previewBackupEncrypted(file, passphrase = '') {
  * @param {{ merge?: boolean, import_manga?: boolean, import_categories?: boolean,
  *            import_download_rules?: boolean, import_tracking?: boolean,
  *            import_chapter_progress?: boolean, import_settings?: boolean,
- *            import_repos?: boolean }} [opts]
+ *            import_repos?: boolean, import_collections?: boolean }} [opts]
  * @param {string} [passphrase]
  */
 export async function restoreBackupEncrypted(file, opts = {}, passphrase = '') {

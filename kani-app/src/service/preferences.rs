@@ -1,6 +1,53 @@
+use kani_core::PreferenceSpec;
+use kani_core::wasm::kani::extension::types::PrefKind;
+
 use super::*;
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct PreferenceValue {
+    pub key: String,
+    pub value: String,
+    pub saved: bool,
+}
+
+pub fn belongs_to_login(declared: &[PreferenceSpec], key: &str) -> bool {
+    let has_secret = declared.iter().any(|spec| spec.secret);
+    declared
+        .iter()
+        .find(|spec| spec.key == key)
+        .is_none_or(|spec| spec.secret || (has_secret && matches!(spec.kind, PrefKind::Text)))
+}
+
 impl AppService {
+    pub async fn preference_values(&self, source_id: i64) -> Result<Vec<PreferenceValue>> {
+        let stored = self.get_all_preferences(source_id).await?;
+        let declared = self.declared_preferences(source_id).await;
+        Ok(stored
+            .into_iter()
+            .map(|(key, value)| {
+                let shown = declared.iter().any(|spec| spec.key == key && !spec.secret);
+                PreferenceValue {
+                    saved: !value.is_empty(),
+                    value: if shown { value } else { String::new() },
+                    key,
+                }
+            })
+            .collect())
+    }
+
+    pub async fn preference_belongs_to_login(&self, source_id: i64, key: &str) -> bool {
+        belongs_to_login(&self.declared_preferences(source_id).await, key)
+    }
+
+    async fn declared_preferences(&self, source_id: i64) -> Vec<PreferenceSpec> {
+        self.get_source_pref_schema(source_id)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!(source_id, error = %e, "source preferences could not be listed");
+                Vec::new()
+            })
+    }
+
     /// Returns all preferences for a source as (key, value) pairs.
     pub async fn get_all_preferences(&self, source_id: i64) -> Result<Vec<(String, String)>> {
         let rows = sqlx::query!(
@@ -29,21 +76,16 @@ impl AppService {
     pub async fn set_preference(&self, source_id: i64, key: &str, value: &str) -> Result<()> {
         sqlx::query!("INSERT INTO source_preferences (source_id, key, value) VALUES (?, ?, ?) ON CONFLICT (source_id, key) DO UPDATE SET value = excluded.value", source_id, key, value)
             .execute(&self.db).await?;
+        let reloaded = self.reload_preferences(source_id).await;
         self.cache.invalidate_source(source_id);
-        self.reload_preferences(source_id).await
+        reloaded
     }
 
     pub(crate) async fn reload_preferences(&self, source_id: i64) -> Result<()> {
         let Some(backend) = self.sources.get_backend(source_id) else {
             return Ok(());
         };
-        let declared = self
-            .get_source_pref_schema(source_id)
-            .await
-            .unwrap_or_else(|e| {
-                tracing::warn!(source_id, error = %e, "source preferences could not be listed");
-                Vec::new()
-            });
+        let declared = self.declared_preferences(source_id).await;
         let prefs = Self::effective_preferences(&self.db, source_id, &declared).await?;
         backend.update_preferences(prefs);
         Ok(())

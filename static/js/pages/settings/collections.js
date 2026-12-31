@@ -12,17 +12,19 @@ import { EmptyState } from '../../components/empty-state.js';
 import { ErrorState } from '../../components/error-state.js';
 import { SettingsGroup } from './_shared.js';
 import { useBusy } from '../../hooks/use-busy.js';
+import { MANGA_STATUSES } from '../../manga-status.js';
 
 const html = htm.bind(h);
 
-const STATUS_LABELS = ['Ongoing', 'Completed', 'Hiatus', 'Cancelled', 'Unknown'];
+const statusLabel = (/** @type {number} */ code) => MANGA_STATUSES[code] ? t(`manga.status.${MANGA_STATUSES[code]}`) : code;
+
 
 function describeRule(ruleJson) {
   try {
     const r = JSON.parse(ruleJson);
     switch (r.op) {
       case 'has_unread': return t('collections.rule.has_unread');
-      case 'status': return `${t('collections.rule.status')}: ${STATUS_LABELS[r.value] ?? r.value}`;
+      case 'status': return `${t('collections.rule.status')}: ${statusLabel(r.value)}`;
       case 'tag': return `${t('collections.rule.tag')}: ${r.name}`;
       case 'chapter_count_gt': return t('collections.rule.chapter_count_gt_label', { count: r.value });
       case 'chapter_count_lt': return t('collections.rule.chapter_count_lt_label', { count: r.value });
@@ -73,7 +75,7 @@ function RuleBuilder({ rule, setRule }) {
             value=${String(rule.value ?? 0)}
             onChange=${(e) => setRule({ op, value: Number(e.target.value) })}
           >
-            ${STATUS_LABELS.map((l, i) => html`<option value=${i}>${l}</option>`)}
+            ${MANGA_STATUSES.map((_, i) => html`<option value=${i}>${statusLabel(i)}</option>`)}
           </select>`
         : op === 'tag'
         ? html`<input

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE manga SET local_name = COALESCE(manga.local_name, d.local_name), local_description = COALESCE(manga.local_description, d.local_description), local_status = COALESCE(manga.local_status, d.local_status), authors_overridden = MAX(manga.authors_overridden, d.authors_overridden), artists_overridden = MAX(manga.artists_overridden, d.artists_overridden), tags_overridden = MAX(manga.tags_overridden, d.tags_overridden) FROM (SELECT * FROM manga WHERE id = ?2) AS d WHERE manga.id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "383de662cd57d35dd1329e16fa45a73189ed058f4b14e86124c257aac4e555a2"
+}

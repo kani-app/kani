@@ -1,6 +1,10 @@
 use super::*;
 use crate::ids::MangaId;
 
+fn id_list<T: serde::Serialize>(ids: &[T]) -> Result<String> {
+    serde_json::to_string(ids).map_err(|e| ServiceError::Internal(e.to_string()))
+}
+
 impl AppService {
     pub async fn list_categories(&self) -> Result<Vec<kani_shared::types::Category>> {
         sqlx::query_as!(
@@ -95,6 +99,64 @@ impl AppService {
             .execute(&mut *tx)
             .await?;
         }
+        tx.commit().await?;
+        self.invalidate_library();
+        Ok(())
+    }
+
+    pub async fn category_membership(&self, manga_ids: &[MangaId]) -> Result<Vec<(i64, i64)>> {
+        let ids = id_list(manga_ids)?;
+        let rows = sqlx::query!(
+            r#"SELECT category_id, COUNT(*) AS "count!: i64" FROM manga_categories
+               WHERE manga_id IN (SELECT value FROM json_each(?)) GROUP BY category_id"#,
+            ids
+        )
+        .fetch_all(&self.db_read)
+        .await?;
+        Ok(rows.into_iter().map(|r| (r.category_id, r.count)).collect())
+    }
+
+    pub async fn change_manga_categories(
+        &self,
+        manga_ids: &[MangaId],
+        add: &[i64],
+        remove: &[i64],
+    ) -> Result<()> {
+        let manga = id_list(manga_ids)?;
+        let add = id_list(add)?;
+        let remove = id_list(remove)?;
+        let mut tx = self.db.begin().await?;
+        let missing = sqlx::query_scalar!(
+            r#"SELECT (SELECT COUNT(*) FROM json_each(?) WHERE value NOT IN (SELECT id FROM categories))
+                    + (SELECT COUNT(*) FROM json_each(?) WHERE value NOT IN (SELECT id FROM manga))
+               AS "missing!: i64""#,
+            add,
+            manga
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if missing > 0 {
+            return Err(ServiceError::NotFound(
+                "A category or series no longer exists".into(),
+            ));
+        }
+        sqlx::query!(
+            "DELETE FROM manga_categories
+             WHERE manga_id IN (SELECT value FROM json_each(?))
+               AND category_id IN (SELECT value FROM json_each(?))",
+            manga,
+            remove
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query!(
+            "INSERT OR IGNORE INTO manga_categories (manga_id, category_id)
+             SELECT m.value, c.value FROM json_each(?) m, json_each(?) c",
+            manga,
+            add
+        )
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         self.invalidate_library();
         Ok(())

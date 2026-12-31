@@ -187,3 +187,61 @@ async fn marking_from_a_chapter_leaves_the_earlier_ones_alone() {
     .unwrap();
     assert_eq!(read, [1.0, 2.0]);
 }
+
+#[tokio::test]
+async fn a_chapter_knows_its_series_and_its_neighbours_before_it_is_downloaded() {
+    use kani_shared_test::{insert_chapter, insert_manga, insert_source};
+
+    let (app, cookie, state) = common::admin_app_with_state().await;
+    let db = state.db.clone();
+    let source = insert_source(&db, "src").await;
+    let manga = insert_manga(&db, source, "m1", "Tidewater").await;
+    let mut chapters = Vec::new();
+    for number in 1..=3 {
+        chapters.push(insert_chapter(&db, manga, &format!("c{number}"), f64::from(number)).await);
+    }
+    sqlx::query("UPDATE chapters SET name = 'Low tide', volume = 6, page_count = 22 WHERE id = ?")
+        .bind(chapters[2])
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE chapters SET download_error = '{\"kind\":\"network\"}' WHERE id = ?")
+        .bind(chapters[1])
+        .execute(&db)
+        .await
+        .unwrap();
+
+    let place = async |path: String, cookie: &str| {
+        let res = app
+            .clone()
+            .oneshot(authed_get(&path, cookie))
+            .await
+            .unwrap();
+        (res.status(), body_json(res).await)
+    };
+    let of = |chapter| format!("/rest/chapter/{chapter}/place");
+
+    let (status, middle) = place(of(chapters[1]), &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(middle["manga_id"], manga.0);
+    assert_eq!(middle["manga_title"], "Tidewater");
+    assert_eq!(middle["number"], 2.0);
+    assert_eq!(middle["download_error"]["kind"], "network");
+    assert_eq!(middle["previous"]["id"], chapters[0].0);
+    assert_eq!(
+        middle["next"],
+        serde_json::json!({
+            "id": chapters[2].0, "number": 3.0, "title": "Low tide", "volume": 6, "page_count": 22
+        })
+    );
+
+    let (_, last) = place(of(chapters[2]), &cookie).await;
+    assert!(last["next"].is_null(), "{last}");
+
+    let missing = "/rest/chapter/999999/place".to_owned();
+    assert_eq!(place(missing, &cookie).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        place(of(chapters[1]), "nobody=1").await.0,
+        StatusCode::UNAUTHORIZED
+    );
+}

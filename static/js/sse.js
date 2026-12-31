@@ -5,9 +5,11 @@
 import { getState as getSession, setState as setSession } from './session.js';
 import { getState, setState, updateState } from './cache.js';
 import { getState as getUiState } from './ui-state.js';
+import { liveStatus } from './chapter.js';
 import { postToServiceWorker, cacheChapter } from './offline.js';
 import { showToast } from './components/toast.js';
 import { t } from './i18n.js';
+import { navigate } from './router.js';
 import * as api from './api.js';
 
 const SSE_URL = '/rest/events';
@@ -22,6 +24,9 @@ let _everConnected = false;
 
 /** Accumulates per-manga new chapter counts during a scan run. Reset on each 'started' event. */
 let _scanNewChapters = /** @type {Map<number, number>} */ (new Map());
+
+/** @param {{ kind: string }} event */
+const _progressKey = (event) => (event.kind === 'scan' ? 'scanState' : 'refreshState');
 
 /** Terminal events of recent jobs: one can finish before the page that started it subscribes. */
 const _finishedJobs = /** @type {Map<string, any>} */ (new Map());
@@ -52,13 +57,13 @@ export function subscribeJob(jobId, { onProgress, onComplete, onFailed, onCancel
 }
 
 /**
- * Settles when a job ends; rejects with its event if it failed or was cancelled.
+ * Settles when a job ends; rejects if it failed or was cancelled.
  * @param {string} jobId
  * @returns {Promise<any>}
  */
 export function jobFinished(jobId) {
   return new Promise((resolve, reject) => {
-    subscribeJob(jobId, { onComplete: resolve, onFailed: reject, onCancelled: reject });
+    subscribeJob(jobId, { onComplete: resolve, onFailed: (e) => reject(new Error(e.message)), onCancelled: reject });
   });
 }
 
@@ -173,6 +178,18 @@ function _updateChapterEntry(chapterId, chapterName, update) {
   });
 }
 
+const LIBRARY_REFRESH_INTERVAL_MS = 500;
+/** @type {ReturnType<typeof setTimeout> | null} */
+let _libraryRefreshTimer = null;
+
+function _invalidateLibrary() {
+  api.clearCachedLists('library:');
+  _libraryRefreshTimer ??= setTimeout(() => {
+    _libraryRefreshTimer = null;
+    updateState('libraryInvalidation', (n) => n + 1);
+  }, LIBRARY_REFRESH_INTERVAL_MS);
+}
+
 function _handleEvent(data) {
   const type = data.type;
 
@@ -198,7 +215,7 @@ function _handleEvent(data) {
         mangaTitle: ch.manga_title ?? '',
         totalPages: ch.total_pages ?? 0,
         completedPages: ch.completed_pages ?? 0,
-        status: _normaliseStatus(ch.status),
+        status: liveStatus(ch.status),
       });
     }
     setState('chaptersProgress', map);
@@ -260,7 +277,7 @@ function _handleEvent(data) {
   }
 
   if (type === 'started') {
-    setState('refreshState', { type: 'running', completed: 0, total: data.total });
+    setState(_progressKey(data), { type: 'running', completed: 0, total: data.total });
     // Mark every manga that will be scanned as "pending" so covers show a spinner.
     setState('scanningMangaIds', new Set((data.manga_ids ?? []).map(Number)));
     _scanNewChapters = new Map();
@@ -268,10 +285,7 @@ function _handleEvent(data) {
   }
 
   if (type === 'manga_refreshed') {
-    updateState('refreshState', (s) => {
-      if (s.type !== 'running') return s;
-      return { ...s, completed: data.completed, total: data.total };
-    });
+    setState(_progressKey(data), { type: 'running', completed: data.completed, total: data.total });
     updateState('scanningMangaIds', (s) => { const n = new Set(s); n.delete(Number(data.manga_id)); return n; });
     // Accumulate new chapter counts (non-zero only for scan operations).
     const nc = Number(data.new_chapters ?? 0);
@@ -280,42 +294,29 @@ function _handleEvent(data) {
   }
 
   if (type === 'completed') {
+    const key = _progressKey(data);
     const totalNew = [..._scanNewChapters.values()].reduce((a, b) => a + b, 0);
-    setState('scanResult', {
+    if (key === 'scanState') setState('scanResult', {
       total: Number(data.total),
       failed: Number(data.failed),
       newChapters: totalNew,
-      perManga: new Map(_scanNewChapters),
     });
     _scanNewChapters = new Map();
-    setState('refreshState', { type: 'done', total: data.total, failed: data.failed });
+    setState(key, { type: 'done', total: data.total, failed: data.failed });
     setState('scanningMangaIds', new Set());
-    // Increment library invalidation so pages re-fetch
-    api.clearSWRCache('library:');
-    updateState('libraryInvalidation', (n) => n + 1);
+    _invalidateLibrary();
     // Return to idle after 5s
-    setTimeout(() => setState('refreshState', { type: 'idle' }), 5000);
+    setTimeout(() => updateState(key, (s) => (s.type === 'done' ? { type: 'idle' } : s)), 5000);
     return;
   }
 
   if (type === 'library_invalidated') {
-    // The subscriber refetches through getLibrary, which reads the SWR cache.
-    // Leaving it populated serves the pre-invalidation page for the TTL.
-    api.clearSWRCache('library:');
-    updateState('libraryInvalidation', (n) => n + 1);
+    _invalidateLibrary();
     return;
   }
 
   if (type === 'source_installed' || type === 'update_available') {
     updateState('sourcesInvalidation', (n) => n + 1);
-    return;
-  }
-
-  // Emitted since upgrade detection shipped and handled by nobody, so a scan
-  // that found replaceable chapters left no trace until the user happened to
-  // open the Upgrades page.
-  if (type === 'upgrades_found') {
-    updateState('upgradesPending', (n) => (Number(n) || 0) + (Number(data.count) || 0));
     return;
   }
 
@@ -331,28 +332,6 @@ function _handleEvent(data) {
   }
 
   if (type === 'new_chapters') {
-    if (localStorage.getItem('kani_disable_notifications') !== 'true') {
-      const incomingNames = /** @type {string[]} */ (data.chapter_names ?? []);
-      updateState('scanNotifications', (list) => {
-        const existing = list.findIndex((/** @type {{ mangaId: number; }} */ n) => n.mangaId === Number(data.manga_id));
-        if (existing >= 0) {
-          const copy = [...list];
-          copy[existing] = {
-            ...copy[existing],
-            count: copy[existing].count + data.count,
-            chapterNames: [...(copy[existing].chapterNames ?? []), ...incomingNames],
-          };
-          return copy;
-        }
-        return [...list, {
-          mangaId: Number(data.manga_id),
-          mangaName: data.manga_name,
-          count: data.count,
-          chapterNames: incomingNames,
-        }];
-      });
-    }
-
     // Browser push notifications
     const mangaId = Number(data.manga_id);
     // The muted set is loaded once per session, so this holds for every series
@@ -374,22 +353,15 @@ function _handleEvent(data) {
         ? (data.chapter_names?.[0] ?? 'New chapter available')
         : `${count} new chapters`;
       try {
-        new Notification(data.manga_name ?? 'New chapters', { body, tag: `kani-manga-${mangaId}` });
+        const notification = new Notification(data.manga_name ?? 'New chapters', { body, tag: `kani-manga-${mangaId}` });
+        notification.onclick = () => {
+          notification.close();
+          window.focus();
+          navigate(`/manga/${mangaId}`);
+        };
       } catch { }
     }
   }
-}
-
-/**
- * Normalises a status string from the snapshot into our internal status enum.
- * @param {string} raw
- * @returns {'in_progress'|'completed'|'failed'|'cancelled'}
- */
-function _normaliseStatus(raw) {
-  if (raw === 'in_progress') return 'in_progress';
-  if (raw === 'completed')   return 'completed';
-  if (raw === 'failed')      return 'failed';
-  return 'cancelled';
 }
 
 /**

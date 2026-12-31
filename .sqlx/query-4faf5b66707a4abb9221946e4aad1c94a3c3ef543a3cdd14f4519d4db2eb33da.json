@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO user_manga_notes (user_id, manga_id, note)\n                     SELECT ?, id, ? FROM manga WHERE id = ?\n                     ON CONFLICT (user_id, manga_id) DO UPDATE SET note = excluded.note",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "4faf5b66707a4abb9221946e4aad1c94a3c3ef543a3cdd14f4519d4db2eb33da"
+}

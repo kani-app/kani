@@ -136,3 +136,53 @@ async fn set_preference_overwrites_existing_value() {
     let val = svc.get_preference(id, "key").await.unwrap();
     assert_eq!(val, Some("new".to_string()));
 }
+
+#[tokio::test]
+async fn a_download_limit_outside_its_range_is_refused_and_changes_nothing() {
+    let svc = test_service().await;
+    let id = kani_shared_test::insert_source(&svc.db, "limited").await;
+    svc.set_source_download_concurrency(id, Some(2))
+        .await
+        .unwrap();
+    for limit in [i64::MIN, -1, 0, 17, i64::MAX] {
+        let refused = svc
+            .set_source_download_concurrency(id, Some(limit))
+            .await
+            .unwrap_err();
+        assert!(
+            refused.to_string().contains("must be 1-16"),
+            "{limit}: {refused}"
+        );
+    }
+    let stored = svc.get_source(id).await.unwrap().download_concurrency;
+    assert_eq!(stored, Some(2));
+    for limit in [Some(1), Some(16), None] {
+        svc.set_source_download_concurrency(id, limit)
+            .await
+            .unwrap();
+        let stored = svc.get_source(id).await.unwrap().download_concurrency;
+        assert_eq!(stored, limit);
+    }
+}
+
+#[tokio::test]
+async fn deleting_a_source_ends_its_network_permission() {
+    let svc = test_service().await;
+    let id = kani_shared_test::insert_source(&svc.db, "granted").await;
+    svc.set_source_local_hosts(id, vec!["192.0.2.10:8080".into()], UserId(1))
+        .await
+        .unwrap();
+    let forbidden = async || {
+        let client = svc.proxy_client_for_source(id).await;
+        let tried = client.safe_get("http://192.0.2.10:8080/cover.jpg", None);
+        match tokio::time::timeout(std::time::Duration::from_secs(1), tried).await {
+            Ok(Err(e)) => e.to_string().contains("forbidden host"),
+            _ => false,
+        }
+    };
+    assert!(!forbidden().await, "the permission is in use");
+
+    svc.delete_source(id, UserId(1)).await.unwrap();
+
+    assert!(forbidden().await);
+}

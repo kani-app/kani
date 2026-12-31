@@ -125,10 +125,12 @@ pub enum AppEvent {
 /// Progress lifecycle for a multi-manga metadata refresh.
 pub enum RefreshProgressEvent {
     Started {
+        kind: RefreshKind,
         total: usize,
         manga_ids: Vec<MangaId>,
     },
     MangaRefreshed {
+        kind: RefreshKind,
         manga_id: MangaId,
         manga_name: String,
         completed: usize,
@@ -137,7 +139,15 @@ pub enum RefreshProgressEvent {
         new_chapters: u32,
     },
     Completed {
+        kind: RefreshKind,
         total: usize,
         failed: usize,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RefreshKind {
+    Details,
+    Scan,
 }

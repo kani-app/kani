@@ -1,11 +1,12 @@
 // @ts-check
 
 import { navigate } from '../router.js';
-import { iconChevronLeft } from '../icons.js';
+import { iconChevronLeft, iconEllipsisVertical } from '../icons.js';
 import { t } from '../i18n.js';
+import { showContextMenu } from './menu.js';
 
-/** @typedef {{ label: string, href?: string }} Crumb */
-/** @typedef {{ crumbs?: Crumb[], actions?: HTMLElement | HTMLElement[] | null }} HeaderState */
+/** @typedef {{ label: string, href?: string, count?: number | null }} Crumb */
+/** @typedef {{ crumbs?: Crumb[], actions?: HTMLElement | HTMLElement[] | null, keepInBar?: boolean, menu?: import('./menu.js').MenuItem[] | null }} HeaderState */
 
 /** @type {HTMLElement | null} */
 let _headerEl = null;
@@ -15,6 +16,10 @@ let _breadcrumbSlot = null;
 let _actionsSlot = null;
 /** @type {HTMLElement | null} */
 let _actionBarEl = null;
+/** @type {HTMLButtonElement | null} */
+let _menuBtn = null;
+/** @type {(() => void) | null} */
+let _closeMenu = null;
 /** @type {HeaderState} */
 let _state = { crumbs: [], actions: null };
 
@@ -63,6 +68,8 @@ export function mountAppHeader(container) {
 
   _headerEl.appendChild(_breadcrumbSlot);
   _headerEl.appendChild(_actionsSlot);
+  _menuBtn = _createMenuButton();
+  _headerEl.appendChild(_menuBtn);
   _headerEl.appendChild(notificationsMount);
 
   _actionBarEl = document.createElement('div');
@@ -83,6 +90,8 @@ export function mountAppHeader(container) {
       _breadcrumbSlot = null;
       _actionsSlot = null;
       _actionBarEl = null;
+      _closeMenu?.();
+      _menuBtn = null;
       _state = { crumbs: [], actions: null };
     },
   };
@@ -102,6 +111,7 @@ export function setPageHeader(state) {
  * Called by each page's destroy() to clear page-specific content.
  */
 export function clearPageHeader() {
+  _closeMenu?.();
   _state = { crumbs: [], actions: null };
   _applyState();
 }
@@ -110,6 +120,29 @@ function _applyState() {
   if (!_breadcrumbSlot || !_actionsSlot || !_actionBarEl) return;
   _renderCrumbs();
   _placeActions();
+  _menuBtn?.classList.toggle('hidden', !_state.menu?.length);
+}
+
+function _createMenuButton() {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn-icon';
+  btn.setAttribute('aria-label', t('app_header.menu_aria'));
+  btn.setAttribute('aria-haspopup', 'menu');
+  btn.setAttribute('aria-expanded', 'false');
+  btn.innerHTML = `<span class="icon-sm" aria-hidden="true">${iconEllipsisVertical}</span>`;
+  btn.addEventListener('click', () => {
+    if (_closeMenu) {
+      _closeMenu();
+      return;
+    }
+    btn.setAttribute('aria-expanded', 'true');
+    _closeMenu = showContextMenu(_state.menu ?? [], { current: btn }, () => {
+      _closeMenu = null;
+      btn.setAttribute('aria-expanded', 'false');
+    });
+  });
+  return btn;
 }
 
 /**
@@ -191,7 +224,14 @@ function _currentCrumb(crumb) {
   span.className = 'cur';
   span.setAttribute('aria-current', 'page');
   span.textContent = crumb.label;
-  return span;
+  if (crumb.count == null) return span;
+  const count = document.createElement('span');
+  count.className = 'breadcrumb__count';
+  count.textContent = String(crumb.count);
+  const both = document.createElement('span');
+  both.className = 'flex items-baseline gap-1.5';
+  both.append(span, count);
+  return both;
 }
 
 /**
@@ -209,7 +249,7 @@ function _placeActions() {
     ? (Array.isArray(actions) ? actions : [actions])
     : [];
 
-  const inBar = window.innerWidth < ACTION_BAR_WIDTH;
+  const inBar = !_state.keepInBar && window.innerWidth < ACTION_BAR_WIDTH;
   const host = inBar ? _actionBarEl : _actionsSlot;
   for (const el of actionEls) host.appendChild(el);
 

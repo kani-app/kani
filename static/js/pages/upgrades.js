@@ -12,7 +12,7 @@ import { showConfirm } from '../components/modal.js';
 import { showApiError, showToast } from '../components/toast.js';
 import { setPageHeader, clearPageHeader } from '../components/app-header.js';
 import { useBusy } from '../hooks/use-busy.js';
-import { formatChapterTitle } from '../utils.js';
+import { formatChapterTitle } from '../chapter.js';
 import { upgradeReasonText } from '../upgrade-reason.js';
 
 const html = htm.bind(h);

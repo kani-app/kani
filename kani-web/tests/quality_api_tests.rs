@@ -290,6 +290,34 @@ async fn the_details_projection_carries_the_rail_facts() {
     let (u, p) = create_admin(&state).await;
     let app = build_test_app(state).await;
     let cookie = common::login(&app, u, p).await;
+    sqlx::query(
+        "INSERT INTO chapters (manga_id, source_chapter_id, chapter_number, language, name, download_status) \
+         VALUES (?, 'c1b', 1.0, 'en', 'another group', 2)",
+    )
+    .bind(manga)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO user_chapter_tracking (user_id, chapter_id, is_read) \
+         SELECT 1, id, TRUE FROM chapters WHERE source_chapter_id IN ('c1', 'old')",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO users (id, username, email, password_hash, change_id) VALUES (77, 'someone', 's@test.local', 'x', x'00')",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO user_chapter_tracking (user_id, chapter_id, is_read) \
+         SELECT 77, id, TRUE FROM chapters WHERE source_chapter_id = 'c2'",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
 
     let body = common::body_json(
         app.oneshot(authed_get(&format!("/rest/manga/{manga}/details"), &cookie))
@@ -299,8 +327,14 @@ async fn the_details_projection_carries_the_rail_facts() {
     .await;
 
     assert_eq!(
-        body["chapter_count"], 3,
+        body["chapter_count"], 4,
         "the rail states the series' chapters, and a migration's orphans are not among them"
+    );
+
+    assert_eq!(
+        body["progress"],
+        serde_json::json!({ "chapters": 3, "read": 1, "downloaded": 1 }),
+        "each number once, without what a migration kept or somebody else read"
     );
 
     let added = body["added_at"].as_str().unwrap_or_default();

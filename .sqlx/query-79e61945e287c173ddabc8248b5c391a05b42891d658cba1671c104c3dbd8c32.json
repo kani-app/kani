@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO user_manga_tracking (user_id, manga_id, status)\n             SELECT ?1, manga_id, 0 FROM chapters WHERE id = ?2\n             ON CONFLICT (user_id, manga_id) DO UPDATE SET status = 0 WHERE status IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "79e61945e287c173ddabc8248b5c391a05b42891d658cba1671c104c3dbd8c32"
+}

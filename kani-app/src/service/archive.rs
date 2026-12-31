@@ -186,9 +186,9 @@ impl AppService {
 
     async fn archive_manga_row(&self, id: i64) -> Result<Option<ArchiveMangaRow>> {
         let r = sqlx::query!(
-            "SELECT m.id, m.name, m.description, m.status, m.cover_url, m.local_cover_path, \
+            "SELECT m.id AS \"id!: i64\", m.name AS \"name!: String\", m.description, m.status AS \"status!: i64\", m.cover_url, m.local_cover_path, \
              m.source_manga_id, s.name AS source_name \
-             FROM manga m JOIN sources s ON s.id = m.source_id \
+             FROM series m JOIN sources s ON s.id = m.source_id \
              WHERE m.id = ? AND m.deleted_at IS NULL",
             id
         )
@@ -208,9 +208,9 @@ impl AppService {
 
     async fn archive_all_manga_rows(&self) -> Result<Vec<ArchiveMangaRow>> {
         let rows = sqlx::query!(
-            "SELECT m.id, m.name, m.description, m.status, m.cover_url, m.local_cover_path, \
+            "SELECT m.id AS \"id!: i64\", m.name AS \"name!: String\", m.description, m.status AS \"status!: i64\", m.cover_url, m.local_cover_path, \
              m.source_manga_id, s.name AS source_name \
-             FROM manga m JOIN sources s ON s.id = m.source_id \
+             FROM series m JOIN sources s ON s.id = m.source_id \
              WHERE m.deleted_at IS NULL ORDER BY m.name"
         )
         .fetch_all(&self.db_read)

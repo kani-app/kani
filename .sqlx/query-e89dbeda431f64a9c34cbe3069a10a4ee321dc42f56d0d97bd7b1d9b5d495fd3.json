@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO manga_local_authors (manga_id, name, role) VALUES (?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "e89dbeda431f64a9c34cbe3069a10a4ee321dc42f56d0d97bd7b1d9b5d495fd3"
+}

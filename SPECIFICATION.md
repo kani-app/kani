@@ -1862,9 +1862,10 @@ preferences:
 `ctx.pref(key)` alike. An empty or omitted default is no value: `pref("key")` is `Null`. A value the user
 saved is used even when it is empty.
 
-**`secret: true`** hides the value in the UI (a password field) and nowhere else. The extension
-reads it like any other preference and may send it to any host it is allowed to contact (§7);
-the settings page says so under the field.
+**`secret: true`** makes the value write-only: the UI shows a password field, and Kani never returns a saved value,
+only that there is one. In a source with a secret, only people who may install sources can change its secret and `text`
+preferences. The extension reads the value like any other preference and may send it to any host it is allowed to
+contact (§7); the settings page says so under the field.
 
 ### 3.6 Complete Schema Reference
 
@@ -2090,7 +2091,7 @@ Preference:
   options_ref: string
   default: string
   description: string
-  secret: bool                  # Default: false. Hides the value in the UI only.
+  secret: bool                  # Default: false. Kani never returns the saved value.
 
 IdEncoding:
   fields: [string]              # Identifier-like, unique, at least one.

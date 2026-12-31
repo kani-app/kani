@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT file_path AS \"path!: String\" FROM chapters\n               WHERE manga_id = ?1 AND file_path != ''\n               UNION\n               SELECT r.file_path FROM replaced_chapters r\n               JOIN chapters c ON c.id = r.chapter_id WHERE c.manga_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "path!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "0ba5e15c54c4b78e493b6317bab17df8a90ea360749fd123e25fee848df6e3f1"
+}

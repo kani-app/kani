@@ -80,8 +80,8 @@ impl AppService {
     ) -> Result<uuid::Uuid> {
         let result = async {
             let row = sqlx::query!(
-                "SELECT c.manga_id, m.source_id, m.name as manga_title \
-                 FROM chapters c JOIN manga m ON c.manga_id = m.id WHERE c.id = ?",
+                "SELECT c.manga_id, m.source_id, m.name as \"manga_title!: String\" \
+                 FROM chapters c JOIN series m ON c.manga_id = m.id WHERE c.id = ?",
                 chapter_id
             )
             .fetch_optional(&self.db_read)
@@ -180,7 +180,7 @@ impl AppService {
 
     pub async fn download_all_chapters(&self, manga_id: MangaId) -> Result<uuid::Uuid> {
         let row = sqlx::query!(
-            "SELECT source_id, name, download_all_preferred_only FROM manga WHERE id = ?",
+            "SELECT source_id, name AS \"name!: String\", download_all_preferred_only FROM series WHERE id = ?",
             manga_id
         )
         .fetch_optional(&self.db_read)
@@ -217,10 +217,15 @@ impl AppService {
                 .await?;
 
         if is_orphaned {
-            let _ = sqlx::query!("DELETE FROM chapters WHERE id = ?", chapter_id)
-                .execute(&self.db)
-                .await;
-        } else if remove_ok {
+            let _ = sqlx::query!(
+                "DELETE FROM chapters WHERE id = ? \
+                 AND id NOT IN (SELECT chapter_id FROM kept_chapters)",
+                chapter_id
+            )
+            .execute(&self.db)
+            .await;
+        }
+        if remove_ok {
             let _ = sqlx::query!(
                 "UPDATE chapters SET download_status = ?, delete_status = NULL WHERE id = ?",
                 DownloadStatus::Pending,
@@ -319,18 +324,19 @@ impl AppService {
             "SELECT
                 c.source_chapter_id, c.name, c.chapter_number, c.volume, c.language,
                 m.id as manga_id, m.source_id, m.source_manga_id, m.name as manga_name,
-                m.description, s.base_url,
+                shown.name as \"title!: String\", shown.description, s.base_url,
                 (SELECT GROUP_CONCAT(p.name, ', ')
-                FROM manga_people mp JOIN people p ON mp.person_id = p.id
-                WHERE mp.manga_id = m.id and role = 'author') as authors,
+                FROM series_people mp JOIN people p ON mp.person_id = p.id
+                WHERE mp.manga_id = m.id and role = 'author') as \"authors?: String\",
                 (SELECT GROUP_CONCAT(p.name, ', ')
-                FROM manga_people mp JOIN people p ON mp.person_id = p.id
-                WHERE mp.manga_id = m.id and role = 'artist') as artists,
+                FROM series_people mp JOIN people p ON mp.person_id = p.id
+                WHERE mp.manga_id = m.id and role = 'artist') as \"artists?: String\",
                 (SELECT GROUP_CONCAT(t.name, ', ')
-                FROM manga_tags mt JOIN tags t ON mt.tag_id = t.id
-                WHERE mt.manga_id = m.id) as tags
+                FROM series_tags mt JOIN tags t ON mt.tag_id = t.id
+                WHERE mt.manga_id = m.id) as \"tags?: String\"
             FROM chapters c
             JOIN manga m ON c.manga_id = m.id
+            JOIN series shown ON shown.id = m.id
             JOIN sources s ON m.source_id = s.id
             WHERE c.id = ?",
             chapter_id
@@ -363,7 +369,7 @@ impl AppService {
             })?;
 
         let library_path = self.settings.read().await.library_path.clone();
-        let name = chapter_name(record.volume, record.chapter_number, record.name.clone());
+        let name = super::chapter_label(record.chapter_number, record.name.as_deref());
         let save_path = library_path.join(super::replacement::series_dir(
             record.manga_id,
             &record.manga_name,
@@ -373,7 +379,9 @@ impl AppService {
             .await?
             .file_stem()
             .map(|stem| stem.to_string_lossy().into_owned())
-            .unwrap_or_else(|| name.clone());
+            .unwrap_or_else(|| {
+                chapter_name(record.volume, record.chapter_number, record.name.clone())
+            });
         let replaces = match replacement {
             Some(r) => {
                 let offered = r.offered_pages.and_then(|n| usize::try_from(n).ok());
@@ -384,7 +392,7 @@ impl AppService {
 
         let comic_info = kani_core::comic_info::ComicInfo {
             xmlns_xsi: "http://www.w3.org/2001/XMLSchema-instance",
-            series: record.manga_name.clone(),
+            series: record.title.clone(),
             title: record.name,
             number: record.chapter_number,
             volume: record.volume,
@@ -400,7 +408,7 @@ impl AppService {
         Ok(DownloadTask {
             chapter_id: chapter_id.0,
             manga_id: record.manga_id,
-            manga_title: record.manga_name.clone(),
+            manga_title: record.title,
             source_manager,
             source_manga_id: record.source_manga_id,
             source_chapter_id: record.source_chapter_id,
@@ -535,13 +543,14 @@ impl AppService {
     /// Returns the N most recently downloaded chapters (download_status = 2).
     pub async fn get_download_history(&self, limit: i64) -> Result<Vec<serde_json::Value>> {
         let rows = sqlx::query!(
-            "SELECT c.id, c.name, c.chapter_number, c.volume, c.manga_id, m.name as manga_title, \
+            "SELECT c.id, c.name, c.chapter_number, c.manga_id, m.name as \"manga_title!: String\", \
                     c.downloaded_at, c.download_status, c.download_error
              FROM chapters c
-             JOIN manga m ON m.id = c.manga_id
-             WHERE c.download_status = ?1
-                OR (c.download_status = ?2 AND c.download_error IS NOT NULL
-                    AND c.is_orphaned = 0 AND m.deleted_at IS NULL)
+             JOIN series m ON m.id = c.manga_id
+             WHERE m.deleted_at IS NULL
+               AND (c.download_status = ?1
+                    OR (c.download_status = ?2 AND c.download_error IS NOT NULL
+                        AND c.is_orphaned = 0))
              ORDER BY c.download_status = ?1, c.downloaded_at DESC
              LIMIT ?3",
             DownloadStatus::Complete,
@@ -554,7 +563,7 @@ impl AppService {
         let items = rows
             .into_iter()
             .map(|r| {
-                let formatted_name = super::chapter_name(r.volume, r.chapter_number, r.name);
+                let formatted_name = super::chapter_label(r.chapter_number, r.name.as_deref());
                 let failed = r.download_status != DownloadStatus::Complete as i64;
                 let error = r
                     .download_error

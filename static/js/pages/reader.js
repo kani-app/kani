@@ -3,20 +3,22 @@
 
 import * as api from '../api.js';
 import { navigate } from '../router.js';
-import { getLocal, getLocalJson, setLocalJson, formatChapterTitle } from '../utils.js';
+import { formatChapterTitle } from '../chapter.js';
+import { getLocal, getLocalJson, setLocalJson } from '../utils.js';
 import { t } from '../i18n.js';
 import { getState, subscribe } from '../cache.js';
 import { clearChapterProgress } from '../sse.js';
 import { registerShortcuts, getShortcuts, setF1Override } from '../shortcuts.js';
-import { createEmptyState } from '../components/empty-state.js';
-import { loadReaderPrefs, setReaderPref, cancelReaderPrefsSync } from '../reader-prefs.js';
+import { loadReaderPrefs, setReaderPref, cancelReaderPrefsSync, tapKey } from '../reader-prefs.js';
+import { canRetryDownload, downloadErrorText } from '../download-error.js';
+import { hasPermission } from '../session.js';
 import { createReaderEngine } from './reader/engine.js';
 import { awaitChapterDownload } from './reader/chapter-download.js';
 import { createSlideshow } from './reader/slideshow.js';
 import { createChromeVisibility } from './reader/chrome-visibility.js';
-import { createIndicatorBar } from '../components/reader/indicator-bar.js';
+import { createMiniStrip } from '../components/reader/mini-strip.js';
 import { createDownloadOverlay } from '../components/reader/download-overlay.js';
-import { createTopBar, createSidePanelHeader, createChapterNav } from '../components/reader/chrome.js';
+import { createTopBar, createBottomBar, createSidePanelHeader, createChapterNav } from '../components/reader/chrome.js';
 import { signal, effect } from '@preact/signals';
 import { h, render } from 'preact';
 import { ReaderSettingsModal } from '../components/reader/settings-modal.js';
@@ -31,9 +33,6 @@ import {
 /** @type {(() => void) | null} */
 let _destroyFn = null;
 
-// Carries bar-visibility state across chapter navigations (touch only).
-let _pendingBarsVisible = false;
-
 /** @param {HTMLElement} container @param {{ id?: string }} params */
 export async function init(container, { id }) {
   const chapterId = Number(id);
@@ -47,11 +46,9 @@ export async function init(container, { id }) {
   container.innerHTML = `
     <div id="reader-root" class="fixed inset-0 z-40 flex flex-col select-none overflow-hidden" style="background-color:#000"><!-- audit-ignore: reader bg is its own black/white/sepia system -->
 
-      <!-- Mobile-only top bar (hidden on md+). Slides in from top when bars visible.
-           min-h-14 + safe-area padding lets the bar absorb the iOS notch / Dynamic Island. -->
-      <div id="reader-top"
-        class="md:hidden absolute top-0 inset-x-0 z-30 flex items-center gap-2 px-3 min-h-14 bg-surface border-b border-border/60 transition-transform duration-150"
-        style="transform: translateY(-100%); padding-top: env(safe-area-inset-top, 0px)"></div>
+      <div id="reader-top" data-theme="reader"
+        class="reader-bar absolute top-0 inset-x-0 flex items-center gap-2 px-2 min-h-14 bg-surface text-text border-b border-border-subtle transition-transform duration-150"
+        style="padding-top: env(safe-area-inset-top, 0px)"></div>
 
       <!-- Page canvas: flex-col so pagesEl can use flex-1; isolation:isolate so
            tint blend modes blend within the canvas group, not against the root. -->
@@ -71,7 +68,7 @@ export async function init(container, { id }) {
              canvas wrapper confines blend modes to the canvas group. -->
         <div id="reader-tint" class="absolute inset-0 pointer-events-none" style="z-index:1;display:none"></div>
 
-        <div id="reader-dl-overlay" class="hidden absolute inset-0" style="z-index:3"></div>
+        <div id="reader-dl-overlay" class="hidden absolute inset-0 overflow-y-auto bg-bg" style="z-index:3"></div>
       </div>
 
       <!-- Page-number overlay badge: shown when pageOverlay pref is enabled. -->
@@ -79,38 +76,17 @@ export async function init(container, { id }) {
         <span class="text-xs font-medium tabular-nums rounded-md px-2 py-1 bg-black/70 text-white backdrop-blur-sm ring-1 ring-white/15"></span><!-- audit-ignore: page-number badge over arbitrary page content -->
       </div>
 
-      <!-- Mini progress strip — always visible, 4px, z-20, pointer-events-none.
-           Horizontal padding matches the segment area of the full bar:
-           px-4 (16) + w-6 (24) + gap-3 (12) = 52px on each side. -->
       <div id="reader-mini-strip"
-        class="absolute bottom-0 inset-x-0 z-20 h-1.5 flex gap-px pointer-events-none"
-        style="padding-left:52px;padding-right:52px">
-      </div>
+        class="absolute bottom-0 inset-x-0 z-20 h-1.5 flex gap-px pointer-events-none"></div>
 
       <!-- Page-count strip mode (miniStrip = 'pagecount'): small centred counter. -->
       <div id="reader-mini-count" class="absolute bottom-1 inset-x-0 z-20 flex justify-center pointer-events-none select-none" style="display:none">
         <span class="text-[11px] leading-tight tabular-nums rounded px-1.5 bg-black/55 text-white/85 backdrop-blur-sm"></span><!-- audit-ignore: counter chip over arbitrary page content -->
       </div>
 
-      <!-- Full indicator bar — slides up from bottom on hover/tap, z-21.
-           Sits above the mini strip and overlays the page content. -->
-      <div id="reader-full-bar"
-        class="absolute bottom-0 inset-x-0 flex items-center gap-3 px-4 h-14 bg-surface/90 backdrop-blur-sm border-t border-border/40 transition-transform duration-150 reader-bar"
-        style="transform:translateY(100%)">
-        <span id="reader-seg-left"
-          class="text-xs text-text-muted w-6 text-right shrink-0 tabular-nums select-none">—</span>
-        <div id="reader-segs"
-          class="flex flex-1 gap-0.5 h-9 items-stretch pointer-events-none"></div>
-        <span id="reader-seg-right"
-          class="text-xs text-text-muted w-6 shrink-0 tabular-nums select-none">—</span>
-      </div>
-
-      <!-- Hover zone — fine-pointer proximity detection. z-9 so mouse events pass
-           through the pointer-events-none mini strip (z-20) down to this zone. -->
-      <div id="reader-bar-hover"
-        class="absolute bottom-0 inset-x-0 pointer-events-none reader-bar-hover"
-        style="height:64px">
-      </div>
+      <div id="reader-bottom" data-theme="reader"
+        class="reader-bar absolute bottom-0 inset-x-0 flex items-center gap-2 px-2 min-h-14 bg-surface text-text border-t border-border-subtle transition-transform duration-150"
+        style="padding-bottom: env(safe-area-inset-bottom, 0px)"></div>
 
       <!-- Side panel backdrop -->
       <div id="reader-side-backdrop"
@@ -119,7 +95,7 @@ export async function init(container, { id }) {
 
       <!-- Side panel — left on desktop (md+), right on mobile.
            JS sets the correct side on init. -->
-      <div id="reader-side-panel" role="dialog" aria-modal="false" aria-label="${t('reader.aria.open_menu')}" tabindex="-1"
+      <div id="reader-side-panel" role="dialog" aria-modal="false" aria-label="${t('reader.settings.title')}" tabindex="-1"
         class="absolute top-0 bottom-0 w-72 bg-surface flex flex-col shadow-lg border-border z-40 transition-transform duration-150 outline-none"
         style="transform: translateX(-100%); left: 0">
 
@@ -136,6 +112,7 @@ export async function init(container, { id }) {
             <div id="reader-dir-row"></div>
             <div id="reader-double-mount"></div>
             <div id="reader-fs-mount"></div>
+            <div id="reader-more-mount"></div>
           </div>
 
         </div>
@@ -153,11 +130,7 @@ export async function init(container, { id }) {
   const pagesEl      = /** @type {HTMLElement}       */ (container.querySelector('#reader-pages'));
   const miniStrip    = /** @type {HTMLElement}       */ (container.querySelector('#reader-mini-strip'));
   const miniCount    = /** @type {HTMLElement}       */ (container.querySelector('#reader-mini-count'));
-  const fullBar      = /** @type {HTMLElement}       */ (container.querySelector('#reader-full-bar'));
-  const barHover     = /** @type {HTMLElement}       */ (container.querySelector('#reader-bar-hover'));
-  const segLeft      = /** @type {HTMLElement}       */ (container.querySelector('#reader-seg-left'));
-  const segsEl       = /** @type {HTMLElement}       */ (container.querySelector('#reader-segs'));
-  const segRight     = /** @type {HTMLElement}       */ (container.querySelector('#reader-seg-right'));
+  const bottomBar    = /** @type {HTMLElement}       */ (container.querySelector('#reader-bottom'));
   const backdrop     = /** @type {HTMLElement}       */ (container.querySelector('#reader-side-backdrop'));
   const sidePanel    = /** @type {HTMLElement}       */ (container.querySelector('#reader-side-panel'));
   const sideHeaderEl = /** @type {HTMLElement}       */ (container.querySelector('#reader-side-header'));
@@ -167,6 +140,7 @@ export async function init(container, { id }) {
   const dirRow       = /** @type {HTMLElement}       */ (container.querySelector('#reader-dir-row'));
   const fitMountEl   = /** @type {HTMLElement}       */ (container.querySelector('#reader-fit-mount'));
   const doubleMountEl = /** @type {HTMLElement}      */ (container.querySelector('#reader-double-mount'));
+  const moreMountEl  = /** @type {HTMLElement}       */ (container.querySelector('#reader-more-mount'));
   const fsMountEl    = /** @type {HTMLElement}       */ (container.querySelector('#reader-fs-mount'));
 
   /** @type {import('../reader-prefs.js').ReaderPrefs|null} */
@@ -193,7 +167,7 @@ export async function init(container, { id }) {
    *   imgDims: Map<number, {w: number, h: number, edgeMatch?: boolean|null}>,
    *   lastLayoutPage: number, hasServerAnalysis: boolean,
    *   serverDoublePages: Set<number>,
-   *   chapterInfo: { prev_chapter_id?: number|null, next_chapter_id?: number|null },
+   *   place: import('../components/reader/reader-screen.js').Place | null, loadFailed: boolean,
    *   scrollObs: IntersectionObserver|null,
    *   loaded: Set<number>, failed: Set<number>,
    *   cpTrack: HTMLElement|null, preloadDone: boolean,
@@ -235,7 +209,7 @@ export async function init(container, { id }) {
     lastLayoutPage: -2,
     hasServerAnalysis: false,
     serverDoublePages: new Set(),
-    chapterInfo:  {},
+    place:        /** @type {import('../components/reader/reader-screen.js').Place | null} */ (null),
     loadFailed:   false,
     scrollObs:    null,
     loaded:       new Set(),
@@ -245,6 +219,7 @@ export async function init(container, { id }) {
     cachedPreloadN: null,
   };
   let _mangaId      = /** @type {number|null} */ (null);
+  let _atEnd        = false;
   /** All chapters for this manga, lazily loaded for the chapter dropdown. */
   let _allChapters  = /** @type {Array<{id:number,chapter_number:number,title:string,is_read:boolean}>|null} */ (null);
   let _progressTimer = /** @type {ReturnType<typeof setTimeout>|null} */ (null);
@@ -258,26 +233,24 @@ export async function init(container, { id }) {
     reportProgress: _reportProgress,
     navigateChapter: _navigateChapter,
     navigateToManga: _navigateToManga,
+    navigateToLibrary: () => navigate('/'),
+    reload: _reload,
+    onEnd: (reached) => { if (reached !== _atEnd) { _atEnd = reached; _chrome.setAtEnd(reached); } },
   });
   _cleanup.push(() => _engine.destroy());
 
-  const _dlOverlay = createDownloadOverlay(dlOverlayEl, readerRoot);
+  const _dlOverlay = createDownloadOverlay(dlOverlayEl);
   _cleanup.push(() => _dlOverlay.hide());
 
   let _onSettings = () => {};
   const _topBar = createTopBar(topBar, { onBack: () => _navigateToManga(), onMenu: () => _openPanel() });
-  const _sideHeader = createSidePanelHeader(sideHeaderEl, {
-    onBack:     () => _navigateToManga(),
-    onSettings: () => _onSettings(),
-    onClose:    () => _closePanel(),
-  });
+  const _bottomBar = createBottomBar(bottomBar, { onOpen: _navigateChapter, onPage: _jumpTo });
+  const _sideHeader = createSidePanelHeader(sideHeaderEl, { onClose: () => _closePanel() });
   const _chapterNav = createChapterNav(chapterNavEl, {
-    onBack:   () => _navigateToManga(),
-    onPrev:   () => { if (state.chapterInfo.prev_chapter_id) _navigateChapter(state.chapterInfo.prev_chapter_id); },
-    onNext:   () => { if (state.chapterInfo.next_chapter_id) _navigateChapter(state.chapterInfo.next_chapter_id); },
     onSelect: (id) => { if (id && id !== chapterId) { _closePanel(); _navigateChapter(id); } },
   });
   _topBar.update();
+  _bottomBar.update();
   _sideHeader.update();
   _chapterNav.update();
 
@@ -335,68 +308,65 @@ export async function init(container, { id }) {
     else history.length > 1 ? history.back() : navigate('/');
   }
 
-  /**
-   * Downloads a chapter behind an overlay that offers a retry if it fails.
-   *
-   * @param {number} chId
-   * @param {() => void} onLeave runs when the reader gives up on the chapter
-   * @returns {Promise<boolean>} whether the chapter can now be opened
-   */
-  async function _ensureDownloaded(chId, onLeave) {
+  function _reload() {
+    destroy(container);
+    init(container, { id });
+  }
+
+  /** @returns {Promise<boolean>} whether the chapter can now be opened */
+  async function _ensureDownloaded() {
+    const next = state.place?.next;
+    const list = { label: t('reader.end.list'), onClick: _navigateToManga };
+    const skip = next && { label: t('reader.next_chapter'), onClick: () => _navigateChapter(next.id) };
+    if (!hasPermission('chapter:download')) {
+      _dlOverlay.show({ title: t('reader.not_downloaded'), primary: list, others: [skip] });
+      return false;
+    }
+
     const leaving = new AbortController();
     _cleanup.push(() => leaving.abort());
-    const leave = () => { leaving.abort(); onLeave(); };
-
-    clearChapterProgress(chId);
+    clearChapterProgress(chapterId);
     const outcome = await awaitChapterDownload({
-      requestDownload: () => api.downloadChapter(chId),
-      isDownloaded: () => api.getChapterPages(chId).then(() => true, () => false),
-      getProgress: () => /** @type {any} */ (getState('chaptersProgress').get(chId)),
+      requestDownload: () => api.downloadChapter(chapterId),
+      isDownloaded: () => api.getChapterPages(chapterId).then(() => true, () => false),
+      getProgress: () => /** @type {any} */ (getState('chaptersProgress').get(chapterId)),
       onProgressChange: (fn) => subscribe('chaptersProgress', fn),
-      show: (progress) => _dlOverlay.showLoading({ progress, onCancel: leave }),
+      show: (progress) => _dlOverlay.showLoading({ progress, onList: _navigateToManga }),
       signal: leaving.signal,
     });
-    if (outcome === 'completed') return true;
+    if (outcome === 'completed') { _dlOverlay.hide(); return true; }
+    if (leaving.signal.aborted) return false;
+
+    const error = await api.getChapterPlace(chapterId).then((place) => place.download_error, () => null);
     if (leaving.signal.aborted) return false;
     return new Promise((resolve) => {
       leaving.signal.addEventListener('abort', () => resolve(false), { once: true });
-      _dlOverlay.showError({
-        status: outcome,
-        onRetry: () => resolve(_ensureDownloaded(chId, onLeave)),
-        onBack: leave,
+      _dlOverlay.show({
+        broken: true,
+        title: t(outcome === 'cancelled' ? 'reader.dl.cancelled' : 'reader.dl.failed'),
+        detail: outcome === 'failed' && error ? downloadErrorText(error) : undefined,
+        primary: canRetryDownload(error)
+          ? { label: t('common.retry'), onClick: () => resolve(_ensureDownloaded()) }
+          : null,
+        others: [skip, list],
       });
     });
   }
 
   /**
-   * Navigate to a different chapter, optionally landing on a specific page.
    * @param {number} chId
    * @param {number|'last'} [targetPage] — 0-based page index to jump to on arrival
    */
-  async function _navigateChapter(chId, targetPage) {
-    _pendingBarsVisible = _chrome.isBarsVisible() && !_isFinePointer();
+  function _navigateChapter(chId, targetPage) {
     const suffix = targetPage === 'last' || (targetPage != null && targetPage > 0) ? `?page=${targetPage}` : '';
-
-    try {
-      await api.getChapterPages(chId);
-      navigate(`/reader/${chId}${suffix}`);
-      return;
-    } catch (err) {
-      if (/** @type {any} */ (err)?.status !== 404) {
-        navigate(`/reader/${chId}${suffix}`);
-        return;
-      }
-    }
-
-    const _dismiss = () => { _dlOverlay.hide(); _engine.render(); };
-    if (await _ensureDownloaded(chId, _dismiss)) navigate(`/reader/${chId}${suffix}`);
+    navigate(`/reader/${chId}${suffix}`);
   }
 
   /** Callbacks invoked each time the side panel opens — avoids MutationObserver hacks. */
   const _panelOpenCallbacks = /** @type {Array<() => void>} */ ([]);
 
   const _chrome = createChromeVisibility({
-    fullBar, segsEl, topBar, sidePanel, backdrop, miniStrip, barHover, pagesEl,
+    root: readerRoot, topBar, bottomBar, sidePanel, backdrop, miniStrip, pagesEl,
     state, engine: _engine, getPrefs: () => _prefs,
     isDesktop: _isDesktop, isFinePointer: _isFinePointer,
     loadChapterList: _loadChapterList, panelOpenCallbacks: _panelOpenCallbacks,
@@ -439,33 +409,14 @@ export async function init(container, { id }) {
   }
 
 
-  segLeft.style.cursor        = 'pointer';
-  segLeft.style.pointerEvents = 'auto';
-  segLeft.title               = t('reader.jump_to_page');
-  segLeft.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (state.pages.length === 0) return;
-    const input = document.createElement('input');
-    input.type  = 'number';
-    input.min   = '1';
-    input.max   = String(state.pages.length);
-    input.value = String(state.currentPage + 1);
-    input.className = 'w-10 text-xs text-center bg-transparent border-b border-accent outline-none tabular-nums text-text';
-    segLeft.replaceWith(input);
-    input.select();
-    const _commit = () => {
-      const p = Math.max(0, Math.min(state.pages.length - 1, (Number(input.value) || 1) - 1));
-      input.replaceWith(segLeft);
-      if (p !== state.currentPage) { state.currentPage = p; _engine.render(); _reportProgress(); }
-      else state.loadVersion++;
-    };
-    input.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter')  { ev.preventDefault(); _commit(); }
-      if (ev.key === 'Escape') { input.replaceWith(segLeft); }
-    });
-    input.addEventListener('blur', _commit, { once: true });
-    input.focus();
-  });
+  /** @param {number} page */
+  function _jumpTo(page) {
+    if (page === state.currentPage && !_atEnd) return;
+    state.currentPage = page;
+    _engine.render();
+    _reportProgress();
+    pagesEl.focus();
+  }
 
   function _applyDoublePageVisibility() {
     dirRow.style.display = state.mode === 'webtoon' ? 'none' : '';
@@ -475,52 +426,29 @@ export async function init(container, { id }) {
   // loaded preference. Mount points are injected here; rows are appended there.
 
 
-  const _indicator = createIndicatorBar({ miniStrip, segsEl, segLeft, segRight, onSegClick: _onSegClick });
-  _cleanup.push(() => _indicator.destroy());
+  const _strip = createMiniStrip(miniStrip);
+  _cleanup.push(() => _strip.destroy());
 
   // Signal reads subscribe the chrome to page state; loadVersion also covers load failures.
   _cleanup.push(effect(() => {
     void state.loadVersion;
     _updatePageOverlay();
-    _indicator.update({
+    const sideways = state.mode === 'paged' || state.mode === 'continuous-paged';
+    const rtl = sideways && state.direction === 'rtl';
+    _strip.update({
       total:       state.pages.length,
       currentPage: state.currentPage,
       loaded:      state.loaded,
       failed:      state.failed,
+      rtl,
     });
+    _bottomBar.update({ page: state.currentPage, total: state.pages.length, rtl });
     if ((_prefs?.miniStrip ?? 'full') === 'pagecount') {
       const span = miniCount.querySelector('span');
       if (span) span.textContent = state.pages.length
         ? `${state.currentPage + 1} / ${state.pages.length}` : '';
     }
   }));
-
-  function _onSegClick(/** @type {number} */ idx, /** @type {MouseEvent} */ e) {
-    e.stopPropagation();
-    if (state.failed.has(idx)) {
-      state.failed.delete(idx);
-      if (state.mode === 'scroll') {
-        state.loadVersion++;
-        const img = /** @type {HTMLImageElement|null} */ (
-          pagesEl.querySelector(`img[data-index="${idx}"]`)
-        );
-        if (img) { img.src = ''; img.src = state.pages[idx]; }
-      } else {
-        state.currentPage = idx;
-        _engine.render();
-      }
-      return;
-    }
-    if (state.mode === 'scroll') {
-      pagesEl.querySelector(`[data-index="${idx}"]`)
-        ?.scrollIntoView({ behavior: state.smoothScroll ? 'smooth' : 'instant', block: 'start' });
-    } else {
-      state.currentPage = idx;
-      _engine.render();
-    }
-  }
-
-
 
   function _toggleFullscreen() {
     if (document.fullscreenElement) {
@@ -569,18 +497,23 @@ export async function init(container, { id }) {
   document.addEventListener('keydown', _onPanelKeyDown);
   _cleanup.push(() => document.removeEventListener('keydown', _onPanelKeyDown));
 
+  const _whenReading = (/** @type {() => void} */ run) => () => { if (!_chrome.isPanelOpen()) run(); };
+  const _openNearby = (/** @type {'previous' | 'next'} */ which) => {
+    const chapter = state.place?.[which];
+    if (chapter) _navigateChapter(chapter.id);
+  };
   _cleanup.push(registerShortcuts('reader', [
-    { key: ['ArrowRight', 'ArrowDown', 'l', 'd'], description: 'Next page',     handler: () => { if (!_chrome.isPanelOpen()) _engine.goPage(1);  } },
-    { key: ['ArrowLeft',  'ArrowUp',   'h', 'a'], description: 'Previous page', handler: () => { if (!_chrome.isPanelOpen()) _engine.goPage(-1); } },
-    { key: ']', description: 'Next chapter',     handler: () => { if (!_chrome.isPanelOpen() && state.chapterInfo.next_chapter_id) _navigateChapter(state.chapterInfo.next_chapter_id); } },
-    { key: '[', description: 'Previous chapter', handler: () => { if (!_chrome.isPanelOpen() && state.chapterInfo.prev_chapter_id) _navigateChapter(state.chapterInfo.prev_chapter_id); } },
-    { key: 'f', description: 'Toggle fullscreen', handler: () => { if (!_chrome.isPanelOpen()) _toggleFullscreen(); } },
-    { key: 'Escape', description: 'Back to manga', handler: () => { if (!_chrome.isPanelOpen()) _navigateToManga(); } },
+    { key: ['ArrowRight', 'l', 'd'], description: t('reader.key.right'), handler: _whenReading(() => _engine.goToward('right')) },
+    { key: ['ArrowLeft', 'h', 'a'], description: t('reader.key.left'), handler: _whenReading(() => _engine.goToward('left')) },
+    { key: 'ArrowDown', description: t('reader.key.next'), handler: _whenReading(() => _engine.goPage(1)) },
+    { key: 'ArrowUp', description: t('reader.key.previous'), handler: _whenReading(() => _engine.goPage(-1)) },
+    { key: ']', description: t('reader.next_chapter'), handler: _whenReading(() => _openNearby('next')) },
+    { key: '[', description: t('reader.previous_chapter'), handler: _whenReading(() => _openNearby('previous')) },
+    { key: 'f', description: t('reader.key.fullscreen'), handler: _whenReading(_toggleFullscreen) },
+    { key: 'Escape', description: t('reader.end.list'), handler: _whenReading(_navigateToManga) },
   ]));
 
-  // Position the panel immediately (before the await) so there is no flash of
-  // the desktop default position on mobile before the JS takes effect.
-  _chrome.positionPanel();
+  _chrome.showBars();
 
   const _landscapeMQ = window.matchMedia('(orientation: landscape) and (max-height: 600px)');
   const _onLandscapeChange = (/** @type {MediaQueryListEvent|MediaQueryList} */ mq) => {
@@ -699,21 +632,25 @@ export async function init(container, { id }) {
   };
 
   try {
-    let data;
-    try {
-      data = await api.getChapterPages(chapterId);
-    } catch (err) {
-      if (/** @type {any} */ (err)?.status !== 404) throw err;
-      if (!(await _ensureDownloaded(chapterId, _navigateToManga))) return;
-      _dlOverlay.hide();
-      data = await api.getChapterPages(chapterId);
-    }
+    const pages = api.getChapterPages(chapterId).catch((err) => {
+      if (err?.status === 404) return null;
+      throw err;
+    });
+    const [place, stored] = await Promise.all([api.getChapterPlace(chapterId), pages]);
+    state.place = place;
+    _mangaId    = place.manga_id;
+    const chapterTitle = formatChapterTitle(place);
+    document.title = `${place.manga_title} ${chapterTitle} - Kani`;
+    _topBar.update({ title: place.manga_title, detail: chapterTitle });
+    _bottomBar.update({ previous: place.previous, next: place.next });
+    _sideHeader.update({ title: chapterTitle });
+
+    if (!stored && !(await _ensureDownloaded())) return;
+    const data = stored ?? await api.getChapterPages(chapterId);
 
     state.pages = Array.isArray(data?.pages)
       ? data.pages.map(p => api.getChapterPageUrl(chapterId, p.index, data.version))
       : [];
-    state.chapterInfo = data ?? {};
-    _mangaId     = data?.manga_id ?? null;
     _loadChapterList();
 
     state.hasServerAnalysis = data?.spread_analysed === true;
@@ -746,6 +683,7 @@ export async function init(container, { id }) {
     _applyPresentation();
     _applyTint();
     _applyMiniStrip();
+    _topBar.update({ ready: true });
 
     const _layoutHandlers = {
       smooth: (/** @type {boolean} */ v) => {
@@ -835,9 +773,11 @@ export async function init(container, { id }) {
       label: fullscreenLabelSignal.value,
       onClick: () => _toggleFullscreen(),
     }), fsMountEl)));
+    render(h(ActionBtn, { label: t('reader.settings.more'), onClick: () => _onSettings() }), moreMountEl);
 
-    const _onZone = (/** @type {string} */ key, /** @type {string} */ val) => {
+    const _onZone = (/** @type {'tapLeft' | 'tapCenter' | 'tapRight'} */ side, /** @type {string} */ val) => {
       if (!_prefs) return;
+      const key = tapKey(side, state.direction);
       const other1 = key === 'tapLeft'  ? _prefs.tapCenter : _prefs.tapLeft;
       const other2 = key === 'tapRight' ? _prefs.tapCenter : _prefs.tapRight;
       const wouldLockout = val !== 'menu' && other1 !== 'menu' && other2 !== 'menu';
@@ -860,9 +800,6 @@ export async function init(container, { id }) {
 
     const _onOverlay = (/** @type {boolean} */ v) => {
       if (_prefs) { setReaderPref(_prefs, 'pageOverlay', v); _updatePageOverlay(); }
-    };
-    const _onEndCard = (/** @type {boolean} */ v) => {
-      if (_prefs) { setReaderPref(_prefs, 'endCardInPaged', v); _engine.render(); }
     };
     const _onMiniStrip = (/** @type {string} */ v) => {
       if (_prefs) { setReaderPref(_prefs, 'miniStrip', v); _applyMiniStrip(); }
@@ -914,7 +851,6 @@ export async function init(container, { id }) {
         tapHint: tapHintSignal.value,
         shortcuts: _shortcuts,
         onOverlay: _onOverlay,
-        onEndCard: _onEndCard,
         onMiniStrip: _onMiniStrip,
         onSleep: _onSleep,
         slideshowActive: slideshowSignal.value,
@@ -959,39 +895,36 @@ export async function init(container, { id }) {
 
     state.currentPage = Math.max(0, Math.min(Math.max(state.pages.length - 1, 0), state.currentPage));
 
-    if (data?.chapter_title) {
-      document.title = data.chapter_title + ' - Kani';
-      const meta = [data.source_name, data.scanlator].filter(Boolean).join(' · ');
-      _topBar.update({ title: data.chapter_title });
-      _sideHeader.update({ title: data.chapter_title, meta });
+    _sideHeader.update({ detail: [data.source_name, data.scanlator].filter(Boolean).join(' · ') });
+  } catch (err) {
+    if (!state.place && /** @type {any} */ (err)?.status === 404) {
+      _dlOverlay.show({
+        broken: true,
+        title: t('reader.missing'),
+        primary: { label: t('nav.library'), onClick: () => navigate('/') },
+      });
+      return;
     }
-
-    _chapterNav.update({
-      hasPrev: !!data?.prev_chapter_id,
-      hasNext: !!data?.next_chapter_id,
-    });
-  } catch {
     state.loadFailed = true;
   }
 
   _applyDoublePageVisibility();
   _engine.render();
   _opened = !state.loadFailed;
-  if (_pendingBarsVisible) _chrome.showBars();
+  _chrome.showBars();
   pagesEl.focus();
 
-  if (getLocal('kani_download_ahead_enabled') === 'true' && state.chapterInfo.next_chapter_id) {
+  if (getLocal('kani_download_ahead_enabled') === 'true' && state.place?.next) {
     const aheadCount = Math.max(1, Math.min(10, parseInt(getLocal('kani_download_ahead_count') || '3', 10)));
     const _downloadAheadTimer = setTimeout(async () => {
-      let nextId = state.chapterInfo.next_chapter_id;
+      let nextId = state.place?.next?.id;
       for (let i = 0; i < aheadCount && nextId; i++) {
         try {
           await api.downloadChapter(nextId);
         } catch { }
         if (i < aheadCount - 1) {
           try {
-            const nextManifest = await api.getChapterPages(nextId);
-            nextId = nextManifest?.next_chapter_id ?? null;
+            nextId = (await api.getChapterPlace(nextId)).next?.id;
           } catch {
             break;
           }

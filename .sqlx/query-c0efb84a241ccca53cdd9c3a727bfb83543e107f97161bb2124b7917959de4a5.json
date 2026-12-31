@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS(\n                   SELECT 1 FROM manga m JOIN chapters c ON c.manga_id = m.id\n                   WHERE m.source_id = ? AND m.source_manga_id = ? AND m.chapters_listed\n                     AND m.deleted_at IS NULL) AS \"had!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "had!: bool",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c0efb84a241ccca53cdd9c3a727bfb83543e107f97161bb2124b7917959de4a5"
+}

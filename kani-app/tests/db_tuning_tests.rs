@@ -17,16 +17,28 @@ async fn wait_job(svc: &kani_app::service::AppService, job_id: uuid::Uuid) -> St
     }
 }
 
+async fn service_on_disk(dir: &std::path::Path) -> kani_app::service::AppService {
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(dir.join("kani.db"))
+        .create_if_missing(true)
+        .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
+    let pool = sqlx::SqlitePool::connect_with(options).await.unwrap();
+    sqlx::migrate!("../migrations").run(&pool).await.unwrap();
+    kani_app::service::AppService::new_for_test(pool).await
+}
+
 #[tokio::test]
 async fn analyze_job_completes() {
-    let svc = test_service().await;
+    let dir = tempfile::tempdir().unwrap();
+    let svc = service_on_disk(dir.path()).await;
     let job_id = svc.job_manager.submit(AnalyzeJob::new()).await.unwrap();
     assert_eq!(wait_job(&svc, job_id).await, "completed");
 }
 
 #[tokio::test]
 async fn vacuum_job_completes() {
-    let svc = test_service().await;
+    let dir = tempfile::tempdir().unwrap();
+    let svc = service_on_disk(dir.path()).await;
     let job_id = svc.job_manager.submit(VacuumJob::new()).await.unwrap();
     assert_eq!(wait_job(&svc, job_id).await, "completed");
 }

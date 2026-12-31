@@ -9,6 +9,7 @@ import { Icon } from './icon.js';
 import { getJsonSafe } from '../utils.js';
 import { t } from '../i18n.js';
 import { Combobox } from './combobox.js';
+import { showApiError } from './toast.js';
 import { updateState } from '../ui-state.js';
 const html = htm.bind(h);
 
@@ -34,6 +35,7 @@ function bumpPrefVersion(sourceId) {
  *   description?: string | null,
  *   options?: Array<[string, string]|{label: string, value: string}> | null,
  *   secret?: boolean,
+ *   editable?: boolean,
  *   requires_key?: string | null,
  * }} PreferenceDescriptor
  */
@@ -92,7 +94,7 @@ export function PreferenceRow({ sourceId, descriptor, currentValue, liveValues, 
     if (!isTruthy) return null;
   }
 
-  const [textVal, setTextVal] = useState(String(currentValue ?? ''));
+  const [textVal, setTextVal] = useState(descriptor.secret ? '' : String(currentValue ?? ''));
   const [numVal, setNumVal] = useState(String(currentValue ?? ''));
   const [saving, setSaving] = useState(false);
   const [mvlInput, setMvlInput] = useState('');
@@ -101,9 +103,12 @@ export function PreferenceRow({ sourceId, descriptor, currentValue, liveValues, 
     setSaving(true);
     try {
       await api.setPreference(sourceId, key, String(value));
-      onValueChange(key, value);
+      onValueChange(key, isSecret ? value !== '' : value);
+      if (isSecret) setTextVal('');
       // Bust the source browse/search cache so the next view reflects the new preference.
       bumpPrefVersion(sourceId);
+    } catch (e) {
+      showApiError(e);
     } finally {
       setSaving(false);
     }
@@ -118,28 +123,37 @@ export function PreferenceRow({ sourceId, descriptor, currentValue, liveValues, 
 
   let control;
 
-  if (kindName === 'Label') {
+  const isSecret = descriptor.secret || kindName === 'TextInput' && kindData.secret;
+  const isSaved = isSecret && currentValue === true;
+
+  if (kindName === 'Label' || descriptor.editable === false) {
+    const shown = isSecret ? t(isSaved ? 'pref_row.saved' : 'pref_row.not_saved') : String(currentValue ?? '');
     return html`
       <div class="flex items-start gap-4 py-3">
         ${meta}
-        <span class="text-sm text-text-muted shrink-0">${String(currentValue ?? '')}</span>
+        <span class="text-sm text-text-muted shrink-0">${shown}</span>
       </div>
     `;
   }
 
-  if (kindName === 'TextInput' || kindName === 'Text') {
-    const isSecret = descriptor.secret || kindName === 'TextInput' && kindData.secret;
+  const isText = kindName === 'TextInput' || kindName === 'Text';
+  if (isText) {
     control = html`
-      <div class="flex flex-col items-end gap-1">
+      <div class="flex flex-col md:items-end gap-1">
         <div class="flex items-center gap-2">
           <input
             type=${isSecret ? 'password' : 'text'}
-            class="input"
+            class="input flex-1 min-w-0"
             aria-label=${title}
+            placeholder=${isSaved ? t('pref_row.saved') : undefined}
+            autocomplete=${isSecret ? 'new-password' : undefined}
             value=${textVal}
             onInput=${(e) => setTextVal(/** @type {HTMLInputElement} */ (e.target).value)}
           />
-          <button class="btn-secondary btn-sm" disabled=${saving} onClick=${() => save(textVal)}>
+          ${isSaved && html`
+            <button class="btn-ghost btn-sm" disabled=${saving} onClick=${() => save('')}>${t('common.remove')}</button>
+          `}
+          <button class="btn-secondary btn-sm" disabled=${saving || (isSecret && !textVal)} onClick=${() => save(textVal)}>
             ${saving ? '…' : t('common.save')}
           </button>
         </div>
@@ -282,7 +296,7 @@ export function PreferenceRow({ sourceId, descriptor, currentValue, liveValues, 
   }
 
   return html`
-    <div class=${'flex items-start gap-4 py-3' + (dirty ? ' pref-dirty' : '')}>
+    <div class=${(isText ? 'flex flex-col md:flex-row md:items-start gap-2 md:gap-4 py-3' : 'flex items-start gap-4 py-3') + (dirty ? ' pref-dirty' : '')}>
       ${meta}
       <div class=${'shrink-0 pref-ctrl' + (dirty ? ' [&_.input]:border-warn [&_select]:border-warn' : '')}>${control}</div>
     </div>

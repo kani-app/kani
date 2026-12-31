@@ -4,6 +4,7 @@ import { h } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
 import htm from 'htm';
 import * as api from '../../api.js';
+import { sourceFailure } from '../../source-failure.js';
 import { SettingsGroup } from './_shared.js';
 import { hasPermission } from '../../session.js';
 import { useBusy } from '../../hooks/use-busy.js';
@@ -106,8 +107,10 @@ export function SourcesHealthSection() {
                 <tbody class="divide-y divide-border-subtle">
                   ${state.rows.map((row) => {
                     const errors = row.consecutive_error_count ?? 0;
+                    const problem = errors > 0 ? sourceFailure(row) : '';
+                    const tint = errors >= 3 ? 'bg-danger/5' : '';
                     return html`
-                      <tr key=${row.source_name} class=${errors >= 3 ? 'bg-danger/5' : ''}>
+                      <tr key=${`${row.source_id}`} class=${problem ? `${tint} border-b-0` : tint}>
                         <td class="px-4 py-2.5 font-medium text-text">${row.source_name}</td>
                         <td class="px-4 py-2.5 text-text-muted">
                           ${row.last_success_at ? fmtCompactDate(row.last_success_at) : '—'}
@@ -130,6 +133,14 @@ export function SourcesHealthSection() {
                             : null}
                         </td>
                       </tr>
+                      ${problem && html`
+                        <tr key=${`${row.source_id}-problem`} class=${tint}>
+                          <td colspan="6" class="px-4 pb-2.5 text-text-muted wrap-anywhere">
+                            ${problem}
+                            ${row.last_error_address && html` <span>${row.last_error_address}</span>`}
+                          </td>
+                        </tr>
+                      `}
                     `;
                   })}
                 </tbody>

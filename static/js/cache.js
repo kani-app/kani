@@ -11,8 +11,7 @@ import { createSignalStore } from './signal-store.js';
  *             totalPages: number, completedPages: number,
  *             number?: number | null, downloadedAt?: string | null,
  *             jobId?: string | null,
- *             status: 'in_progress'|'completed'|'completed_hidden'|'failed'|'cancelled'|'deleted' }} ChapterProgress
- * @typedef {{ mangaId: number, mangaName: string, count: number, chapterNames: string[] }} ScanNotification
+ *             status: 'waiting'|'in_progress'|'completed'|'failed'|'cancelled'|'deleted' }} ChapterProgress
  * @typedef {{ type: 'idle' }
  *          | { type: 'running', completed: number, total: number }
  *          | { type: 'done',    total: number,     failed: number }} RefreshState
@@ -24,20 +23,22 @@ const _store = createSignalStore({
   /** @type {Map<number, ChapterProgress>} */
   chaptersProgress: new Map(),
 
-  /** @type {ScanNotification[]} */
-  scanNotifications: [],
+  /** @type {{ new_chapters: number, upgrades: number, failed_downloads: number, unchecked_series: number }} */
+  attention: { new_chapters: 0, upgrades: 0, failed_downloads: 0, unchecked_series: 0 },
   /** @type {Set<number>} */
   mutedManga: new Set(),
-  upgradesPending: 0,
 
   /** @type {RefreshState} */
   refreshState: { type: 'idle' },
+
+  /** @type {RefreshState} */
+  scanState: { type: 'idle' },
 
   libraryInvalidation: 0,
 
   sourcesInvalidation: 0,
 
-  /** @type {{ total: number, failed: number, newChapters: number, perManga: Map<number, number> } | null} */
+  /** @type {{ total: number, failed: number, newChapters: number } | null} */
   scanResult: null,
 
   /** @type {Set<number>} */

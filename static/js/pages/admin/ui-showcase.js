@@ -430,7 +430,7 @@ export function init(container) {
         el.className += ' flex flex-col gap-1 w-full';
         el.innerHTML = `
           <span class="text-sm text-text">text — Primary text</span>
-          <span class="text-sm text-text-muted">text-muted — Secondary text</span>
+          <span class="text-sm text-text-muted">text-text-muted — Secondary text</span>
           <span class="text-sm text-text-faint">text-faint — Tertiary / placeholder</span>
           <span class="text-sm text-accent font-medium">text-accent — Accent / brand</span>
           <span class="text-sm text-success">text-success — Success state</span>

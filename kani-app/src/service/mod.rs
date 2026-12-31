@@ -15,8 +15,8 @@ use kani_core::wasm::WasmRuntime;
 use crate::source::SourceRegistry;
 
 use crate::cache::RequestCache;
-use crate::error::{Result, ServiceError};
-use crate::events::{AppEvent, RefreshProgressEvent};
+use crate::error::{Result, ServiceError, SourceState};
+use crate::events::{AppEvent, RefreshKind, RefreshProgressEvent};
 use crate::ids::MangaId;
 use crate::models::{DownloadRuleRow, Settings};
 use kani_shared::types::{
@@ -30,6 +30,7 @@ pub mod api_tokens;
 pub mod archive;
 mod audit;
 pub mod backup;
+mod backup_made;
 pub mod backup_scheduler;
 mod categories;
 pub mod chapters;
@@ -60,7 +61,7 @@ pub mod password_policy;
 pub mod password_reset;
 pub mod path_migration;
 pub mod pending_imports;
-mod preferences;
+pub mod preferences;
 pub(crate) mod progress;
 pub mod quality;
 pub(crate) mod replacement;
@@ -684,12 +685,10 @@ impl AppService {
         let mut job_registry = crate::jobs::JobRegistry::new();
         job_registry.register::<crate::jobs::download::ChapterDownloadJob>();
         job_registry.register::<crate::jobs::download::MangaDownloadAllJob>();
-        job_registry.register::<crate::jobs::download::SourceScanJob>();
-        job_registry.register::<crate::jobs::download::LibraryScanJob>();
+        job_registry.register::<crate::jobs::scan::ScanJob>();
         job_registry.register::<crate::jobs::refresh::RefreshMangaJob>();
         job_registry.register::<crate::jobs::maintenance::AnalyzeJob>();
         job_registry.register::<crate::jobs::maintenance::VacuumJob>();
-        job_registry.register::<crate::jobs::scan::AutoScanJob>();
         job_registry.register::<crate::jobs::backup::ScheduledBackupJob>();
         job_registry.register::<crate::jobs::storage::StorageMonitorJob>();
         job_registry.register::<crate::jobs::scrub::ScrubJob>();
@@ -908,12 +907,10 @@ impl AppService {
         registry.register::<crate::jobs::test_jobs::FailingDownloadJob>();
         registry.register::<crate::jobs::download::ChapterDownloadJob>();
         registry.register::<crate::jobs::download::MangaDownloadAllJob>();
-        registry.register::<crate::jobs::download::SourceScanJob>();
-        registry.register::<crate::jobs::download::LibraryScanJob>();
+        registry.register::<crate::jobs::scan::ScanJob>();
         registry.register::<crate::jobs::refresh::RefreshMangaJob>();
         registry.register::<crate::jobs::maintenance::AnalyzeJob>();
         registry.register::<crate::jobs::maintenance::VacuumJob>();
-        registry.register::<crate::jobs::scan::AutoScanJob>();
         registry.register::<crate::jobs::backup::ScheduledBackupJob>();
         registry.register::<crate::jobs::storage::StorageMonitorJob>();
         registry.register::<crate::jobs::scrub::ScrubJob>();
@@ -1048,7 +1045,7 @@ impl AppService {
                                     })
                                     .await;
                                 }
-                                AppEvent::Refresh(RefreshProgressEvent::Completed { total, failed }) => {
+                                AppEvent::Refresh(RefreshProgressEvent::Completed { kind: RefreshKind::Scan, total, failed }) => {
                                     svc.fire_webhooks(webhooks::WebhookPayload::ScanCompleted {
                                         total_scanned: total,
                                         failed_count: failed,
@@ -1068,45 +1065,13 @@ impl AppService {
         });
     }
 
-    pub async fn run_auto_scan_once(&self) {
-        let settings_snap = self.settings.read().await.clone();
-        if !settings_snap.auto_scan {
-            return;
-        }
-        let exclude_completed = settings_snap.scan_exclude_completed;
-        drop(settings_snap);
-
-        let manga_to_scan: Vec<i64> = {
-            let base = "SELECT m.id FROM manga m WHERE m.auto_scan = true AND m.deleted_at IS NULL AND m.id NOT IN (SELECT id FROM orphaned_manga)";
-            let completed_clause = if exclude_completed {
-                " AND m.status != 1"
-            } else {
-                ""
-            };
-            let sql = format!("{base}{completed_clause}");
-            sqlx::query_scalar(&sql)
-                .fetch_all(&self.db)
-                .await
-                .unwrap_or_default()
-        };
-
-        for manga_db_id in manga_to_scan {
-            match self.check_manga(MangaId(manga_db_id)).await {
-                Ok(_) => {}
-                Err(ServiceError::NotFound(_)) => {
-                    tracing::debug!(
-                        "Manga {} deleted or source gone during scan, skipping",
-                        manga_db_id
-                    );
-                }
-                Err(e) => tracing::error!("Scan failed for manga {}: {}", manga_db_id, e),
-            }
-        }
-
-        if let Err(e) =
-            sqlx::query!("DELETE FROM chapters WHERE is_orphaned = true AND download_status != 2")
-                .execute(&self.db)
-                .await
+    pub(crate) async fn tidy_after_scheduled_scan(&self) {
+        if let Err(e) = sqlx::query!(
+            "DELETE FROM chapters WHERE is_orphaned = true AND download_status != 2 \
+                 AND id NOT IN (SELECT chapter_id FROM kept_chapters)"
+        )
+        .execute(&self.db)
+        .await
         {
             tracing::warn!("Orphan chapter cleanup failed: {}", e);
         }
@@ -1221,6 +1186,10 @@ impl AppService {
         self.refresh_tx.subscribe()
     }
 
+    pub fn forget_library_listings(&self) {
+        self.cache.invalidate_library();
+    }
+
     pub fn invalidate_library(&self) {
         self.cache.invalidate_library();
         let _ = self.refresh_tx.send(AppEvent::LibraryInvalidated);
@@ -1243,6 +1212,39 @@ pub fn chapter_name(volume: Option<i64>, chapter_number: f64, title: Option<Stri
         name.push_str(&format!(" - {title}"));
     }
     name
+}
+
+pub fn chapter_label(number: f64, title: Option<&str>) -> String {
+    match title.map(|title| own_title(number, title)) {
+        Some(title) if !title.is_empty() => format!("Ch. {number} · {title}"),
+        _ => format!("Ch. {number}"),
+    }
+}
+
+fn own_title(number: f64, title: &str) -> &str {
+    const SEPARATORS: [char; 5] = [':', '-', '–', '—', '.'];
+    let title = title.trim();
+    let word = ["chapter", "ch.", "ch"].into_iter().find(|word| {
+        title
+            .get(..word.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(word))
+    });
+    let numbered = title[word.map_or(0, str::len)..].trim_start();
+    let digits = numbered
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(numbered.len());
+    let digits = numbered[..digits].trim_end_matches('.').len();
+    if numbered[..digits].parse() != Ok(number) {
+        return title;
+    }
+    let rest = numbered[digits..].trim_start();
+    if rest.is_empty() {
+        return rest;
+    }
+    match rest.strip_prefix(SEPARATORS) {
+        Some(name) => name.trim(),
+        None => title,
+    }
 }
 
 pub(crate) async fn cleanup_staging_dirs(
@@ -1318,8 +1320,19 @@ pub(crate) fn unwrap_cache_err(e: Arc<ServiceError>) -> ServiceError {
                     message: message.clone(),
                 })
             }
+            ServiceError::Core(kani_core::Error::BudgetExceeded(m)) => {
+                ServiceError::Core(kani_core::Error::BudgetExceeded(m.clone()))
+            }
+            ServiceError::NothingMatched(answer) => ServiceError::NothingMatched(answer.clone()),
             other => ServiceError::Internal(other.to_string()),
         },
+    }
+}
+
+pub(crate) fn uncached_answer(e: Arc<ServiceError>) -> Result<String> {
+    match unwrap_cache_err(e) {
+        ServiceError::NothingMatched(answer) => Ok(answer),
+        other => Err(other),
     }
 }
 
@@ -1353,11 +1366,14 @@ fn match_chapters_inner(
     existing: &[(i64, f64)],
     target: &[wit_types::ChapterInfo],
 ) -> (Vec<(i64, String)>, Vec<i64>, Vec<wit_types::ChapterInfo>) {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, VecDeque};
 
-    let mut by_number: HashMap<OrderedFloat<f64>, Vec<i64>> = HashMap::new();
+    let mut by_number: HashMap<OrderedFloat<f64>, VecDeque<i64>> = HashMap::new();
     for &(id, num) in existing {
-        by_number.entry(OrderedFloat(num)).or_default().push(id);
+        by_number
+            .entry(OrderedFloat(num))
+            .or_default()
+            .push_back(id);
     }
 
     let mut matched = Vec::new();
@@ -1366,7 +1382,7 @@ fn match_chapters_inner(
     for ch in target {
         match by_number
             .get_mut(&OrderedFloat(ch.number))
-            .and_then(|b| b.pop())
+            .and_then(VecDeque::pop_front)
         {
             Some(existing_id) => matched.push((existing_id, ch.id.clone())),
             None => unmatched_new.push(ch.clone()),
@@ -1375,4 +1391,32 @@ fn match_chapters_inner(
 
     let orphaned_ids: Vec<i64> = by_number.into_values().flatten().collect();
     (matched, orphaned_ids, unmatched_new)
+}
+
+#[cfg(test)]
+mod chapter_label_tests {
+    use super::chapter_label;
+
+    #[test]
+    fn a_name_never_repeats_the_number() {
+        for (number, title, label) in [
+            (40.0, Some("Salt and paper"), "Ch. 40 · Salt and paper"),
+            (40.0, None, "Ch. 40"),
+            (40.0, Some(" "), "Ch. 40"),
+            (40.0, Some("Chapter 40"), "Ch. 40"),
+            (
+                40.0,
+                Some("ch. 40: Salt and paper"),
+                "Ch. 40 · Salt and paper",
+            ),
+            (40.0, Some("40. Salt and paper"), "Ch. 40 · Salt and paper"),
+            (18.5, Some("Chapter 18.5 - Extra"), "Ch. 18.5 · Extra"),
+            (100.0, Some("100 days"), "Ch. 100 · 100 days"),
+            (3.0, Some("Chapter 12"), "Ch. 3 · Chapter 12"),
+            (4.0, Some("Chance"), "Ch. 4 · Chance"),
+            (1.0, Some("潮"), "Ch. 1 · 潮"),
+        ] {
+            assert_eq!(chapter_label(number, title), label, "{title:?}");
+        }
+    }
 }

@@ -306,3 +306,74 @@ async fn a_title_with_xml_metacharacters_still_produces_a_parseable_feed() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_reader_finds_downloaded_new_chapters_until_they_are_read() {
+    let state = test_state().await;
+    let (username, password) = create_admin(&state).await;
+    let source = insert_source(&state.db, "src").await;
+    let manga = insert_manga(&state.db, source, "m1", "Harbour & Tide").await;
+    sqlx::query("UPDATE users SET created_at = '2026-01-01 00:00:00'")
+        .execute(&state.db)
+        .await
+        .unwrap();
+    for (n, downloaded, found) in [
+        (1, 2, None),
+        (2, 2, Some("2026-02-01 00:00:00")),
+        (3, 0, Some("2026-02-02 00:00:00")),
+        (4, 2, Some("2026-02-03 00:00:00")),
+    ] {
+        let id = insert_chapter(&state.db, manga, &format!("c{n}"), f64::from(n)).await;
+        sqlx::query("UPDATE chapters SET download_status = ?, discovered_at = ? WHERE id = ?")
+            .bind(downloaded)
+            .bind(found)
+            .bind(id)
+            .execute(&state.db)
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE chapters SET name = 'Chapter 4: Low tide' WHERE chapter_number = 4")
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let db = state.db.clone();
+    let app = build_test_app_with_opds(state).await;
+    let cookie = login(&app, username, password).await;
+    let titles = async |uri: &str| {
+        let res = app
+            .clone()
+            .oneshot(common::authed_get(uri, &cookie))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        parse_feed(std::str::from_utf8(&body).unwrap())
+    };
+
+    let root = titles("/opds").await;
+    assert!(root.links.iter().any(|l| l.href.ends_with("/opds/new")));
+    assert!(titles("/opds/new").await.entry_titles.is_empty());
+
+    sqlx::query(
+        "INSERT INTO user_manga_tracking (user_id, manga_id, followed) VALUES (1, ?, TRUE)",
+    )
+    .bind(manga)
+    .execute(&db)
+    .await
+    .unwrap();
+    let feed = titles("/opds/new").await;
+    assert_eq!(
+        feed.entry_titles,
+        ["Harbour & Tide Ch. 4 · Low tide", "Harbour & Tide Ch. 2"]
+    );
+    assert!(!feed.links.iter().any(|l| l.rel == "next"));
+
+    sqlx::query(
+        "INSERT INTO user_chapter_tracking (user_id, chapter_id, is_read) \
+         SELECT 1, id, TRUE FROM chapters WHERE chapter_number = 4",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(titles("/opds/new").await.entry_titles.len(), 1);
+}

@@ -6,7 +6,7 @@ import htm from 'htm';
 const html = htm.bind(h);
 
 /**
- * @typedef {{ label: string, action: () => void, danger?: boolean, disabled?: boolean } | { divider: true }} MenuItem
+ * @typedef {{ label: string, action?: () => void, href?: string, danger?: boolean, disabled?: boolean } | { divider: true }} MenuItem
  */
 
 /**
@@ -71,7 +71,9 @@ export function ContextMenu({ items, trigger, onClose, id }) {
 
   useEffect(() => {
     function handleMouseDown(/** @type {MouseEvent} */ e) {
-      if (menuRef.current?.contains(/** @type {Node} */(e.target))) return;
+      const target = /** @type {Node} */ (e.target);
+      if (menuRef.current?.contains(target)) return;
+      if ('current' in trigger && trigger.current?.contains(target)) return;
       onCloseRef.current();
     }
     function handleScroll() { onCloseRef.current(); }
@@ -108,6 +110,15 @@ export function ContextMenu({ items, trigger, onClose, id }) {
         if ('divider' in item) {
           return html`<div key=${'d' + i} class="my-1 border-t border-border-subtle" role="separator" />`;
         }
+        const look = [
+          'block w-full text-left px-4 py-2 text-sm transition-colors',
+          item.danger ? 'text-danger hover:bg-danger/10' : 'text-text hover:bg-surface-2',
+          item.disabled ? 'opacity-40 cursor-default pointer-events-none' : '',
+        ].filter(Boolean).join(' ');
+        if (item.href) {
+          return html`<a key=${i} role="menuitem" class=${look} href=${item.href} target="_blank" rel="noopener"
+            onClick=${() => onCloseRef.current()}>${item.label}</a>`;
+        }
         return html`
           <button
             key=${i}
@@ -115,12 +126,8 @@ export function ContextMenu({ items, trigger, onClose, id }) {
             role="menuitem"
             disabled=${!!item.disabled}
             aria-disabled=${item.disabled ? 'true' : undefined}
-            class=${[
-              'w-full text-left px-4 py-2 text-sm transition-colors',
-              item.danger ? 'text-danger hover:bg-danger/10' : 'text-text hover:bg-surface-2',
-              item.disabled ? 'opacity-40 cursor-default pointer-events-none' : '',
-            ].filter(Boolean).join(' ')}
-            onClick=${() => { onCloseRef.current(); item.action(); }}
+            class=${look}
+            onClick=${() => { onCloseRef.current(); item.action?.(); }}
           >${item.label}</button>
         `;
       })}
@@ -134,9 +141,10 @@ export function ContextMenu({ items, trigger, onClose, id }) {
  *
  * @param {MenuItem[]} items
  * @param {{ current: HTMLElement | null } | { x: number, y: number }} trigger
+ * @param {() => void} [onClose]
  * @returns {() => void}
  */
-export function showContextMenu(items, trigger) {
+export function showContextMenu(items, trigger, onClose) {
   const container = document.createElement('div');
   document.body.appendChild(container);
   let closed = false;
@@ -145,6 +153,7 @@ export function showContextMenu(items, trigger) {
     closed = true;
     render(null, container);
     container.remove();
+    onClose?.();
   };
   render(html`<${ContextMenu} items=${items} trigger=${trigger} onClose=${close} />`, container);
   return close;
