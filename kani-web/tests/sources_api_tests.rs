@@ -523,3 +523,141 @@ async fn only_someone_who_manages_sources_sees_an_internal_failure() {
         assert_eq!(rows[0]["last_error_message"], message);
     }
 }
+
+#[tokio::test]
+async fn a_saved_login_is_never_returned_and_only_an_installer_changes_it() {
+    let (app, admin, state) = common::admin_app_with_state().await;
+    let (name, password) = common::create_regular_user(&state, "reader").await;
+    let reader = common::login(&app, name, password).await;
+    let content = "id: members\nname: Members\nversion: \"1.0.0\"\nbase_url: \"https://example.com\"\n\
+        preferences:\n  \
+        - { key: account, label: Account, kind: text }\n  \
+        - { key: password, label: Password, kind: text, secret: true }\n  \
+        - { key: large, label: Large pages, kind: toggle, default: \"false\" }\n";
+    let installed = body_json(
+        app.clone()
+            .oneshot(authed_post(
+                "/rest/sources/yaml",
+                &admin,
+                serde_json::json!({ "content": content }),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let id = installed["id"].as_i64().unwrap();
+    let set = async |cookie: &str, key: &str, value: &str| {
+        app.clone()
+            .oneshot(put_json(
+                &format!("/rest/sources/{id}/preferences/{key}"),
+                cookie,
+                serde_json::json!({ "value": value }),
+            ))
+            .await
+            .unwrap()
+            .status()
+    };
+    let read = async |cookie: &str, path: &str| {
+        let res = app
+            .clone()
+            .oneshot(authed_get(&format!("/rest/sources/{id}/{path}"), cookie))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        body_json(res).await
+    };
+
+    for key in ["account", "password"] {
+        assert_eq!(set(&reader, key, "theirs").await, StatusCode::FORBIDDEN);
+        for action in ["append", "remove_item"] {
+            let res = app
+                .clone()
+                .oneshot(authed_post(
+                    &format!("/rest/sources/{id}/preferences/{key}/{action}"),
+                    &reader,
+                    serde_json::json!({ "item": "theirs" }),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{action} {key}");
+        }
+        let res = app
+            .clone()
+            .oneshot(authed_post(
+                &format!("/rest/sources/{id}/preferences/{key}/toggle_select"),
+                &reader,
+                serde_json::json!({ "item": "theirs", "selected": true }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN, "toggle_select {key}");
+    }
+    assert_eq!(read(&admin, "preferences").await, serde_json::json!([]));
+
+    assert_eq!(set(&admin, "account", "ada").await, StatusCode::OK);
+    assert_eq!(set(&admin, "password", "hunter2").await, StatusCode::OK);
+    assert_eq!(set(&admin, "undeclared", "hunter3").await, StatusCode::OK);
+    assert_eq!(set(&reader, "large", "true").await, StatusCode::OK);
+    for cookie in [&admin, &reader] {
+        let mut shown = read(cookie, "preferences").await;
+        shown
+            .as_array_mut()
+            .unwrap()
+            .sort_by_key(|p| p["key"].to_string());
+        assert_eq!(
+            shown,
+            serde_json::json!([
+                { "key": "account", "value": "ada", "saved": true },
+                { "key": "large", "value": "true", "saved": true },
+                { "key": "password", "value": "", "saved": true },
+                { "key": "undeclared", "value": "", "saved": true },
+            ])
+        );
+    }
+    let stored = state.service.get_preference(id, "password").await.unwrap();
+    assert_eq!(
+        stored.as_deref(),
+        Some("hunter2"),
+        "the source still has it"
+    );
+
+    for (cookie, editable) in [
+        (&admin, [true, true, true]),
+        (&reader, [false, false, true]),
+    ] {
+        let schema = read(cookie, "preference_schema").await;
+        let seen: Vec<bool> = schema
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["editable"].as_bool().unwrap())
+            .collect();
+        assert_eq!(seen, editable);
+    }
+}
+
+#[tokio::test]
+async fn a_source_without_a_secret_can_be_set_up_by_everyone() {
+    let state = common::test_state().await;
+    let content = "id: open\nname: Open\nversion: \"1.0.0\"\nbase_url: \"https://example.com\"\n\
+        preferences:\n  - { key: region, label: Region, kind: text }\n";
+    let id = state
+        .service
+        .install_yaml_source(content.as_bytes(), None)
+        .await
+        .unwrap();
+    let (name, password) = common::create_regular_user(&state, "reader").await;
+    let app = common::build_test_app(state.clone()).await;
+    let cookie = common::login(&app, name, password).await;
+    let res = app
+        .oneshot(put_json(
+            &format!("/rest/sources/{id}/preferences/region"),
+            &cookie,
+            serde_json::json!({ "value": "north" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let stored = state.service.get_preference(id, "region").await.unwrap();
+    assert_eq!(stored.as_deref(), Some("north"));
+}

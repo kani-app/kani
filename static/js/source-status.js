@@ -49,7 +49,7 @@ export async function confirmingAuthor(install) {
       ? t('source.author_changed.unsigned')
       : t('source.author_changed.signed', { key: body.offered_author });
     const confirmed = await showConfirm(
-      t('source.author_changed.message', { name: body.source, offered }),
+      t(body.current_author ? 'source.author_changed.message' : 'source.author_changed.message_unrecorded', { name: body.source, offered }),
       {
         title: t('source.author_changed.title'),
         confirmLabel: t('source.author_changed.action'),

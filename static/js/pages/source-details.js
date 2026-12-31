@@ -178,9 +178,11 @@ function SourcePreferencesPanel({ sourceId }) {
   useEffect(() => {
     Promise.all([api.getPreferenceSchema(sourceId), api.getPreferences(sourceId)])
       .then(([schemaRes, prefsRes]) => {
-        setSchema(Array.isArray(schemaRes) ? schemaRes : []);
+        const described = Array.isArray(schemaRes) ? schemaRes : [];
+        const secrets = new Set(described.filter(d => d.secret).map(d => d.key));
+        setSchema(described);
         setLiveValues(Array.isArray(prefsRes)
-          ? Object.fromEntries(prefsRes.map(pr => [pr.key, pr.value]))
+          ? Object.fromEntries(prefsRes.map(pr => [pr.key, secrets.has(pr.key) ? pr.saved : pr.value]))
           : {});
       })
       .catch(showApiError)
@@ -368,6 +370,8 @@ function SourceSettingsPage({ source, onDeleted, onStatusChange }) {
     setDlConcurrencySaving(true);
     try {
       await api.setSourceDownloadConcurrency(sid, val);
+    } catch (e) {
+      showApiError(e);
     } finally {
       setDlConcurrencySaving(false);
     }

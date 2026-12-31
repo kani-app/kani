@@ -191,3 +191,55 @@ test('a source that does not exist says so', async ({ page }) => {
   await (await listed).finished();
   await page.waitForTimeout(200);
 });
+
+test('a saved password is not shown again, and can be replaced or removed', async ({ page, browser, kani }) => {
+  const { id } = await kani.admin.call('POST', '/sources/yaml', {
+    content: `${kani.definition('members')}
+preferences:
+  - { key: account, label: Account, kind: text }
+  - { key: password, label: Password, kind: text, secret: true }
+`,
+  });
+  const open = async (view) => {
+    await view.goto(`/source/${id}`);
+    await view.getByRole('tab', { name: 'Preferences' }).click();
+  };
+  const saved = () => kani.admin.call('GET', `/sources/${id}/preferences`);
+  await open(page);
+  const field = page.getByLabel('Password');
+  await field.fill('hunter2');
+  await field.locator('..').getByRole('button', { name: 'Save' }).click();
+  await expect(field).toHaveAttribute('placeholder', 'Saved');
+  await expect(field).toHaveValue('');
+  const row = field.locator('..');
+  for (const part of [page.getByText('Password', { exact: true }), field, row.getByRole('button', { name: 'Remove' }), row.getByRole('button', { name: 'Save' })]) {
+    await expect(part).toBeInViewport({ ratio: 1 });
+  }
+  expect(await saved()).toEqual([{ key: 'password', value: '', saved: true }]);
+
+  const reader = await kani.person('member');
+  const context = await browser.newContext({ baseURL: kani.url });
+  await context.addCookies(reader.cookies());
+  const theirs = await context.newPage();
+  await open(theirs);
+  await expect(theirs.getByText('Saved', { exact: true })).toBeVisible();
+  await expect(theirs.getByRole('textbox')).toHaveCount(0);
+  await context.close();
+
+  await page.reload();
+  await page.getByRole('tab', { name: 'Preferences' }).click();
+  await expect(field).toHaveAttribute('placeholder', 'Saved');
+  await field.locator('..').getByRole('button', { name: 'Remove' }).click();
+  await expect(field).not.toHaveAttribute('placeholder', 'Saved');
+  expect(await saved()).toEqual([{ key: 'password', value: '', saved: false }]);
+});
+
+test('a download limit that cannot be used is refused where it was typed', async ({ page, kani }) => {
+  const id = await kani.source('limited');
+  await page.goto(`/source/${id}`);
+  await page.getByRole('tab', { name: 'Settings' }).click();
+  const field = page.getByPlaceholder('Global');
+  await field.fill('0');
+  await field.locator('..').getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('The download limit must be 1-16').first()).toBeVisible();
+});
