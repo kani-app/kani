@@ -71,7 +71,7 @@ function ResolveDialog({ item, onClose, onResolved }) {
     run(async () => {
       setResults(null);
       try {
-        const res = await api.globalSearch(query, 'all', 1, 10);
+        const res = await api.globalSearch(query, 'AllEnabled', 1, 10);
         const flat = [];
         for (const group of res ?? []) {
           for (const m of group.manga ?? []) {
@@ -81,7 +81,6 @@ function ResolveDialog({ item, onClose, onResolved }) {
         setResults(flat);
       } catch (e) {
         showApiError(e);
-        setResults([]);
       }
     });
 

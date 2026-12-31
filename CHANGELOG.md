@@ -42,6 +42,8 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Link… in Settings finds series again for an import that could not be placed. Every search was refused, and Kani said
+  that there were no matches.
 - Counts on tabs and buttons stay in place when the sidebar is collapsed.
 - `kani-cli repl` works on a `popular` endpoint that uses another one, as the scaffold's does.
 - `kani-cli new --rust` creates a crate that `kani-cli build` finds and builds.
