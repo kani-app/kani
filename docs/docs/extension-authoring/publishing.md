@@ -1,9 +1,7 @@
 # Publishing and Distribution
 
-This guide creates a signed static repository. YAML extensions declare their own identity, so
-`publish` reads it from the file. WASM components cannot: reading a component's metadata means
-instantiating it against async host imports, which `kani-cli` has no runtime for, so their
-identity is supplied on the command line.
+This guide creates a signed static repository. `publish` reads the ID, name, version, and minimum Kani
+version from the extension itself, whether it is a YAML file or a WASM component.
 
 ## Keys
 
@@ -46,43 +44,34 @@ first publish with a maintainer signing key does that.
 cargo run -p kani-cli -- publish ./my-source.yaml \
   --repo-dir ./my-repo \
   --sign-key ./keys/author.key \
-  --repo-sign-key ./keys/maintainer.key \
-  --min-kani-version <minimum-host-version>
+  --repo-sign-key ./keys/maintainer.key
 ```
 
-The CLI validates YAML, hashes and signs the exact artifact bytes, copies the artifact and
-signature into the repository, upserts its index entry, and signs the new index. Omit
-`--min-kani-version` only after checking the CLI's current default behavior; an authoring build may
-seed it from its own package version.
+The CLI runs the same checks as `check`, and refuses what Kani would refuse to install. It then signs the
+exact artifact bytes, copies the artifact and its signature into the repository, and updates and signs the
+index. An index that is already signed needs `--repo-sign-key`, so its signature always matches.
 
-Publishing the same extension ID replaces its catalogue entry and writes the artifact under its
-declared semantic version. Bump the YAML version before publishing an update.
+The index carries the `min_kani_version` that the extension declares. Set it when the extension needs a
+feature that older versions lack. `--min-kani-version` adds one to an extension that declares none.
+
+Raise the version before you publish a change. A version that is already published with different contents
+is refused, because people who have it would never receive the change. `--force` replaces it anyway.
 
 ## Publish a WASM component
 
-A `.wasm` artifact needs `--ext-id`, `--ext-name` and `--ext-version`, plus optional
-`--ext-description`, `--ext-language` and `--ext-nsfw`:
-
 ```bash
 cargo run -p kani-cli -- publish ./kani-my-source.wasm \
-  --ext-id my-source \
-  --ext-name "My Source" \
-  --ext-version 1.2.0 \
   --sign-key ./author.key \
   --repo-dir ./repo \
   --repo-sign-key ./maintainer.key
 ```
 
-**These values must match the metadata the extension reports.** The server re-reads metadata from
-the component at install time and registers the source under *that* identity, so a mismatch leaves
-the catalogue describing something the server did not install — update detection compares the
-index version against the installed one, and will misbehave. `publish` checks that `--ext-id`
-appears somewhere in the binary and refuses if it does not, which catches a typo but cannot prove
-the value is right. `--ext-version` must be valid semver for the same reason.
+`--ext-id`, `--ext-name`, and `--ext-version` are optional. A script can pass them to state what it expects,
+and `publish` refuses a component that says something else.
 
-## Add an already signed YAML artifact
+## Add an already signed artifact
 
-`repo add` accepts a YAML artifact whose `<filename>.sig` is beside it and verifies that signature
+`repo add` accepts an artifact whose `<filename>.sig` is beside it and verifies that signature
 with the supplied author public key before adding it:
 
 ```bash

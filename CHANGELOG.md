@@ -43,6 +43,12 @@ Kani uses [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Counts on tabs and buttons stay in place when the sidebar is collapsed.
+- `kani-cli repl` works on a `popular` endpoint that uses another one, as the scaffold's does.
+- `kani-cli new --rust` creates a crate that `kani-cli build` finds and builds.
+- `kani-cli build --all` fails when there is nothing to build, instead of reporting success.
+- `kani-cli publish` and `repo add` refuse what Kani would refuse to install, and a version that is already published
+  with different contents, unless given `--force`. They take the ID, name, version, and minimum Kani version from the
+  extension itself, and never leave the index with a signature that no longer matches.
 - A source whose page loads but matches nothing is reported as a problem instead of looking healthy and empty, and so is
   a series whose chapters all disappeared. The empty answer is no longer remembered, so a source recovers with its site.
 - Source health says what failed last, why, and at which address, in the source's settings and in **Sources health**.
