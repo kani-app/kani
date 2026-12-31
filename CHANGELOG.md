@@ -6,6 +6,17 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-31
+
+### Security
+
+- A source's saved password is never sent back, only whether there is one. In a source with a password, only people who
+  may install sources can change the login. `GET /rest/sources/{id}/preferences` returns `saved` beside each value.
+- A repository replaces a source that has no recorded author only after you confirm it.
+- A repository is recognised however its address is written, so blocking it and noticing a changed key always work.
+- Deleting a source ends its permission to reach your own network at once.
+- A source's download limit must be 1-16. A limit outside that range could stop Kani or the source's downloads.
+
 ### Added
 
 - `PATCH /rest/categories/members` adds series to some categories and takes them out of others, and
@@ -154,15 +165,6 @@ Kani uses [Semantic Versioning](https://semver.org/).
   header, so a new version waited until the page was reloaded by hand. They are now below the header.
 - An import from Mihon stored ongoing series as completed, completed ones as on hiatus, and the rest as ongoing.
   Refreshing the details of a series corrects it.
-
-### Security
-
-- A source's saved password is never sent back, only whether there is one. In a source with a password, only people who
-  may install sources can change the login. `GET /rest/sources/{id}/preferences` returns `saved` beside each value.
-- A repository replaces a source that has no recorded author only after you confirm it.
-- A repository is recognised however its address is written, so blocking it and noticing a changed key always work.
-- Deleting a source ends its permission to reach your own network at once.
-- A source's download limit must be 1-16. A limit outside that range could stop Kani or the source's downloads.
 
 ## [1.2.0] - 2026-12-30
 
