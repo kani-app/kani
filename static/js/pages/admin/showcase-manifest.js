@@ -348,6 +348,12 @@ export const COMPONENTS = [
     ]
   },
   {
+    "module": "components/notice-bar.js",
+    "exports": [
+      "mountNotice"
+    ]
+  },
+  {
     "module": "components/notifications-panel.js",
     "exports": [
       "mountNotificationsPanel"

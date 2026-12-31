@@ -73,3 +73,15 @@ test('addresses people type for the library, statistics and logs lead there', as
     await expect(page.getByRole('main')).not.toBeEmpty();
   }
 });
+
+test('messages at the top of a page can be read and used', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('main')).not.toBeEmpty();
+  await page.evaluate(() => dispatchEvent(new CustomEvent('kani:sse-disconnected')));
+  await page.getByText('Kani cannot be reached').click({ trial: true });
+  await page.evaluate(() => dispatchEvent(new CustomEvent('kani:server-restart')));
+  const reloaded = page.waitForEvent('load');
+  await page.getByRole('button', { name: 'Reload' }).click();
+  await reloaded;
+  await expect(page.getByText('Server restarted')).toHaveCount(0);
+});

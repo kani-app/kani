@@ -4,6 +4,7 @@ import { useState } from 'preact/hooks';
 import htm from 'htm';
 import * as api from '../api.js';
 import { t } from '../i18n.js';
+import { mountNotice } from './notice-bar.js';
 
 const html = htm.bind(h);
 
@@ -48,9 +49,8 @@ function UpdateBanner({ latest, url, onDismiss }) {
 
 /**
  * Fetches update state and mounts the banner after the app header.
- * @param {HTMLElement} appEl
  */
-export async function maybeShowUpdateBanner(appEl) {
+export async function maybeShowUpdateBanner() {
   try {
     if (document.getElementById('update-banner')) return;
 
@@ -68,12 +68,7 @@ export async function maybeShowUpdateBanner(appEl) {
     const mount = document.createElement('div');
     mount.id = 'update-banner';
 
-    const header = appEl.querySelector('header');
-    if (header?.nextSibling) {
-      appEl.insertBefore(mount, header.nextSibling);
-    } else {
-      appEl.appendChild(mount);
-    }
+    mountNotice(mount);
 
     render(
       html`<${UpdateBanner}

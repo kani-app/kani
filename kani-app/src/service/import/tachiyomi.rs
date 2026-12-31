@@ -1,6 +1,7 @@
 use std::io::Read as _;
 
 use flate2::read::GzDecoder;
+use kani_shared::types::MangaStatus;
 use prost::Message as _;
 use serde::{Deserialize, Serialize};
 
@@ -159,17 +160,13 @@ fn decode_backup(data: &[u8]) -> Result<Backup> {
 }
 
 /// Map Tachiyomi manga publication status (BackupManga.status) to Kani's manga.status.
-fn map_publication_status(tachi_status: i32) -> i64 {
-    const TACHI_ONGOING: i32 = 1;
-    const TACHI_COMPLETED: i32 = 2;
-    const KANI_UNKNOWN: i64 = 0;
-    const KANI_ONGOING: i64 = 1;
-    const KANI_COMPLETED: i64 = 2;
-
-    match tachi_status {
-        TACHI_ONGOING => KANI_ONGOING,
-        TACHI_COMPLETED => KANI_COMPLETED,
-        _ => KANI_UNKNOWN,
+fn publication_status(mihon_status: i32) -> MangaStatus {
+    match mihon_status {
+        1 => MangaStatus::Ongoing,
+        2 | 4 => MangaStatus::Completed,
+        5 => MangaStatus::Cancelled,
+        6 => MangaStatus::Hiatus,
+        _ => MangaStatus::Unknown,
     }
 }
 
@@ -442,7 +439,7 @@ impl AppService {
 
                 let mut tx = self.db.begin().await?;
 
-                let status = map_publication_status(m.status);
+                let status = i64::from(publication_status(m.status));
                 let description = if m.description.is_empty() {
                     None
                 } else {
@@ -793,7 +790,7 @@ impl AppService {
             source_name: SourceId(String::new()),
             source_manga_id: m.url.clone(),
             name: m.title.clone(),
-            status: Some(map_publication_status(m.status)),
+            status: Some(publication_status(m.status).into()),
             auto_download: false,
             auto_scan: false,
             scanlator_mode: String::new(),
@@ -844,5 +841,28 @@ impl AppService {
         .execute(&self.db)
         .await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_mihon_status_has_its_kani_status() {
+        let stored: Vec<MangaStatus> = (0..=7).map(publication_status).collect();
+        assert_eq!(
+            stored,
+            [
+                MangaStatus::Unknown,
+                MangaStatus::Ongoing,
+                MangaStatus::Completed,
+                MangaStatus::Unknown,
+                MangaStatus::Completed,
+                MangaStatus::Cancelled,
+                MangaStatus::Hiatus,
+                MangaStatus::Unknown,
+            ]
+        );
     }
 }

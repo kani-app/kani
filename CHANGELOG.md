@@ -112,6 +112,10 @@ Kani uses [Semantic Versioning](https://semver.org/).
 - The card size works on phones, and Popular and Search in a source each keep their own page.
 - Updates lists the newest finds first. Within a day it sorted by chapter number, so a chapter just found could be
   on the second page.
+- The messages that Kani cannot be reached, has restarted, or has a new version to load were hidden behind the page
+  header, so a new version waited until the page was reloaded by hand. They are now below the header.
+- An import from Mihon stored ongoing series as completed, completed ones as on hiatus, and the rest as ongoing.
+  Refreshing the details of a series corrects it.
 
 ## [1.2.0] - 2026-12-30
 

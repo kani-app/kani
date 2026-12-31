@@ -478,7 +478,7 @@ export default {
   'palette.settings.security.label': 'Security',
   'palette.settings.security.desc': 'Two-factor authentication, session management, and security status.',
 
-  'sse.disconnected': 'Live updates paused — reconnecting…',
+  'sse.disconnected': 'Kani cannot be reached. Reconnecting…',
 
   'settings.maintenance.group': 'Maintenance',
   'settings.db.group': 'Database',
