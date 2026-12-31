@@ -6,6 +6,13 @@ Open a chapter from its manga page, the continue-reading shelf, recent updates, 
 history. The reader stores page progress and can continue into adjacent chapters when they are
 available.
 
+The bars show the series, the chapter, the page, and the chapters before and after. They appear when a chapter
+opens. Tap or click the middle of the page to show or hide them. When you read from right to left, the left side leads
+forward everywhere: tapping, arrow keys, swiping, and the bar. You can change what each side does in the reader's
+settings, under **Controls**.
+
+A chapter ends with a screen that names the next one. Turning the page there opens it.
+
 Reader controls cover reading direction and layout, fit and scaling, single-page or spread
 presentation, slideshow behavior, and interface visibility. The available controls adapt to image
 shape, viewport size, and browser capabilities. Keyboard shortcuts are listed in the in-app

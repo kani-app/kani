@@ -103,7 +103,6 @@
   --motion-ease:     cubic-bezier(0.4, 0, 0.2, 1);
 
   --z-reader-bar:   21;
-  --z-reader-hover:  9;
   --z-card-overlay: 10;
   --z-banner:       20;
   --z-bottom-nav:   25;
@@ -188,14 +187,18 @@
 }
 
 [data-theme="reader"] {
-  --color-surface-2:    #202024;
-  --color-surface-3:    #29292e;
-  --color-border:       #45454d;
-  --color-accent:       #e0523f;
-  --color-accent-hover: #c6402e;
-  --color-text:         #e9e7e4;
-  --color-text-muted:   #a5a3ab;
-  --color-danger:       #f0757d;
+  --color-bg:            #000000;
+  --color-surface:       #18181b;
+  --color-surface-2:     #202024;
+  --color-surface-3:     #29292e;
+  --color-border:        #45454d;
+  --color-border-subtle: #232328;
+  --color-accent:        #c6402e;
+  --color-accent-hover:  #a93625;
+  --color-text:          #e9e7e4;
+  --color-text-muted:    #a5a3ab;
+  --color-warn:          #e8a954;
+  --color-danger:        #f0757d;
 }
 
 [data-theme="black"] {
@@ -2225,10 +2228,44 @@
   .z-popover     { z-index: var(--z-popover); }
   .z-top         { z-index: var(--z-top); }
   .reader-bar       { z-index: var(--z-reader-bar); }
-  .reader-bar-hover { z-index: var(--z-reader-hover); }
   .seg-loaded   { background: var(--color-reader-seg-loaded); }
   .seg-unloaded { background: var(--color-reader-seg-unloaded); }
   .text-on-accent { color: var(--color-on-accent); }
+}
+
+@layer components {
+  .reader-screen {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1.25rem;
+    flex: none;
+    width: 100%;
+    min-height: 100%;
+    padding: 4.5rem 1.5rem;
+    text-align: center;
+  }
+  .reader-screen__cover {
+    height: 12rem;
+    max-width: 100%;
+    border-radius: var(--radius-md);
+    object-fit: contain;
+  }
+  .reader-screen__actions {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    width: 100%;
+    max-width: 20rem;
+  }
+  .reader-page-failed {
+    display: flex;
+    flex: none;
+    width: min(100%, 28rem);
+    max-height: 100%;
+    aspect-ratio: 2 / 3;
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {

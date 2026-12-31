@@ -114,6 +114,26 @@ pub struct ScanlatorAlt {
     pub volume: Option<i64>,
 }
 
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct NearbyChapter {
+    pub id: ChapterId,
+    pub number: f64,
+    pub title: Option<String>,
+    pub volume: Option<i64>,
+    pub page_count: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ChapterPlace {
+    pub manga_id: MangaId,
+    pub manga_title: String,
+    pub number: f64,
+    pub title: Option<String>,
+    pub download_error: Option<serde_json::Value>,
+    pub previous: Option<NearbyChapter>,
+    pub next: Option<NearbyChapter>,
+}
+
 /// Manifest returned when opening a downloaded chapter for reading.
 #[derive(Debug, Serialize)]
 pub struct ChapterPageManifest {

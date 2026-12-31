@@ -224,6 +224,7 @@ impl Modify for StabilityAddon {
         crate::rest::scanlators::set_global_pref,
         crate::rest::scanlators::get_known_scanlators,
         // chapters
+        crate::rest::chapters::get_chapter_place,
         crate::rest::chapters::get_chapter_page_manifest,
         crate::rest::chapters::set_chapter_progress_handler,
         crate::rest::chapters::get_bookmarks_handler,

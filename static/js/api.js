@@ -472,6 +472,14 @@ export async function getRemoteChapterSorts(sid, mangaId) {
 }
 
 /**
+ * @param {number} chapterId
+ * @returns {Promise<import('./components/reader/reader-screen.js').Place>}
+ */
+export async function getChapterPlace(chapterId) {
+  return _req('GET', `/chapter/${chapterId}/place`);
+}
+
+/**
  * Returns the page manifest for a locally downloaded chapter.
  * @param {number} chapterId
  * @returns {Promise<{

@@ -476,6 +476,7 @@ export const COMPONENTS = [
   {
     "module": "components/reader/chrome.js",
     "exports": [
+      "createBottomBar",
       "createChapterNav",
       "createSidePanelHeader",
       "createTopBar"
@@ -488,9 +489,9 @@ export const COMPONENTS = [
     ]
   },
   {
-    "module": "components/reader/indicator-bar.js",
+    "module": "components/reader/mini-strip.js",
     "exports": [
-      "createIndicatorBar"
+      "createMiniStrip"
     ]
   },
   {
@@ -500,6 +501,15 @@ export const COMPONENTS = [
       "NoteBody",
       "PanelAccordion",
       "ScanlatorBody"
+    ]
+  },
+  {
+    "module": "components/reader/reader-screen.js",
+    "exports": [
+      "EndScreen",
+      "PageFailed",
+      "ReaderScreen",
+      "chapterNumber"
     ]
   },
   {
