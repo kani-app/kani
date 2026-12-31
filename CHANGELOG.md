@@ -55,6 +55,8 @@ Kani uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Settings no longer keeps its loading placeholder above the list, and a page that loads slowly no longer draws itself
+  over the page you opened after it.
 - Link… in Settings finds series again for an import that could not be placed. Every search was refused, and Kani said
   that there were no matches.
 - A chapter whose file is found damaged says so, instead of only looking as if it was never downloaded.

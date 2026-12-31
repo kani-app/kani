@@ -535,7 +535,7 @@ function _traceLayout() {
     queued = true;
     requestAnimationFrame(() => { queued = false; render(); });
   };
-  document.getElementById('page-content')?.addEventListener('scroll', onScroll, { passive: true });
+  document.addEventListener('scroll', onScroll, { passive: true, capture: true });
   window.visualViewport?.addEventListener('resize', onScroll);
   window.addEventListener('resize', onScroll);
 }

@@ -85,3 +85,45 @@ test('messages at the top of a page can be read and used', async ({ page }) => {
   await reloaded;
   await expect(page.getByText('Server restarted')).toHaveCount(0);
 });
+
+const slowSettings = (page, ms) => page.route('**/rest/settings', async (route) => {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+  await route.continue().catch(() => {});
+});
+
+const goTo = (page, path) => page.evaluate((to) => {
+  const link = Object.assign(document.createElement('a'), { href: to });
+  document.body.append(link);
+  link.click();
+  link.remove();
+}, path);
+
+test('a placeholder makes way for the page, also on a second visit', async ({ page }) => {
+  await slowSettings(page, 600);
+  const content = page.locator('#page-content');
+  const filter = content.getByRole('searchbox', { name: /Filter/ }).and(page.locator(':visible'));
+  await page.goto('/settings');
+  await expect(filter).toBeVisible();
+  for (const other of ['/downloads', '/updates']) {
+    await goTo(page, other);
+    await expect(filter).toHaveCount(0);
+    await goTo(page, '/settings');
+    await expect(content.locator('.skeleton').first()).toBeVisible();
+    await expect(filter).toBeVisible();
+    await expect(content.locator('.skeleton')).toHaveCount(0);
+  }
+});
+
+test('a page that loads slowly does not appear on the page opened after it', async ({ page }) => {
+  await slowSettings(page, 1500);
+  await page.goto('/downloads');
+  const answered = page.waitForResponse('**/rest/settings');
+  await goTo(page, '/settings');
+  await expect(page.locator('#page-content .skeleton').first()).toBeVisible();
+  await goTo(page, '/updates');
+  await expect(page).toHaveTitle(/Updates/);
+  await answered;
+  await page.waitForTimeout(300);
+  await expect(page.locator('#page-content').getByPlaceholder(/Filter/)).toHaveCount(0);
+  await expect(page.locator('#page-content > *')).toHaveCount(1);
+});
