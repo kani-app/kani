@@ -350,6 +350,7 @@ async fn every_opds_entry_point_challenges_an_anonymous_reader() {
     for path in [
         "/opds",
         "/opds/catalogue",
+        "/opds/new",
         "/opds/manga/1",
         "/opds/search?q=test",
         "/opds/opensearch",

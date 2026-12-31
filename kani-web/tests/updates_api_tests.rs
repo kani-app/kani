@@ -9,11 +9,12 @@ use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use tower::ServiceExt;
 
-const EVERYWHERE: [&str; 5] = [
+const EVERYWHERE: [&str; 6] = [
     "/rest/library?page=1&page_size=20",
     "/rest/manga/{id}/details",
     "/rest/manga/{id}/chapters?page=1&page_size=50",
     "/rest/recent_updates?page=1&followed=true",
+    "/rest/updates?page=1&followed=true",
     "/rest/me/attention",
 ];
 
@@ -24,6 +25,9 @@ fn count_new(value: &Value) -> i64 {
             .map(|(key, value)| match key.as_str() {
                 "is_new" => i64::from(value == &json!(true)),
                 "new_chapter_count" | "new_chapters" => value.as_i64().unwrap(),
+                "chapters" if o.get("state") == Some(&json!("new")) => {
+                    value.as_array().unwrap().len() as i64
+                }
                 _ => count_new(value),
             })
             .sum(),
@@ -132,17 +136,17 @@ async fn every_page_agrees_on_what_is_new_for_each_person() {
     follow(&two, admin, manga, true).await;
     follow(&two, reader, manga, true).await;
 
-    assert_eq!(new_everywhere(app, admin, manga).await, [2; 5]);
-    assert_eq!(new_everywhere(app, admin, manga).await, [2; 5]);
+    assert_eq!(new_everywhere(app, admin, manga).await, [2; 6]);
+    assert_eq!(new_everywhere(app, admin, manga).await, [2; 6]);
 
     read(&two, admin, other_version).await;
-    assert_eq!(new_everywhere(app, admin, manga).await, [1; 5]);
-    assert_eq!(new_everywhere(app, reader, manga).await, [2; 5]);
+    assert_eq!(new_everywhere(app, admin, manga).await, [1; 6]);
+    assert_eq!(new_everywhere(app, reader, manga).await, [2; 6]);
 
     let seen = format!("/rest/manga/{manga}/seen");
     send(app, authed_patch(&seen, admin, json!({}))).await;
-    assert_eq!(new_everywhere(app, admin, manga).await, [0; 5]);
-    assert_eq!(new_everywhere(app, reader, manga).await, [2; 5]);
+    assert_eq!(new_everywhere(app, admin, manga).await, [0; 6]);
+    assert_eq!(new_everywhere(app, reader, manga).await, [2; 6]);
 
     released(&two.db, manga, "c4", 4.0, "2999-01-01 00:00:00").await;
     let sent = authed_patch(
@@ -151,8 +155,124 @@ async fn every_page_agrees_on_what_is_new_for_each_person() {
         json!({ "notes": "x" }),
     );
     send(app, sent).await;
-    assert_eq!(new_everywhere(app, admin, manga).await, [1; 5]);
-    assert_eq!(new_everywhere(app, reader, manga).await, [3; 5]);
+    assert_eq!(new_everywhere(app, admin, manga).await, [1; 6]);
+    assert_eq!(new_everywhere(app, reader, manga).await, [3; 6]);
+}
+
+fn listed(page: &Value) -> Vec<(String, String, Vec<f64>)> {
+    let text = |v: &Value| v.as_str().unwrap().to_string();
+    page["series"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            let chapters = s["chapters"].as_array().unwrap();
+            let numbers = chapters.iter().map(|c| c["number"].as_f64().unwrap());
+            (text(&s["name"]), text(&s["state"]), numbers.collect())
+        })
+        .collect()
+}
+
+fn row(name: &str, state: &str, chapters: &[f64]) -> (String, String, Vec<f64>) {
+    (name.into(), state.into(), chapters.to_vec())
+}
+
+#[tokio::test]
+async fn updates_have_one_row_per_series_with_what_is_new_first() {
+    let two = two_people().await;
+    let (app, admin, reader) = (&two.app, two.admin.as_str(), two.reader.as_str());
+    let uri = "/rest/updates?page=1";
+    let many = series(&two, "Many").await;
+    released(&two.db, many, "c3", 3.0, "2026-02-03 08:00:00").await;
+    let first = released(&two.db, many, "c1", 1.0, "2026-02-01 08:00:00").await;
+    let second = released(&two.db, many, "c2", 2.0, "2026-02-03 08:00:00").await;
+    let last = series(&two, "Last").await;
+    released(&two.db, last, "c9", 9.0, "2026-02-04 08:00:00").await;
+
+    let page = get(app, admin, uri).await;
+    assert_eq!(
+        listed(&page),
+        [
+            row("Last", "new", &[9.0]),
+            row("Many", "new", &[1.0, 2.0, 3.0])
+        ]
+    );
+    assert_eq!(page["series"][1]["found_at"], "2026-02-03T08:00:00Z");
+    assert_eq!(page["series"][1]["chapters"][0]["id"], first);
+    assert_eq!(page["total_pages"], 1);
+    assert_eq!(page["has_next_page"], false);
+
+    read(&two, admin, second).await;
+    send(
+        app,
+        authed_patch(&format!("/rest/manga/{last}/seen"), admin, json!({})),
+    )
+    .await;
+    assert_eq!(
+        listed(&get(app, admin, uri).await),
+        [
+            row("Many", "new", &[1.0, 3.0]),
+            row("Last", "dismissed", &[9.0])
+        ]
+    );
+    assert_eq!(
+        listed(&get(app, reader, uri).await),
+        [
+            row("Last", "new", &[9.0]),
+            row("Many", "new", &[1.0, 2.0, 3.0])
+        ]
+    );
+
+    read(&two, admin, first).await;
+    let third: i64 = sqlx::query_scalar("SELECT id FROM chapters WHERE source_chapter_id = 'c3'")
+        .fetch_one(&two.db)
+        .await
+        .unwrap();
+    read(&two, admin, third).await;
+    assert_eq!(
+        listed(&get(app, admin, uri).await),
+        [
+            row("Last", "dismissed", &[9.0]),
+            row("Many", "read", &[2.0, 3.0])
+        ]
+    );
+
+    let malformed = authed_get("/rest/updates?page=0", admin);
+    let res = app.clone().oneshot(malformed).await.unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    let res = app.clone().oneshot(get_req(uri)).await.unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn updates_are_split_into_pages_of_series() {
+    let two = two_people().await;
+    for n in 0..51 {
+        let manga = series(&two, &format!("s{n}")).await;
+        released(&two.db, manga, &format!("a{n}"), 1.0, "2026-02-01 08:00:00").await;
+        released(&two.db, manga, &format!("b{n}"), 2.0, "2026-02-01 08:00:00").await;
+    }
+    let page = async |uri: &str| {
+        let page = get(&two.app, &two.admin, uri).await;
+        let series = page["series"].as_array().unwrap().len();
+        (
+            series,
+            page["has_next_page"].clone(),
+            page["total_pages"].clone(),
+        )
+    };
+    assert_eq!(
+        page("/rest/updates?page=1").await,
+        (50, json!(true), json!(2))
+    );
+    assert_eq!(
+        page("/rest/updates?page=2").await,
+        (1, json!(false), json!(2))
+    );
+    assert_eq!(
+        page("/rest/updates?page=1&followed=true").await,
+        (0, json!(false), json!(0))
+    );
 }
 
 #[tokio::test]

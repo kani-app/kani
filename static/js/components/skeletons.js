@@ -103,19 +103,16 @@ export function skeletonMangaHero() {
  * @param {number} count
  * @returns {string}
  */
-export function skeletonUpdateList(count = 4) {
-  const rows = Array.from({ length: 3 }, () =>
-    `<div class="skeleton h-10 w-full rounded"></div>`
-  ).join('');
-  const group = `
-    <div class="flex flex-col gap-2 bg-surface border border-border rounded-xl p-4">
-      <div class="flex items-center gap-3">
-        <div class="skeleton w-16 h-24 rounded-md shrink-0"></div>
+export function skeletonUpdateList(count = 8) {
+  const row = `
+    <div class="flex items-center gap-3 py-2 border-b border-border-subtle">
+      <div class="skeleton w-10 h-15 rounded-sm shrink-0"></div>
+      <div class="flex-1 flex flex-col gap-2">
         <div class="skeleton h-4 w-48 rounded"></div>
+        <div class="skeleton h-3 w-32 rounded"></div>
       </div>
-      <div class="flex flex-col gap-0 mt-2">${rows}</div>
     </div>`;
-  return `<div class="flex flex-col gap-4">${group.repeat(count)}</div>`;
+  return `<div class="flex flex-col">${row.repeat(count)}</div>`;
 }
 
 /**

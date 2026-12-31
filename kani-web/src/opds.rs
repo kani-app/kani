@@ -30,6 +30,7 @@ pub fn routes(state: AppState) -> Router {
     Router::new()
         .route("/", get(opds_root))
         .route("/catalogue", get(opds_catalogue))
+        .route("/new", get(opds_new))
         .route("/manga/{id}", get(opds_manga))
         .route("/search", get(opds_search))
         .route("/opensearch", get(opds_opensearch))
@@ -112,6 +113,35 @@ async fn opds_catalogue(
     match state
         .service
         .opds_catalogue_feed(q.page, q.page_size, q.q, identity.user.id, &base_url)
+        .await
+    {
+        Ok(body) => atom_response(body),
+        Err(e) => error_response(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct NewQuery {
+    #[serde(default = "default_page")]
+    page: i32,
+}
+
+async fn opds_new(
+    auth: AuthSession,
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Query(q): Query<NewQuery>,
+) -> Response {
+    let Some(identity) = opds_authenticate(&auth, &headers, &state).await else {
+        return opds_401();
+    };
+    if !opds_allowed(&identity, Permission::Opds(Opds::Read), &state).await {
+        return opds_403();
+    }
+    let base_url = base_url(&headers);
+    match state
+        .service
+        .opds_new_feed(identity.user.id, q.page.max(1), &base_url)
         .await
     {
         Ok(body) => atom_response(body),

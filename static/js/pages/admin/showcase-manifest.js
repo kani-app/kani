@@ -83,6 +83,12 @@ export const COMPONENTS = [
     ]
   },
   {
+    "module": "components/download-chapters.js",
+    "exports": [
+      "DownloadChapters"
+    ]
+  },
+  {
     "module": "components/editable-row.js",
     "exports": [
       "mkEditableRow"
@@ -167,8 +173,8 @@ export const COMPONENTS = [
   {
     "module": "components/library-checks.js",
     "exports": [
-      "checkProblem",
-      "mountLibraryChecks"
+      "LibraryChecks",
+      "checkProblem"
     ]
   },
   {
@@ -610,6 +616,12 @@ export const COMPONENTS = [
     "module": "components/update-banner.js",
     "exports": [
       "maybeShowUpdateBanner"
+    ]
+  },
+  {
+    "module": "components/updated-series.js",
+    "exports": [
+      "UpdatedSeriesRow"
     ]
   },
   {

@@ -14,6 +14,7 @@ use tower::ServiceExt;
 const PAGINATED: &[&str] = &[
     "/rest/library",
     "/rest/recent_updates",
+    "/rest/updates",
     "/rest/admin/logs",
     "/rest/admin/audit-log",
 ];

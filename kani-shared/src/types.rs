@@ -810,8 +810,12 @@ impl MangaSortOrder {
         match self {
             Self::NameDesc => "m.name DESC, m.id DESC",
             Self::NameAsc => "m.name ASC, m.id ASC",
-            Self::UpdatedDesc => "m.updated_at DESC, m.name ASC",
-            Self::UpdatedAsc => "m.updated_at ASC, m.name ASC",
+            Self::UpdatedDesc => {
+                "MAX(m.created_at, COALESCE((SELECT MAX(discovered_at) FROM chapters WHERE manga_id = m.id), '')) DESC, m.name ASC"
+            }
+            Self::UpdatedAsc => {
+                "MAX(m.created_at, COALESCE((SELECT MAX(discovered_at) FROM chapters WHERE manga_id = m.id), '')) ASC, m.name ASC"
+            }
             Self::AddedDesc => "m.created_at DESC, m.name ASC",
             Self::AddedAsc => "m.created_at ASC, m.name ASC",
             Self::ScoreDesc => "umt.score DESC NULLS LAST, m.name ASC",

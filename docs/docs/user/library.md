@@ -59,7 +59,8 @@ when automatic download is on for the title or one of its categories. The first 
 title's chapters, after adding or importing it, none of them count as new.
 
 In a category or a collection the button scans only what that tab shows. Updates says when Kani last
-looked, and lists the sources it could not check with the reason. The page of a title says so too.
+looked, can start a scan, and lists the sources it could not check with the reason. The page of a
+title says so too.
 
 Per-title auto-scan and global scan scheduling are configured separately.
 

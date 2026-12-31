@@ -106,6 +106,7 @@ fn every_list() -> Vec<String> {
     let mut lists = vec![
         "/rest/sources/801/in_library/m".into(),
         "/opds/catalogue".into(),
+        "/opds/new".into(),
         format!("/opds/search?q={START_OF_MARKER}"),
     ];
     let mut unclassified = vec![];
@@ -121,6 +122,7 @@ fn every_list() -> Vec<String> {
             "/rest/library/{page}/{order}" => lists.push("/rest/library/1/0".into()),
             "/rest/collections/{id}/manga" => lists.push("/rest/collections/801/manga".into()),
             "/rest/recent_updates" => lists.push("/rest/recent_updates?page=1".into()),
+            "/rest/updates" => lists.push("/rest/updates?page=1".into()),
             "/rest/global_search" => lists.push(format!("/rest/global_search?q={START_OF_MARKER}")),
             other if !other.contains('{') => lists.push(path),
             other if ABOUT_ONE_THING.iter().any(|p| other.starts_with(p)) => {}
@@ -186,6 +188,7 @@ async fn a_series_in_the_trash_is_on_no_read_route() {
         "/rest/scanlator_preferences/known",
         "/rest/sources/801/in_library/m",
         "/rest/stats",
+        "/rest/updates",
     ];
     for uri in expected {
         assert!(before.contains(uri), "{uri} never showed it: {before:?}");
