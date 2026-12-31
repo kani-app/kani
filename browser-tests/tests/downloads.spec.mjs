@@ -5,10 +5,11 @@ const rows = (page, name) => page.getByRole('listbox', { name: 'Chapters' }).get
 test('Download All fetches every chapter, and the list shows it without a reload', async ({ page, kani }) => {
   const { id, chapters } = await kani.series();
   await page.goto(`/manga/${id}`);
-  await expect(rows(page, /^Not downloaded/)).toHaveCount(chapters.length);
+  await expect(rows(page).getByRole('button', { name: /^Download Ch\./ })).toHaveCount(chapters.length);
+  await expect(page.getByText(/downloaded$/)).toHaveCount(0);
   await page.getByRole('button', { name: 'Download All' }).click();
-  await expect(rows(page, /^Not downloaded/)).toHaveCount(0);
-  await expect(rows(page)).toHaveCount(chapters.length);
+  await expect(rows(page).getByRole('img', { name: 'Downloaded' })).toHaveCount(chapters.length);
+  await expect(page.getByText(`0 of ${chapters.length} read · ${chapters.length} downloaded`)).toBeVisible();
 });
 
 test('a failed download is listed with its reason and can be retried', async ({ page, kani }) => {
@@ -45,4 +46,36 @@ test("a chapter is replaced by a preferred group's version, and the earlier copy
   await page.getByRole('menuitem', { name: 'Put back the earlier copy' }).click();
   await expect(page.getByText('The earlier copy is back.')).toBeVisible();
   expect(await downloaded()).toBe(true);
+});
+
+test('a chapter says it failed, why, and offers another try', async ({ page, kani }) => {
+  const { id, title, chapters } = await kani.series();
+  const newest = chapters.length;
+  kani.site.state.failPages.add(`${title.n}-${newest}`);
+  await kani.admin.call('POST', `/chapter/${chapters[newest - 1]}/download`);
+  const row = rows(page).filter({ hasText: new RegExp(`^Ch\\. ${newest}(?!\\d)`) });
+  await page.goto(`/manga/${id}`);
+  await row.getByRole('button', { name: 'Failed' }).click();
+  const why = page.getByRole('dialog');
+  await expect(why).toContainText('The source could not be reached.');
+  kani.site.state.failPages.clear();
+  await why.getByRole('button', { name: 'Try again' }).click();
+  await expect(row.getByRole('img', { name: 'Downloaded' })).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Failed' })).toHaveCount(0);
+});
+
+test('deleting a download shows in the row and in the counts', async ({ page, kani }) => {
+  const { id, chapters } = await kani.series();
+  const newest = chapters.length;
+  await kani.download(chapters[newest - 2]);
+  await page.goto(`/manga/${id}`);
+  const row = rows(page).filter({ hasText: new RegExp(`^Ch\\. ${newest}(?!\\d)`) });
+  await row.getByRole('button', { name: /^Download Ch\./ }).click();
+  await expect(row.getByRole('img', { name: 'Downloaded' })).toBeVisible();
+  await expect(page.getByText(`0 of ${chapters.length} read · 2 downloaded`)).toBeVisible();
+  await row.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Delete download' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+  await expect(row.getByRole('button', { name: /^Download Ch\./ })).toBeVisible();
+  await expect(page.getByText(`0 of ${chapters.length} read · 1 downloaded`)).toBeVisible();
 });

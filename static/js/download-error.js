@@ -11,6 +11,7 @@ export function downloadErrorText(error) {
     case 'not_found': return t('download.error.not_found');
     case 'auth_required': return t('download.error.auth_required');
     case 'source_changed': return t('download.error.source_changed');
+    case 'damaged': return t('download.error.damaged');
     case 'storage_error': return t('download.error.storage');
     case 'parse_error':
     case 'extension_error': return t('download.error.extension');

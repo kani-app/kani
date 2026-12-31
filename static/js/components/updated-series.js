@@ -8,7 +8,9 @@ import { t } from '../i18n.js';
 import { iconChevronDown, iconEllipsisVertical } from '../icons.js';
 import { navigate } from '../router.js';
 import { hasPermission } from '../session.js';
-import { formatChapterTitle } from '../utils.js';
+import { formatChapterTitle } from '../chapter.js';
+import { startDownloads } from '../chapter-downloads.js';
+import { ChapterMark } from './chapter-mark.js';
 import { DownloadChapters } from './download-chapters.js';
 import { Icon } from './icon.js';
 import { ContextMenu } from './menu.js';
@@ -17,7 +19,7 @@ import { showApiError, showToast } from './toast.js';
 const html = htm.bind(h);
 
 /**
- * @typedef {{ id: number, number: number, title: string | null, volume: number | null, is_downloaded: boolean, is_read: boolean }} UpdatedChapter
+ * @typedef {{ id: number, number: number, title: string | null, volume: number | null, is_read: boolean } & import('../chapter.js').Stored} UpdatedChapter
  * @typedef {{
  *   manga_id: number, name: string, cover_url: string | null,
  *   state: 'new' | 'read' | 'dismissed' | 'earlier', found_at: string, chapters: UpdatedChapter[],
@@ -66,11 +68,11 @@ export function UpdatedSeriesRow({ series, onChange }) {
       showApiError(e);
     }
   };
-  const missing = chapters.filter((c) => !c.is_downloaded).map((c) => c.id);
+  const missing = chapters.filter((c) => Number(c.download_status) === 0).map((c) => c.id);
   const buttonShown = window.matchMedia('(min-width: 768px)').matches;
   const download = async () => {
     try {
-      await api.downloadChapters(missing);
+      await startDownloads(missing);
       showToast(t('library.toast.download_queued'), { type: 'success' });
     } catch (e) {
       showApiError(e);
@@ -138,7 +140,7 @@ export function UpdatedSeriesRow({ series, onChange }) {
                 href=${`/reader/${c.id}`}
                 class="flex-1 min-w-0 truncate text-sm text-text after:absolute after:inset-0"
               >${formatChapterTitle(c)}</a>
-              <div class="relative shrink-0"><${DownloadChapters} chapters=${[c]} name=${`${name}, ${formatChapterTitle(c)}`} compact=${true} /></div>
+              <div class="relative shrink-0"><${ChapterMark} chapter=${c} name=${`${name}, ${formatChapterTitle(c)}`} /></div>
             </li>
           `)}
         </ul>

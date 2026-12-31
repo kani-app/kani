@@ -1214,6 +1214,39 @@ pub fn chapter_name(volume: Option<i64>, chapter_number: f64, title: Option<Stri
     name
 }
 
+pub fn chapter_label(number: f64, title: Option<&str>) -> String {
+    match title.map(|title| own_title(number, title)) {
+        Some(title) if !title.is_empty() => format!("Ch. {number} · {title}"),
+        _ => format!("Ch. {number}"),
+    }
+}
+
+fn own_title(number: f64, title: &str) -> &str {
+    const SEPARATORS: [char; 5] = [':', '-', '–', '—', '.'];
+    let title = title.trim();
+    let word = ["chapter", "ch.", "ch"].into_iter().find(|word| {
+        title
+            .get(..word.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(word))
+    });
+    let numbered = title[word.map_or(0, str::len)..].trim_start();
+    let digits = numbered
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(numbered.len());
+    let digits = numbered[..digits].trim_end_matches('.').len();
+    if numbered[..digits].parse() != Ok(number) {
+        return title;
+    }
+    let rest = numbered[digits..].trim_start();
+    if rest.is_empty() {
+        return rest;
+    }
+    match rest.strip_prefix(SEPARATORS) {
+        Some(name) => name.trim(),
+        None => title,
+    }
+}
+
 pub(crate) async fn cleanup_staging_dirs(
     library_path: &std::path::Path,
     pool: &sqlx::sqlite::SqlitePool,
@@ -1358,4 +1391,32 @@ fn match_chapters_inner(
 
     let orphaned_ids: Vec<i64> = by_number.into_values().flatten().collect();
     (matched, orphaned_ids, unmatched_new)
+}
+
+#[cfg(test)]
+mod chapter_label_tests {
+    use super::chapter_label;
+
+    #[test]
+    fn a_name_never_repeats_the_number() {
+        for (number, title, label) in [
+            (40.0, Some("Salt and paper"), "Ch. 40 · Salt and paper"),
+            (40.0, None, "Ch. 40"),
+            (40.0, Some(" "), "Ch. 40"),
+            (40.0, Some("Chapter 40"), "Ch. 40"),
+            (
+                40.0,
+                Some("ch. 40: Salt and paper"),
+                "Ch. 40 · Salt and paper",
+            ),
+            (40.0, Some("40. Salt and paper"), "Ch. 40 · Salt and paper"),
+            (18.5, Some("Chapter 18.5 - Extra"), "Ch. 18.5 · Extra"),
+            (100.0, Some("100 days"), "Ch. 100 · 100 days"),
+            (3.0, Some("Chapter 12"), "Ch. 3 · Chapter 12"),
+            (4.0, Some("Chance"), "Ch. 4 · Chance"),
+            (1.0, Some("潮"), "Ch. 1 · 潮"),
+        ] {
+            assert_eq!(chapter_label(number, title), label, "{title:?}");
+        }
+    }
 }

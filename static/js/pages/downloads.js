@@ -7,7 +7,9 @@ import { getState, subscribe } from '../cache.js';
 import { cancelDownload, getDownloadHistory, retryChapterDownload } from '../api.js';
 import { navigate } from '../router.js';
 import { iconX, iconCheck, iconWarning, iconDownload } from '../icons.js';
-import { formatChapterTitle, formatRelativeTime, getLocalInt, setLocal } from '../utils.js';
+import { formatChapterTitle } from '../chapter.js';
+import { formatRelativeTime, getLocalInt, setLocal } from '../utils.js';
+import { ProgressRing } from '../components/progress-ring.js';
 import { Icon } from '../components/icon.js';
 import { EmptyState } from '../components/empty-state.js';
 import { setPageHeader, clearPageHeader } from '../components/app-header.js';
@@ -46,11 +48,7 @@ function ActiveRow({ entry, selected, onToggle }) {
           aria-label=${t('downloads.row.select', { name: entry.name || t('downloads.item') })}
         />
         <div class="shrink-0 w-7 h-7 flex items-center justify-center rounded-full text-accent">
-          <svg class="w-4 h-4 dl-ring-spin" viewBox="0 0 32 32" aria-hidden="true">
-            <circle cx="16" cy="16" r="12" fill="none" stroke="currentColor" stroke-width="2.5" opacity="0.25" />
-            <circle cx="16" cy="16" r="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"
-              stroke-dasharray="56.5 18.9" />
-          </svg>
+          <${ProgressRing} share=${pct / 100} label=${t('chapter.mark.downloading')} />
         </div>
         <div class="flex-1 min-w-0">
           ${entry.mangaTitle && html`

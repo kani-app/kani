@@ -2,6 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -12,7 +14,7 @@ const FIXTURE = join(HERE, '..', 'kani-cli', 'tests', 'fixtures', 'audit-tokens'
 /** Runs the scanner and returns { code, lines, literals }. */
 function run(args) {
   try {
-    const out = execFileSync(process.execPath, [SCRIPT, '--dir', FIXTURE, ...args], {
+    const out = execFileSync(process.execPath, [SCRIPT, ...(args.includes('--dir') ? [] : ['--dir', FIXTURE]), ...args], {
       encoding: 'utf8',
     });
     return { code: 0, out };
@@ -58,4 +60,16 @@ test('without --check it reports but does not fail', () => {
 test('a line-level audit-ignore opts that line out', () => {
   const literals = literalsOf(run([]).out);
   assert.equal(literals.length, 5);
+});
+
+test('a text colour class that does not exist is refused', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'audit-tokens-'));
+  try {
+    writeFileSync(join(dir, 'a.js'), "x('text-muted text-sm');\nx('text-text-muted');\n");
+    const { code, out } = run(['--dir', dir, '--check', '--max', '0']);
+    assert.equal(code, 1);
+    assert.deepEqual(literalsOf(out), ['text-muted']);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
 });

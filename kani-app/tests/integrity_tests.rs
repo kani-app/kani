@@ -612,6 +612,28 @@ async fn scrub_fix_makes_a_missing_chapter_redownloadable() {
 }
 
 #[tokio::test]
+async fn a_damaged_chapter_keeps_the_reason_until_it_is_downloaded_again() {
+    let svc = test_service().await;
+    let (chapter, cbz) = seed_and_record(&svc, "Damaged").await;
+    std::fs::write(&cbz, b"not an archive").unwrap();
+
+    svc.scrub_library_inner(ScrubDepth::Deep, true, true, None)
+        .await
+        .unwrap();
+
+    let (status, reason): (i64, Option<String>) =
+        sqlx::query_as("SELECT download_status, download_error FROM chapters WHERE id = ?")
+            .bind(chapter.0)
+            .fetch_one(&svc.db)
+            .await
+            .unwrap();
+    assert_eq!(status, 0);
+    let reason: serde_json::Value = serde_json::from_str(&reason.unwrap()).unwrap();
+    assert_eq!(reason["kind"], "damaged");
+    assert!(!reason["message"].as_str().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn scrub_never_deletes_orphans_even_when_fixing() {
     let svc = test_service().await;
     let (_, cbz) = seed_and_record(&svc, "Keeper").await;

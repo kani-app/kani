@@ -332,6 +332,10 @@ async fn a_reader_finds_downloaded_new_chapters_until_they_are_read() {
             .await
             .unwrap();
     }
+    sqlx::query("UPDATE chapters SET name = 'Chapter 4: Low tide' WHERE chapter_number = 4")
+        .execute(&state.db)
+        .await
+        .unwrap();
     let db = state.db.clone();
     let app = build_test_app_with_opds(state).await;
     let cookie = login(&app, username, password).await;
@@ -358,9 +362,10 @@ async fn a_reader_finds_downloaded_new_chapters_until_they_are_read() {
     .await
     .unwrap();
     let feed = titles("/opds/new").await;
-    assert_eq!(feed.entry_titles.len(), 2, "{:?}", feed.entry_titles);
-    assert!(feed.entry_titles[0].starts_with("Harbour & Tide Ch. 4"));
-    assert!(feed.entry_titles[1].starts_with("Harbour & Tide Ch. 2"));
+    assert_eq!(
+        feed.entry_titles,
+        ["Harbour & Tide Ch. 4 · Low tide", "Harbour & Tide Ch. 2"]
+    );
     assert!(!feed.links.iter().any(|l| l.rel == "next"));
 
     sqlx::query(

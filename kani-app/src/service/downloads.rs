@@ -369,7 +369,7 @@ impl AppService {
             })?;
 
         let library_path = self.settings.read().await.library_path.clone();
-        let name = chapter_name(record.volume, record.chapter_number, record.name.clone());
+        let name = super::chapter_label(record.chapter_number, record.name.as_deref());
         let save_path = library_path.join(super::replacement::series_dir(
             record.manga_id,
             &record.manga_name,
@@ -379,7 +379,9 @@ impl AppService {
             .await?
             .file_stem()
             .map(|stem| stem.to_string_lossy().into_owned())
-            .unwrap_or_else(|| name.clone());
+            .unwrap_or_else(|| {
+                chapter_name(record.volume, record.chapter_number, record.name.clone())
+            });
         let replaces = match replacement {
             Some(r) => {
                 let offered = r.offered_pages.and_then(|n| usize::try_from(n).ok());
@@ -541,7 +543,7 @@ impl AppService {
     /// Returns the N most recently downloaded chapters (download_status = 2).
     pub async fn get_download_history(&self, limit: i64) -> Result<Vec<serde_json::Value>> {
         let rows = sqlx::query!(
-            "SELECT c.id, c.name, c.chapter_number, c.volume, c.manga_id, m.name as \"manga_title!: String\", \
+            "SELECT c.id, c.name, c.chapter_number, c.manga_id, m.name as \"manga_title!: String\", \
                     c.downloaded_at, c.download_status, c.download_error
              FROM chapters c
              JOIN series m ON m.id = c.manga_id
@@ -561,7 +563,7 @@ impl AppService {
         let items = rows
             .into_iter()
             .map(|r| {
-                let formatted_name = super::chapter_name(r.volume, r.chapter_number, r.name);
+                let formatted_name = super::chapter_label(r.chapter_number, r.name.as_deref());
                 let failed = r.download_status != DownloadStatus::Complete as i64;
                 let error = r
                     .download_error

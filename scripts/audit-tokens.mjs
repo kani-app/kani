@@ -27,6 +27,8 @@ const TAILWIND = new RegExp(
   'g',
 );
 
+const NO_SUCH_CLASS = /(?<![\w-])text-muted(?![\w-])/g;
+
 const SKIP_DIRS = new Set(['dist', 'vendor', 'node_modules']);
 
 /** @param {string} line */
@@ -36,6 +38,7 @@ function literalsIn(line) {
   // Reported without the trailing paren/space, matching the Rust output.
   for (const m of line.matchAll(FUNC)) found.push(m[0].replace(/[(\s]+$/, ''));
   for (const m of line.matchAll(TAILWIND)) found.push(m[0]);
+  for (const m of line.matchAll(NO_SUCH_CLASS)) found.push(m[0]);
   return found;
 }
 

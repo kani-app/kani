@@ -899,14 +899,14 @@ impl AppService {
             .remove(&manga_row_id)
             .unwrap_or_default();
         let chapter_names = sqlx::query!(
-            "SELECT volume, chapter_number, name FROM chapters \
+            "SELECT chapter_number, name FROM chapters \
              WHERE id IN (SELECT value FROM json_each(?))",
             ids
         )
         .fetch_all(&self.db_read)
         .await?
         .into_iter()
-        .map(|c| crate::service::chapter_name(c.volume, c.chapter_number, c.name))
+        .map(|c| crate::service::chapter_label(c.chapter_number, c.name.as_deref()))
         .collect();
         let _ = self.refresh_tx.send(AppEvent::NewChapters {
             manga_id: manga_row_id,

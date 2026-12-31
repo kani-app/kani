@@ -5,6 +5,7 @@
 import { getState as getSession, setState as setSession } from './session.js';
 import { getState, setState, updateState } from './cache.js';
 import { getState as getUiState } from './ui-state.js';
+import { liveStatus } from './chapter.js';
 import { postToServiceWorker, cacheChapter } from './offline.js';
 import { showToast } from './components/toast.js';
 import { t } from './i18n.js';
@@ -214,7 +215,7 @@ function _handleEvent(data) {
         mangaTitle: ch.manga_title ?? '',
         totalPages: ch.total_pages ?? 0,
         completedPages: ch.completed_pages ?? 0,
-        status: _normaliseStatus(ch.status),
+        status: liveStatus(ch.status),
       });
     }
     setState('chaptersProgress', map);
@@ -361,18 +362,6 @@ function _handleEvent(data) {
       } catch { }
     }
   }
-}
-
-/**
- * Normalises a status string from the snapshot into our internal status enum.
- * @param {string} raw
- * @returns {'in_progress'|'completed'|'failed'|'cancelled'}
- */
-function _normaliseStatus(raw) {
-  if (raw === 'in_progress') return 'in_progress';
-  if (raw === 'completed')   return 'completed';
-  if (raw === 'failed')      return 'failed';
-  return 'cancelled';
 }
 
 /**
