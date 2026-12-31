@@ -114,21 +114,22 @@ impl AppService {
         confirm_fingerprint: Option<&str>,
         user_id: Option<crate::ids::UserId>,
     ) -> Result<RepoAddResult> {
-        kani_core::network::require_http_url(url).map_err(ServiceError::Validation)?;
+        let address = repo_address(url);
+        kani_core::network::require_http_url(&address).map_err(ServiceError::Validation)?;
+        let known = sqlx::query!(r#"SELECT id as "id!", url, maintainer_key FROM repo_trust"#)
+            .fetch_all(&self.db_read)
+            .await?;
+        let existing = known
+            .into_iter()
+            .find(|repo| repo_address(&repo.url) == address);
+        let url = existing.as_ref().map_or(address.as_str(), |repo| &repo.url);
         self.check_repo_blocked(url).await?;
 
         let (index, index_text, index_sig) = self.fetch_and_verify_index(url).await?;
         let new_key = index.maintainer_key.clone();
         let new_fp = fingerprint_from_b64(&new_key).map_err(ServiceError::Validation)?;
 
-        let existing = sqlx::query!(
-            r#"SELECT id as "id!", maintainer_key FROM repo_trust WHERE url = ?"#,
-            url
-        )
-        .fetch_optional(&self.db_read)
-        .await?;
-
-        if let Some(row) = existing {
+        if let Some(row) = &existing {
             let key_changed = row.maintainer_key != new_key;
             let old_fp =
                 fingerprint_from_b64(&row.maintainer_key).map_err(ServiceError::Validation)?;
@@ -300,12 +301,17 @@ impl AppService {
     async fn relate_installed(&self, repo_id: i64, url: &str, index: &RepoIndex) -> Result<()> {
         let installed = sqlx::query!(
             "SELECT id AS \"id!\", name, version, origin_repo, author_key, available_version, \
-             available_repo_id FROM sources WHERE deleted_at IS NULL AND (origin_repo = ? OR origin_repo IS NULL)",
-            url
+             available_repo_id FROM sources WHERE deleted_at IS NULL"
         )
         .fetch_all(&self.db)
         .await?;
+        let address = repo_address(url);
         for source in installed {
+            if let Some(origin) = &source.origin_repo
+                && repo_address(origin) != address
+            {
+                continue;
+            }
             let entry = index.extensions.iter().find(|e| e.id == source.name);
             if let Some(entry) = entry
                 && source.author_key.is_none()
@@ -451,6 +457,7 @@ impl AppService {
         reason: &str,
         user_id: Option<crate::ids::UserId>,
     ) -> Result<()> {
+        let url = repo_address(url);
         sqlx::query!(
             "INSERT INTO blocked_repos (url, reason) VALUES (?, ?) \
              ON CONFLICT(url) DO UPDATE SET reason = excluded.reason",
@@ -462,7 +469,7 @@ impl AppService {
         self.audit(
             user_id,
             "repo.block",
-            Some(url),
+            Some(&url),
             Some(serde_json::json!({ "reason": reason })),
         )
         .await;
@@ -478,21 +485,26 @@ impl AppService {
             .fetch_optional(&self.db_read)
             .await?
             .ok_or_else(|| ServiceError::NotFound(format!("Blocked repo {id} not found")))?;
-        sqlx::query!("DELETE FROM blocked_repos WHERE id = ?", id)
-            .execute(&self.db)
-            .await?;
+        let address = repo_address(&url);
+        for blocked in self.list_blocked_repos().await? {
+            if repo_address(&blocked.url) == address {
+                sqlx::query!("DELETE FROM blocked_repos WHERE id = ?", blocked.id)
+                    .execute(&self.db)
+                    .await?;
+            }
+        }
         self.audit(user_id, "repo.unblock", Some(&url), None).await;
         Ok(())
     }
 
     pub async fn bootstrap_official_repo(&self, url: &str, maintainer_key_b64: &str) -> Result<()> {
-        let existing = sqlx::query_scalar!(
-            "SELECT COUNT(*) FROM repo_trust WHERE url = ? AND trusted_level = 'official'",
-            url
-        )
-        .fetch_one(&self.db_read)
-        .await?;
-        if existing > 0 {
+        let address = repo_address(url);
+        if self
+            .list_repos()
+            .await?
+            .iter()
+            .any(|repo| repo.trusted_level == "official" && repo_address(&repo.url) == address)
+        {
             return Ok(());
         }
 
@@ -527,12 +539,16 @@ impl AppService {
     }
 
     async fn check_repo_blocked(&self, url: &str) -> Result<()> {
-        let blocked = sqlx::query_scalar!("SELECT reason FROM blocked_repos WHERE url = ?", url)
-            .fetch_optional(&self.db_read)
-            .await?;
-        if let Some(reason) = blocked {
+        let address = repo_address(url);
+        let blocked = self
+            .list_blocked_repos()
+            .await?
+            .into_iter()
+            .find(|blocked| repo_address(&blocked.url) == address);
+        if let Some(blocked) = blocked {
             return Err(ServiceError::Forbidden(format!(
-                "Repository is blocked: {reason}"
+                "Repository is blocked: {}",
+                blocked.reason
             )));
         }
         Ok(())
@@ -813,8 +829,10 @@ impl AppService {
         };
         let changed = match (&installed.author_key, &installed.origin_repo) {
             (Some(key), _) => request.author_key.as_ref() != Some(key),
-            (None, Some(origin)) => request.repo_url.as_ref() != Some(origin),
-            (None, None) => false,
+            (None, Some(origin)) => {
+                request.repo_url.as_deref().map(repo_address) != Some(repo_address(origin))
+            }
+            (None, None) => request.author_key.is_some(),
         };
         if changed && request.by.confirm_author.as_deref() != Some(author) {
             return Err(ServiceError::AuthorChanged {
@@ -896,6 +914,19 @@ fn url_authority(u: &str) -> Option<&str> {
     let rest = u.split_once("://")?.1;
     let authority = rest.split(['/', '?', '#']).next()?;
     Some(authority.rsplit('@').next().unwrap_or(authority))
+}
+
+fn repo_address(url: &str) -> String {
+    let url = url.trim();
+    let Ok(mut parsed) = url::Url::parse(url) else {
+        return url.trim_end_matches('/').to_string();
+    };
+    parsed.set_fragment(None);
+    if let Some(host) = parsed.host_str().and_then(|host| host.strip_suffix('.')) {
+        let host = host.to_string();
+        let _ = parsed.set_host(Some(&host));
+    }
+    parsed.as_str().trim_end_matches('/').to_string()
 }
 
 fn resolve_url(base: &str, artifact_url: &str) -> String {

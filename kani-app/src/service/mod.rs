@@ -61,7 +61,7 @@ pub mod password_policy;
 pub mod password_reset;
 pub mod path_migration;
 pub mod pending_imports;
-mod preferences;
+pub mod preferences;
 pub(crate) mod progress;
 pub mod quality;
 pub(crate) mod replacement;

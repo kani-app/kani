@@ -134,6 +134,11 @@ impl AppService {
         id: i64,
         concurrency: Option<i64>,
     ) -> Result<()> {
+        if concurrency.is_some_and(|limit| !(1..=16).contains(&limit)) {
+            return Err(ServiceError::Validation(
+                "The download limit must be 1-16".into(),
+            ));
+        }
         sqlx::query!(
             "UPDATE sources SET download_concurrency = ? WHERE id = ? AND deleted_at IS NULL",
             concurrency,
@@ -198,6 +203,7 @@ impl AppService {
         .await?;
         tx.commit().await?;
 
+        self.source_clients.remove(&id);
         self.job_manager.forget_source(id);
         crate::cache::invalidate_extension_cache(self.ext_cache.as_ref(), &row.name, id).await;
         let profile_dir = kani_core::v8_process::profile_dir_for(&row.name);

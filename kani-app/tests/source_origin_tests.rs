@@ -620,3 +620,152 @@ async fn restoring_a_backup_leaves_a_repository_usable() {
     let offered = svc.list_repo_extensions(id).await.unwrap();
     assert_eq!(offered[0].version, "2.0.0");
 }
+
+#[tokio::test]
+async fn a_repository_replaces_a_source_added_by_hand_only_once_confirmed() {
+    let svc = test_service().await;
+    let id = svc
+        .install_yaml_source(yaml("1.0.0").as_bytes(), None)
+        .await
+        .unwrap();
+    let repo = Repo::start("First", "2.0.0").await;
+    let repo_id = repo.add_to(&svc).await;
+    let author = fingerprint(&repo.author);
+    let version = async || svc.get_source(id).await.unwrap().version;
+
+    assert_author_changed(
+        svc.update_source_from_repo(repo_id, EXT, id, None).await,
+        None,
+        &author,
+    );
+    assert_eq!(version().await, "1.0.0");
+    svc.install_yaml_source(yaml("1.1.0").as_bytes(), None)
+        .await
+        .expect("a source added by hand is repaired by hand");
+    assert_eq!(version().await, "1.1.0");
+
+    svc.update_source_from_repo(repo_id, EXT, id, confirming(&author))
+        .await
+        .unwrap();
+    assert_eq!(version().await, "2.0.0");
+}
+
+fn other_spellings(address: &str) -> Vec<String> {
+    let path = address.strip_prefix("http://").unwrap();
+    vec![
+        address.to_string(),
+        format!("{address}/"),
+        format!("{address}//"),
+        format!(" {address} "),
+        format!("{address}/#top"),
+        format!("HTTP://{path}"),
+    ]
+}
+
+#[tokio::test]
+async fn a_blocked_repository_stays_blocked_under_every_spelling_of_its_address() {
+    let repo = Repo::start("First", "1.0.0").await;
+    let maintainer = fingerprint(&repo.maintainer);
+    let spellings = other_spellings(&repo.origin.base());
+    for blocked in &spellings {
+        let svc = test_service().await;
+        svc.block_repo(blocked, "for a test", None).await.unwrap();
+        for added in &spellings {
+            let refused = svc.add_repo(added, Some(&maintainer), None).await;
+            assert!(
+                matches!(&refused, Err(ServiceError::Forbidden(why)) if why.contains("for a test")),
+                "{blocked:?} blocks {added:?}: {refused:?}"
+            );
+        }
+        let id = svc.list_blocked_repos().await.unwrap()[0].id;
+        svc.delete_blocked_repo(id, None).await.unwrap();
+        repo.add_to(&svc).await;
+    }
+    for stored in &spellings {
+        let svc = test_service().await;
+        sqlx::query("INSERT INTO blocked_repos (url, reason) VALUES (?, 'from before')")
+            .bind(stored)
+            .execute(&svc.db)
+            .await
+            .unwrap();
+        let refused = svc
+            .add_repo(&repo.origin.base(), Some(&maintainer), None)
+            .await;
+        assert!(
+            matches!(&refused, Err(ServiceError::Forbidden(why)) if why.contains("from before")),
+            "{stored:?}: {refused:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn addresses_blocked_twice_before_are_released_together() {
+    let svc = test_service().await;
+    for url in ["https://repo.example/x", "https://REPO.example:443/x/"] {
+        sqlx::query("INSERT INTO blocked_repos (url, reason) VALUES (?, 'old')")
+            .bind(url)
+            .execute(&svc.db)
+            .await
+            .unwrap();
+    }
+    svc.block_repo("https://other.example", "kept", None)
+        .await
+        .unwrap();
+    let blocked = svc.list_blocked_repos().await.unwrap();
+    let id = blocked
+        .iter()
+        .find(|b| b.url.ends_with("example/x"))
+        .unwrap()
+        .id;
+
+    svc.delete_blocked_repo(id, None).await.unwrap();
+
+    let left = svc.list_blocked_repos().await.unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].reason, "kept");
+}
+
+#[tokio::test]
+async fn a_changed_key_is_noticed_under_every_spelling_of_the_address() {
+    let mut repo = Repo::start("First", "1.0.0").await;
+    let svc = test_service().await;
+    let id = repo.add_to(&svc).await;
+    svc.install_source_from_repo(id, EXT, None).await.unwrap();
+    let old = fingerprint(&repo.maintainer);
+    for spelling in other_spellings(&repo.origin.base()) {
+        let again = svc.add_repo(&spelling, None, None).await.unwrap();
+        assert!(
+            matches!(again, RepoAddResult::Added { id: same, .. } if same == id),
+            "{spelling:?}: {again:?}"
+        );
+    }
+    repo.maintainer = key();
+    repo.publish(Some("1.0.0"));
+    for spelling in other_spellings(&repo.origin.base()) {
+        let asked = svc.add_repo(&spelling, None, None).await.unwrap();
+        assert!(
+            matches!(&asked, RepoAddResult::KeyChanged { old_fingerprint, .. } if *old_fingerprint == old),
+            "{spelling:?}: {asked:?}"
+        );
+    }
+    assert_eq!(svc.list_repos().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_repository_stored_with_a_slash_still_updates_its_sources() {
+    let repo = Repo::start("First", "1.0.0").await;
+    let svc = test_service().await;
+    let id = repo.add_to(&svc).await;
+    let source = svc.install_source_from_repo(id, EXT, None).await.unwrap();
+    forget_origin(&svc, "author_key = NULL, origin_repo = origin_repo || '/'").await;
+    repo.publish(Some("2.0.0"));
+
+    svc.refresh_repo(id, None).await.unwrap();
+
+    let offered = svc.get_source(source).await.unwrap().available_version;
+    assert_eq!(offered.as_deref(), Some("2.0.0"));
+    forget_origin(&svc, "author_key = NULL, origin_repo = origin_repo || '/'").await;
+    svc.update_source_from_repo(id, EXT, source, None)
+        .await
+        .unwrap();
+}

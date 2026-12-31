@@ -15,6 +15,7 @@ use crate::service::dedup::DuplicatePair;
 use crate::service::import::tachiyomi::{
     TachiyomiImportOptions, TachiyomiImportResult, TachiyomiPreview,
 };
+use crate::service::preferences::PreferenceValue;
 use crate::service::trackers::{TrackerMangaResult, TrackerMappingItem, TrackerStatusItem};
 use kani_shared::types::{
     AppSettings, Category, Chapter, ChapterSortOrder, ContinueReadingChapter, DownloadRule,
@@ -46,7 +47,8 @@ pub trait SourceDomain: Send + Sync {
     async fn favourite_source_ids(&self, user_id: UserId)
     -> Result<std::collections::HashSet<i64>>;
     async fn get_filter_list(&self, id: i64) -> Result<kani_core::WitFilterList>;
-    async fn get_all_preferences(&self, source_id: i64) -> Result<Vec<(String, String)>>;
+    async fn preference_values(&self, source_id: i64) -> Result<Vec<PreferenceValue>>;
+    async fn preference_belongs_to_login(&self, source_id: i64, key: &str) -> bool;
     async fn set_preference(&self, source_id: i64, key: &str, value: &str) -> Result<()>;
     async fn append_pref_list_item(&self, source_id: i64, key: &str, item: String) -> Result<()>;
     async fn remove_pref_list_item(&self, source_id: i64, key: &str, item: &str) -> Result<()>;
@@ -136,8 +138,12 @@ impl SourceDomain for AppService {
         self.get_filter_list(id).await
     }
 
-    async fn get_all_preferences(&self, source_id: i64) -> Result<Vec<(String, String)>> {
-        self.get_all_preferences(source_id).await
+    async fn preference_values(&self, source_id: i64) -> Result<Vec<PreferenceValue>> {
+        self.preference_values(source_id).await
+    }
+
+    async fn preference_belongs_to_login(&self, source_id: i64, key: &str) -> bool {
+        self.preference_belongs_to_login(source_id, key).await
     }
 
     async fn set_preference(&self, source_id: i64, key: &str, value: &str) -> Result<()> {
@@ -1426,7 +1432,10 @@ mod tests {
         async fn get_filter_list(&self, _id: i64) -> Result<kani_core::WitFilterList> {
             unimplemented!()
         }
-        async fn get_all_preferences(&self, _source_id: i64) -> Result<Vec<(String, String)>> {
+        async fn preference_values(&self, _source_id: i64) -> Result<Vec<PreferenceValue>> {
+            unimplemented!()
+        }
+        async fn preference_belongs_to_login(&self, _source_id: i64, _key: &str) -> bool {
             unimplemented!()
         }
         async fn set_preference(&self, _source_id: i64, _key: &str, _value: &str) -> Result<()> {
