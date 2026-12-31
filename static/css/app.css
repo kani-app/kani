@@ -417,7 +417,7 @@
 
 
   .input {
-    @apply w-full h-10 px-3 text-base rounded-md;
+    @apply w-full h-10 px-3 text-sm rounded-md;
     border: 1px solid var(--color-border);
     background-color: var(--color-surface-2);
     color: var(--color-text);
@@ -475,7 +475,6 @@
 
   select.input {
     appearance: none;
-    font-size: var(--text-sm);
     padding-right: 2rem;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23888888' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E");
     background-size: 1rem;
@@ -740,6 +739,28 @@
   .is-select-mode .manga-card__menu-btn {
     display: none !important;
   }
+  .is-select-mode .manga-card a > div::after,
+  .manga-card__selected {
+    content: "";
+    position: absolute;
+    top: 0.375rem;
+    right: 0.375rem;
+    z-index: 10;
+    width: 1.75rem;
+    height: 1.75rem;
+    border: 2px solid #fff; /* audit-ignore: mark over cover image, theme-independent */
+    border-radius: var(--radius-full);
+    background: rgba(0, 0, 0, 0.45); /* audit-ignore: scrim over cover image, theme-independent */
+    pointer-events: none;
+  }
+  .manga-card__selected {
+    z-index: 11;
+    display: grid;
+    place-items: center;
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+  }
+  .manga-card__selected svg { width: 1rem; height: 1rem; }
 
   /* Hover quick-resume — reveals only on cards with an in-progress chapter */
   .manga-card__resume-btn {
@@ -1170,13 +1191,33 @@
     mask-image: linear-gradient(to right, transparent, black 1.5rem, black calc(100% - 1.5rem), transparent);
   }
   .shelf-card {
+    display: flex;
+    gap: 0.625rem;
+    flex: none;
+    width: 15.5rem;
+    padding: 0.5rem;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--radius-lg);
     scroll-snap-align: start;
+    @media (hover: hover) {
+      &:hover { border-color: var(--color-border); }
+    }
+  }
+  .shelf-card__cover {
+    flex: none;
+    width: 2.5rem;
+    aspect-ratio: 2 / 3;
+    overflow: hidden;
+    background: var(--color-surface-2);
+    border-radius: var(--radius-sm);
   }
   .shelf-card__progress {
-    position: absolute;
-    bottom: 0; left: 0; right: 0;
-    height: 4px;
-    background: rgba(0, 0, 0, 0.3); /* audit-ignore: track scrim over cover image, matches manga-card download bar */
+    height: 3px;
+    margin-top: 0.125rem;
+    background: var(--color-surface-3);
+    border-radius: var(--radius-full);
+    overflow: hidden;
   }
   .shelf-card__progress-fill {
     height: 100%;
@@ -1704,6 +1745,12 @@
   }
   .page-action-bar[hidden] { display: none; }
 
+  .breadcrumb__count {
+    font-size: var(--text-xs);
+    color: var(--color-text-muted);
+    @media (max-width: 767px) { display: none; }
+  }
+
   .breadcrumb__back {
     display: inline-flex;
     align-items: center;
@@ -2045,6 +2092,10 @@
       flex: 1 1 auto;
       min-height: 0;
       overflow-y: auto;
+      margin-block-start: -0.25rem;
+      padding-block-start: 0.25rem;
+      margin-inline-start: -0.25rem;
+      padding-inline-start: 0.25rem;
       margin-inline-end: calc(-1 * var(--page-edge));
       padding-inline-end: calc(var(--page-edge) - var(--scrollbar-w));
       /* Reserved rather than conjured: a grid measures its own tracks, and a
@@ -2097,21 +2148,73 @@
 
   .bulk-bar-dock {
     position: fixed;
-    left: 0;
+    left: var(--sidebar-w);
     right: 0;
-    /* Clear of the mobile tab bar, not resting on it: the same nav height plus
-       gutter the page content reserves. */
-    bottom: calc(4rem + 1rem + var(--nav-inset));
-    @media (min-width: 768px) {
-      left: var(--sidebar-w);
-      bottom: 1.5rem;
-      margin-inline: auto;
-      width: fit-content;
-      max-width: calc(100vw - 2rem);
+    bottom: 1.5rem;
+    margin-inline: auto;
+    width: fit-content;
+    max-width: calc(100vw - 2rem);
+  }
+
+  .selection-top {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0 0.5rem 0 1rem;
+    background: var(--color-bg);
+  }
+
+  .selection-bottom {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: var(--z-header);
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    height: calc(4rem + var(--nav-inset));
+    padding: 0 0.75rem var(--nav-inset);
+    background: var(--color-surface);
+    border-top: 1px solid var(--color-border);
+  }
+  .selection-bottom > button {
+    flex: 1 1 auto;
+    justify-content: center;
+    padding-inline: 0.5rem;
+  }
+
+  .header-select {
+    @media (max-width: 767px) {
+      background: transparent;
+      border-color: transparent;
+      box-shadow: none;
     }
   }
 
-
+  .library-options {
+    position: relative;
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 2.75rem;
+    padding: 0;
+  }
+  .library-options__count {
+    position: absolute;
+    top: -0.375rem;
+    right: -0.375rem;
+    min-width: 1.125rem;
+    padding-inline: 0.25rem;
+    font-size: var(--text-2xs);
+    font-weight: 600;
+    line-height: 1.125rem;
+    text-align: center;
+    color: var(--color-bg);
+    background: var(--color-text);
+    border-radius: var(--radius-full);
+  }
 
   .md\:left-sidebar {
     left: 0;

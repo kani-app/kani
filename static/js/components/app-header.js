@@ -5,8 +5,8 @@ import { iconChevronLeft, iconEllipsisVertical } from '../icons.js';
 import { t } from '../i18n.js';
 import { showContextMenu } from './menu.js';
 
-/** @typedef {{ label: string, href?: string }} Crumb */
-/** @typedef {{ crumbs?: Crumb[], actions?: HTMLElement | HTMLElement[] | null, menu?: import('./menu.js').MenuItem[] | null }} HeaderState */
+/** @typedef {{ label: string, href?: string, count?: number | null }} Crumb */
+/** @typedef {{ crumbs?: Crumb[], actions?: HTMLElement | HTMLElement[] | null, keepInBar?: boolean, menu?: import('./menu.js').MenuItem[] | null }} HeaderState */
 
 /** @type {HTMLElement | null} */
 let _headerEl = null;
@@ -224,7 +224,14 @@ function _currentCrumb(crumb) {
   span.className = 'cur';
   span.setAttribute('aria-current', 'page');
   span.textContent = crumb.label;
-  return span;
+  if (crumb.count == null) return span;
+  const count = document.createElement('span');
+  count.className = 'breadcrumb__count';
+  count.textContent = String(crumb.count);
+  const both = document.createElement('span');
+  both.className = 'flex items-baseline gap-1.5';
+  both.append(span, count);
+  return both;
 }
 
 /**
@@ -242,7 +249,7 @@ function _placeActions() {
     ? (Array.isArray(actions) ? actions : [actions])
     : [];
 
-  const inBar = window.innerWidth < ACTION_BAR_WIDTH;
+  const inBar = !_state.keepInBar && window.innerWidth < ACTION_BAR_WIDTH;
   const host = inBar ? _actionBarEl : _actionsSlot;
   for (const el of actionEls) host.appendChild(el);
 

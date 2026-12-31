@@ -26,15 +26,12 @@ import { applyCoverQuality } from '../../cover-quality.js';
  * @returns {{ destroy: () => void }}
  */
 export function mountContinueShelf(container, { loadItems }) {
-  container.classList.add('hidden', 'flex-col', 'gap-2');
-
-  const heading = document.createElement('h2');
-  heading.className = 'eyebrow';
-  heading.textContent = t('library.continue_reading');
-  container.appendChild(heading);
+  container.classList.add('hidden');
 
   const row = document.createElement('div');
-  row.className = 'shelf-row flex gap-3 overflow-x-auto pb-1';
+  row.className = 'shelf-row';
+  row.setAttribute('role', 'group');
+  row.setAttribute('aria-label', t('library.continue_reading'));
   container.appendChild(row);
 
   /** @type {(() => void) | null} */
@@ -44,7 +41,6 @@ export function mountContinueShelf(container, { loadItems }) {
   loadItems().then(items => {
     if (destroyed || !Array.isArray(items) || items.length === 0) return;
     container.classList.remove('hidden');
-    container.classList.add('flex');
 
     for (const item of items) {
       row.appendChild(_mkShelfCard(item));
@@ -67,7 +63,6 @@ export function mountContinueShelf(container, { loadItems }) {
       removeFade?.();
       removeFade = null;
       container.innerHTML = '';
-      container.classList.remove('flex', 'flex-col', 'gap-2');
       container.classList.add('hidden');
     },
   };
@@ -76,44 +71,50 @@ export function mountContinueShelf(container, { loadItems }) {
 /** @param {ShelfItem} item */
 function _mkShelfCard(item) {
   const card = document.createElement('a');
-  card.className = 'shelf-card flex flex-col gap-1 shrink-0 w-24 cursor-pointer';
+  card.className = 'shelf-card';
   card.href = `/reader/${item.chapter_id}`;
   card.addEventListener('click', e => { e.preventDefault(); navigate(`/reader/${item.chapter_id}`); });
 
   const cover = document.createElement('div');
-  cover.className = 'relative w-full aspect-[2/3] rounded bg-surface-2 overflow-hidden';
+  cover.className = 'shelf-card__cover';
   const coverSrc = applyCoverQuality(item.local_cover_path
     ? `/rest/manga/${item.manga_id}/cover?size=sm`
     : item.cover_url ?? null);
   if (coverSrc) {
     const img = document.createElement('img');
     img.src = coverSrc;
-    img.alt = item.manga_name;
+    img.alt = '';
     img.className = 'w-full h-full object-cover';
     img.loading = 'lazy';
     cover.appendChild(img);
   }
+
+  const text = document.createElement('div');
+  text.className = 'flex-1 min-w-0 flex flex-col justify-center gap-1';
+
+  const title = document.createElement('p');
+  title.className = 'text-sm font-medium text-text truncate';
+  title.textContent = item.manga_name;
+
+  const chapter = formatChapterTitle({ chapter_number: item.chapter_number });
+  const place = document.createElement('p');
+  place.className = 'text-xs text-text-muted truncate';
+  text.append(title, place);
+
   if (item.page_count > 0) {
-    const pct = Math.min(100, Math.round(((item.last_page + 1) / item.page_count) * 100));
+    const page = Math.min(item.page_count, item.last_page + 1);
+    place.textContent = t('library.shelf.place', { chapter, page, total: item.page_count });
     const progress = document.createElement('div');
     progress.className = 'shelf-card__progress';
     const fill = document.createElement('div');
     fill.className = 'shelf-card__progress-fill';
-    fill.style.width = `${pct}%`;
+    fill.style.width = `${Math.round((page / item.page_count) * 100)}%`;
     progress.appendChild(fill);
-    cover.appendChild(progress);
+    text.appendChild(progress);
+  } else {
+    place.textContent = chapter;
   }
-  card.appendChild(cover);
 
-  const title = document.createElement('p');
-  title.className = 'text-xs text-text truncate';
-  title.textContent = item.manga_name;
-  card.appendChild(title);
-
-  const ch = document.createElement('p');
-  ch.className = 'text-xs text-text-muted';
-  ch.textContent = formatChapterTitle({ chapter_number: item.chapter_number });
-  card.appendChild(ch);
-
+  card.append(cover, text);
   return card;
 }

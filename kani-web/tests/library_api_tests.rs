@@ -281,3 +281,33 @@ async fn library_checks_need_a_sign_in() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn a_page_of_the_library_says_how_many_series_match() {
+    let state = test_state().await;
+    let (user, pass) = create_admin(&state).await;
+    let source = insert_source(&state.db, "src").await;
+    for name in ["Harbour One", "Harbour Two", "Harbour Three", "Tide"] {
+        insert_manga(&state.db, source, name, name).await;
+    }
+    let app = build_test_app(state).await;
+    let cookie = login(&app, user, pass).await;
+
+    for (query, total, pages) in [
+        ("page=1&page_size=3", 4, 2),
+        ("page=2&page_size=3", 4, 2),
+        ("page=1&page_size=2&search=Harbour", 3, 2),
+        ("page=1&page_size=20&search=Nothing", 0, 0),
+    ] {
+        let uri = format!("/rest/library?{query}");
+        let res = app
+            .clone()
+            .oneshot(authed_get(&uri, &cookie))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], total, "{query}");
+        assert_eq!(body["total_pages"], pages, "{query}");
+    }
+}

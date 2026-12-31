@@ -84,8 +84,7 @@ test('setting categories shows the current ones and leaves the others alone', as
   await page.getByRole('menuitem', { name: 'Select', exact: true }).click();
   await page.waitForTimeout(1000);
   await page.locator(`[data-manga-id="${two.id}"]`).click();
-  await page.getByRole('button', { name: /^More \(/ }).click();
-  await page.getByRole('menuitem', { name: 'Categories', exact: true }).click();
+  await page.getByRole('button', { name: 'Categories', exact: true }).click();
   await expect.poll(() => dialog.getByLabel('Slow burn').evaluate((box) => box.indeterminate)).toBe(true);
   await dialog.getByText('Late night').click();
   await dialog.getByRole('button', { name: 'Apply' }).click();
@@ -237,9 +236,7 @@ test('every way of removing a series moves it to the trash and can be undone', a
   await page.route(`**/rest/manga/${two.id}`, (route) => route.request().method() === 'DELETE'
     ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"disk is full"}' })
     : route.continue());
-  const more = page.getByRole('button', { name: /^More \(/ });
-  if (await more.isVisible()) await more.click();
-  await page.getByRole('button', { name: 'Move to trash' }).or(page.getByRole('menuitem', { name: 'Move to trash' })).first().click();
+  await page.getByRole('button', { name: /^(Move to trash|Remove)$/ }).click();
   await confirm('Move 2 series to the trash? They leave the library for everyone.');
   await expect(page.getByText('disk is full')).toBeVisible();
   await expect(page.getByText(`Moved "${one.title.title}" to the trash.`)).toBeVisible();

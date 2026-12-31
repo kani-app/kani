@@ -18,17 +18,21 @@ chapter. Configure download rules on the manga page or download chapters manuall
 ## Browse the library
 
 The library supports text search, category tabs, source and status filters, sort order, and card
-size. Filter state is reflected in the URL where appropriate, so a useful
-view can be bookmarked.
+size. Filters that are on are listed above the titles with the number of titles they leave, and each
+can be taken off there. They are part of the address, so a useful view can be bookmarked. The sort
+order and card size are remembered on each device.
 
-The continue-reading shelf shows the titles you have started and not finished, the latest first.
+Without filters, the continue-reading shelf shows the titles you have started and not finished, the
+latest first.
 
 A chapter counts as new until you read it or dismiss it, and each person has their own count. A card
 shows how many its title has, and Updates in the menu shows the total for the titles you follow. You
 follow a title when you add it, import it, or read one of its chapters, until you drop it. **Show
 under Updates** in its tracking panel changes that.
 
-The same controls collapse into a compact toolbar on smaller screens.
+On smaller screens, one button next to the search opens sorting, filters and display options.
+
+The menu at the top leads to categories, collections, duplicates and the trash.
 
 ![Mobile library using the compact layout](../img/screenshots/library-mobile.png)
 
@@ -44,21 +48,22 @@ curated ownership and saved searches for a dynamic view.
 
 ## Bulk actions
 
-Enter bulk-selection mode from the library to assign categories, refresh or scan several titles,
+Press **Select** at the top of the library, or hold a card, to assign categories, refresh or scan several titles,
 change supported settings, or move titles to trash. Available actions depend on your permissions.
 Destructive actions require confirmation.
 
 ## Refresh and scan
 
-**Refresh details** asks the sources for current covers, titles and descriptions. It does not look
-for new chapters.
+**Refresh details** in the library's menu asks the sources for current covers, titles and
+descriptions. It does not look for new chapters.
 
-**Scan all** looks for new chapters, as does scanning one title or a selection. Every scan does the
-same, whether you or the schedule started it: new chapters appear under Updates, and are downloaded
-when automatic download is on for the title or one of its categories. The first time Kani lists a
-title's chapters, after adding or importing it, none of them count as new.
+**Scan for chapters** in the same menu looks for new chapters, as does scanning one title or a
+selection. Every scan does the same, whether you or the schedule started it: new chapters appear
+under Updates, and are downloaded when automatic download is on for the title or one of its
+categories. The first time Kani lists a title's chapters, after adding or importing it, none of them
+count as new.
 
-In a category or a collection the button scans only what that tab shows. Updates says when Kani last
+In a category or a collection it scans only what that tab shows. Updates says when Kani last
 looked, can start a scan, and lists the sources it could not check with the reason. The page of a
 title says so too.
 

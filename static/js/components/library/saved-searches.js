@@ -1,5 +1,5 @@
 
-import { h, render } from 'preact';
+import { h } from 'preact';
 import { useState, useEffect, useCallback } from 'preact/hooks';
 import htm from 'htm';
 import * as api from '../../api.js';
@@ -16,8 +16,8 @@ const html = htm.bind(h);
  * @typedef {{ getCurrentFilters: () => Record<string, any>, onApply: (queryJson: string) => void }} SavedSearchesOpts
  */
 
-/** @param {{ opts: SavedSearchesOpts }} props */
-function SavedSearches({ opts }) {
+/** @param {SavedSearchesOpts} opts */
+export function SavedSearches(opts) {
   const [searches, setSearches] = useState(/** @type {any[]} */ ([]));
 
   const reload = useCallback(() => {
@@ -172,12 +172,4 @@ function ManageSearchesModal({ searches, onChanged, onClose }) {
         `}
     </${Modal}>
   `;
-}
-
-/**
- * @param {HTMLElement} el
- * @param {SavedSearchesOpts} opts
- */
-export function mountSavedSearches(el, opts) {
-  render(html`<${SavedSearches} opts=${opts} />`, el);
 }

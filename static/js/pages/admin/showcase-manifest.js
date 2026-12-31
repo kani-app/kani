@@ -205,13 +205,20 @@ export const COMPONENTS = [
   {
     "module": "components/library/display-menu.js",
     "exports": [
-      "mountDisplayMenu"
+      "DisplayMenu",
+      "DisplayOptions"
+    ]
+  },
+  {
+    "module": "components/library/library-toolbar.js",
+    "exports": [
+      "LibraryToolbar"
     ]
   },
   {
     "module": "components/library/saved-searches.js",
     "exports": [
-      "mountSavedSearches"
+      "SavedSearches"
     ]
   },
   {

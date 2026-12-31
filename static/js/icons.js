@@ -143,3 +143,6 @@ export const iconTabLayout = `<svg ${_attrs}><rect x="3" y="4" width="18" height
 export const iconTabImage = `<svg ${_attrs}><rect x="3" y="4" width="18" height="16" rx="1"/><circle cx="9" cy="10" r="1.5"/><path stroke-linecap="round" stroke-linejoin="round" d="M21 16l-5-5-8 8"/></svg>`;
 /** Settings tab: controls (three tap zones) */
 export const iconTabControls = `<svg ${_attrs}><rect x="3" y="5" width="18" height="14" rx="1"/><path stroke-linecap="round" stroke-linejoin="round" d="M9 5v14M15 5v14"/></svg>`;
+
+/** Two sliders (sort, filter and display options) */
+export const iconSliders = `<svg ${_attrs}><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 8.25h9m5.25 0h2.25M3.75 15.75H6m5.25 0h9"/><circle cx="15.375" cy="8.25" r="2.25"/><circle cx="8.625" cy="15.75" r="2.25"/></svg>`;

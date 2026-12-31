@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 type LibraryListingCache =
-    Cache<(i64, u64, i32, i32), Arc<(Vec<crate::models::LibraryManga>, bool, Option<u32>)>>;
+    Cache<(i64, u64, i32, i32), Arc<(Vec<crate::models::LibraryManga>, bool, u32)>>;
 
 #[derive(Clone)]
 /// Bounded application read caches shared by cloned [`crate::AppService`] handles.
@@ -257,7 +257,7 @@ impl RequestCache {
         filter_hash: u64,
         page: i32,
         page_size: i32,
-    ) -> Option<Arc<(Vec<crate::models::LibraryManga>, bool, Option<u32>)>> {
+    ) -> Option<Arc<(Vec<crate::models::LibraryManga>, bool, u32)>> {
         self.library_listing
             .as_ref()?
             .get(&(user_id, filter_hash, page, page_size))
@@ -270,7 +270,7 @@ impl RequestCache {
         filter_hash: u64,
         page: i32,
         page_size: i32,
-        val: Arc<(Vec<crate::models::LibraryManga>, bool, Option<u32>)>,
+        val: Arc<(Vec<crate::models::LibraryManga>, bool, u32)>,
     ) {
         if let Some(cache) = &self.library_listing {
             cache

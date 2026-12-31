@@ -59,6 +59,12 @@ Kani uses [Semantic Versioning](https://semver.org/).
   lacks: reading progress, notes, bookmarks, status, score, tracker links, edits, cover, categories and rules.
 - Adding a series that is in the trash offers to restore it, and its page says that it is in the trash.
   `POST /rest/sources/{id}/save/{manga_id}` answers 409 with the code `in_trash`.
+- The library shows more of itself: the filters that are on are listed with the number of series they leave, and can be
+  taken off one by one. The order you choose is remembered. A phone has one button for sorting, filters and display.
+- Select is a button at the top of the library. On a phone, selecting takes over the bars at the top and the bottom.
+- The menu of the library holds scanning, refreshing, categories, collections, duplicates and the trash.
+- Continue reading says which page you are on, and only shows when nothing is filtered.
+- `GET /rest/library` also returns `total`, the number of series on all pages.
 
 ### Fixed
 
@@ -69,6 +75,7 @@ Kani uses [Semantic Versioning](https://semver.org/).
 - A chapter whose file is found damaged says so, instead of only looking as if it was never downloaded.
 - A chapter whose download failed while no page was open says that it failed.
 - The chapter filters no longer show above the Manage tab of a series.
+- Every field and menu uses the same text size.
 - Starting or cancelling a series' downloads keeps your place in its chapter list.
 - Downloading ahead while you read gets as many chapters as you asked for. It stopped after the first one that was not
   downloaded yet.
